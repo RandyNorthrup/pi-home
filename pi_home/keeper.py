@@ -60,6 +60,7 @@ class Keeper(threading.Thread):
         self._reading = -1e9                                            # when somebody has last read the list
         self._alone = self._idle = None                                 # since when there is no other network, and since when the hotspot is not needed
         self._next, self._wait = 0.0, AGAIN                             # when a hotspot that has failed is tried again
+        self._missing = False                                           # whether there is no radio for it
         self._search, self._searches = None, 0
         self._both, self._limit = None, ""                              # whether one radio can do both. None: nobody knows yet
         self._guests, self._counted = 0, -1e9                           # phones in the hotspot, and when they have been counted
@@ -221,8 +222,11 @@ class Keeper(threading.Thread):
         """Start the hotspot, where it disturbs least."""
         able = sorted((radio for radio in self._radios if radio.can_ap and radio.state >= nm.SEARCHING), key=lambda radio: (radio.usb, radio.name))
         if not able:
-            self._failed("no radio can do that")
+            if not self._missing:   # once is enough. It may be plugged in at any time, so there is no pause
+                log.warning("the hotspot does not start: no radio can do that")
+            self._missing = True
             return
+        self._missing = False
         best = able[0]
         others = [radio for radio in self._radios if radio is not best and radio.state >= nm.SEARCHING]
         joined = best.on and best.uuid != self._own["uuid"]

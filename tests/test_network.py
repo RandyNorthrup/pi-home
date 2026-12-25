@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -274,6 +275,19 @@ def test_no_radio_and_a_radio_that_cannot_be_a_hotspot(start):
 
     air, _, run = start(weak)
     assert run(10).hotspot and air.hotspot == "wlan1"
+
+
+def test_a_radio_that_is_plugged_in_again_brings_the_hotspot_at_once(start, caplog):
+    air, _, run = start(**ONE)
+    assert run(10).hotspot
+    radio = air.radios.pop("wlan0")
+    shutil.rmtree(air.folder / "wlan0")
+    assert not run(900).hotspot
+    assert caplog.text.count("no radio can do that") == 1
+    radio.state, radio.con = 30, ""
+    air.radios["wlan0"] = radio
+    air._file("wlan0")
+    assert run(6).hotspot
 
 
 def run_quietly(start, **radios):
