@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-home"
-version = "1.0.0"
+version = "1.1.0"
 description = "A home screen for the Raspberry Pi: choose what it does with a game controller, a keyboard, a mouse or a phone"
 readme = "README.md"
 license = { text = "MIT" }
@@ -36,7 +36,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S108", "E402"]
+"tests/*" = ["S101", "S108", "S607", "E402"]
 "pi_home/main.py" = ["E402"]
 
 [tool.pytest.ini_options]

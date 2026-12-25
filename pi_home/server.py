@@ -1,9 +1,10 @@
 """The page for phones: the same row of apps, to start one of them.
 
-Whoever is in the Wi-Fi of the Raspberry Pi may choose. A second page changes the
-network, for people who can read the code on the TV (see seal.py). Everything else,
-such as turning it off, is only possible at the Raspberry Pi itself. While an app
-is on, these pages are gone and the app has the address for its own.
+Whoever is in the Wi-Fi of the Raspberry Pi may choose. Two more pages change the
+network and get apps from the Pi Store, for people who can read the code on the TV
+(see seal.py). Everything else, such as turning it off, is only possible at the
+Raspberry Pi itself. While an app is on, these pages are gone and the app has the
+address for its own.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ from . import network, nm
 from .connect import wrong_password
 from .screen import cover
 from .settings import OPTIONS
+from .store import SELF, cover_file, kept, size_of
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +30,8 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/": (WEB / "index.html", "text/html; charset=utf-8"), "/home.css": (WEB / "home.css", "text/css; charset=utf-8"),
     "/home.js": (WEB / "home.js", "text/javascript; charset=utf-8"),
     "/network": (WEB / "network.html", "text/html; charset=utf-8"), "/network.js": (WEB / "network.js", "text/javascript; charset=utf-8"),
-    "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
+    "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
+    "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
 HEADERS = (
@@ -78,11 +81,14 @@ class Handler(BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change})
-        elif path == "/api/hello" and page.can_change:
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "store": page.can_shop})
+        elif path == "/api/hello" and page.has_door:
             self.json({"key": page.door.public, "shown": page.door.visible})
         elif match := re.fullmatch(r"/cover/(\d{1,3})\.jpg", path):
             picture = page.cover(int(match[1]))
+            self.send(picture, "image/jpeg") if picture else self.json({"error": "There is no such picture"}, 404)
+        elif match := re.fullmatch(r"/store/([a-z0-9-]{1,64})\.jpg", path):
+            picture = page.offered(match[1])
             self.send(picture, "image/jpeg") if picture else self.json({"error": "There is no such picture"}, 404)
         else:
             self.json({"error": "There is no such page"}, 404)
@@ -117,8 +123,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def change(self, page, data):
-        """What the page about the network asks for."""
-        if not page.can_change:
+        """What the pages about the network and the store ask for."""
+        if not page.has_door:
             self.json({"error": "That is not possible here"}, 404)
         elif self.path == "/api/code":
             page.door.show()
@@ -155,9 +161,9 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, door=None):
+    def __init__(self, apps, want, port, host="", *, net=None, door=None, store=None):
         self.apps, self.want, self.starting = apps, want, ""
-        self.net, self.door = net or network.Plain(), door
+        self.net, self.door, self.store = net or network.Plain(), door, store
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -180,20 +186,75 @@ class Page:
     def port(self):
         return self._server.server_port if self._server else 0
 
+    def renew(self, apps):
+        """An app has come, gone or changed."""
+        with self._lock:
+            self.apps, self._covers = apps, {}
+
     def start(self, number):
         app = next((app for app in self.apps if app.id == number), None)
+        if app is not None and self.store is not None and self.store.holds(app.id):
+            return False
         if app is not None and not self.starting:
             self.starting = app.name
             self.want(app)
         return app is not None
 
-    # -- the network -----------------------------------------------------------------------
+    # -- for pages that know the code ------------------------------------------------------
     @property
     def can_change(self):
+        """The network."""
         return self.door is not None and self.net.now.ready
 
+    @property
+    def can_shop(self):
+        return self.door is not None and self.store is not None
+
+    @property
+    def has_door(self):
+        return self.can_change or self.can_shop
+
     def do(self, what, words, client):
-        """{"value"} or {"error"} for a page that knows the code."""
+        """{"value"} or {"error"}."""
+        if what in ("shop", "check", "get", "remove"):
+            return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
+        return self._network(what, words, client) if self.can_change else {"error": "That is not possible here."}
+
+    def _shop(self, what, words):
+        now, number, numbers = self.store.now, words.get("id"), words.get("ids")
+        if what == "get" and isinstance(numbers, list) and numbers and all(isinstance(one, str) and now.offer(one) for one in numbers):
+            self.store.get(*sorted(set(numbers), key=lambda one: one == SELF))  # itself last, because it starts again afterwards
+        elif what == "remove" and isinstance(number, str) and number in now.mine and number != SELF:
+            self.store.remove(number, data=words.get("data") is True)
+        elif what in ("shop", "check"):
+            self.store.look(now=what == "check")
+        else:
+            return {"error": "That is not possible."}
+        now = self.store.now
+        return {"value": {"doing": now.doing, "share": now.share, "last": now.last, "good": now.good, "looking": now.looking, "apps": self._shelf(now)}}
+
+    @staticmethod
+    def _shelf(now):
+        """Everything in the store, and what is here without being there."""
+        offers = {offer.id: offer for offer in now.offers}
+        found = []
+        for number in dict.fromkeys((*offers, *now.mine)):
+            offer, mine = offers.get(number), now.mine.get(number)
+            state = "busy" if number in now.waiting else "get" if mine is None else "update" if number in now.updates else "own" if mine.kind == "own" else "installed"
+            facts = {"about": offer.about, "more": offer.more, "needs": offer.needs, "size": offer.size, "version": offer.version} if offer else {}
+            found.append({"id": number, "name": (offer or mine).name, "offered": offer is not None, "mine": mine is not None, "home": number == SELF, "state": state,
+                          "here": mine.version if mine else "", "data": size_of(kept(mine.data)) if mine else 0, **facts})
+        return found
+
+    def offered(self, number):
+        """The picture of an app in the store."""
+        offer = self.store.now.offer(number) if self.store is not None else None
+        try:
+            return cover_file(offer).read_bytes() if offer else b""
+        except OSError:
+            return b""
+
+    def _network(self, what, words, client):
         ssid = words.get("ssid")
         if what == "look":
             self.net.look(pause=words.get("pause") is True)
@@ -223,14 +284,14 @@ class Page:
         }
 
     def cover(self, number):
-        if number >= len(self.apps):
-            return b""
         with self._lock:
+            if number >= len(self.apps):
+                return b""
             if number not in self._covers:
                 out = BytesIO()
                 Image.fromarray(cover(self.apps[number])).save(out, "JPEG", quality=85)
                 self._covers[number] = out.getvalue()
-        return self._covers[number]
+            return self._covers[number]
 
     def close(self):
         self._over.set()

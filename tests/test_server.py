@@ -205,5 +205,65 @@ def test_guessing_the_code(able, monkeypatch):
     assert phone.do("state") == 403, "after an hour it needs a new code"
 
 
+# -- the store ------------------------------------------------------------------------------------
+@pytest.fixture()
+def shop(page, tmp_path):
+    from pi_home import store
+    asked = []
+    offers = tuple(store.Offer(number, name, "https://github.com/x/y", "2.0.0", "2" * 40, 5, 7, "About", "More", "A webcam") for number, name in (("arcade", "Arcade"), ("new", "New"), ("pi-home", "Pi Home")))
+    mine = {number: store.Mine(number, name, tmp_path, kind, "1" * 40, 1, version, data)
+            for number, name, kind, version, data in (("arcade", "Arcade", "store", "1.0.0", (".arcade",)), ("studio", "Studio", "own", "", ()), ("pi-home", "Pi Home", "store", "1.0.0", ()))}
+    (tmp_path / "home" / ".arcade").write_bytes(b"x" * 50)
+    page.store = SimpleNamespace(
+        now=store.Now(offers, mine, ("arcade", "pi-home"), last="It went well."), asked=asked, holds=lambda number: number in page.store.now.waiting,
+        look=lambda now: asked.append(("look", now)), get=lambda *numbers: asked.append(("get", *numbers)), remove=lambda number, data: asked.append(("remove", number, data)))
+    page.door = seal.Door()
+    store.CACHE.mkdir()
+    store.cover_file(offers[1]).write_bytes(b"picture")
+    page.door.show()
+    phone = Phone(page)
+    phone.enter(page.door.code)
+    phone.asked = asked
+    return phone
+
+
+def test_the_store_on_a_phone(page, shop):
+    state = json.loads(page.ask("GET", "/api/apps")[1])
+    assert state["store"] and not state["network"]
+    state = shop.do("shop")["value"]
+    found = {app["id"]: app for app in state["apps"]}
+    assert [app["state"] for app in state["apps"]] == ["update", "get", "update", "own"] and state["last"] == "It went well."
+    assert found["arcade"]["here"] == "1.0.0" and found["arcade"]["data"] == 50 and found["new"]["needs"] == "A webcam" and found["pi-home"]["home"] and not found["studio"]["offered"]
+    shop.do("get", ids=["pi-home", "new", "arcade"])
+    shop.do("remove", id="arcade", data=True)
+    shop.do("remove", id="studio")
+    shop.do("check")
+    assert shop.asked == [("look", False), ("get", *shop.asked[1][1:]), ("remove", "arcade", True), ("remove", "studio", False), ("look", True)]
+    assert shop.asked[1][-1] == "pi-home" and set(shop.asked[1]) == {"get", "new", "arcade", "pi-home"}
+    assert page.ask("GET", "/store/new.jpg")[1] == b"picture"
+    for path in "/store/arcade.jpg", "/store/none.jpg", "/store/..%2f..%2fx.jpg", "/store/../x.jpg":
+        assert page.ask("GET", path)[0] == 404
+
+
+@pytest.mark.parametrize("what, words", [
+    ("get", {}), ("get", {"ids": []}), ("get", {"ids": ["none"]}), ("get", {"ids": [5]}), ("get", {"ids": "new"}), ("remove", {"id": "pi-home"}), ("remove", {"id": "new"}), ("remove", {"id": ["arcade"]}),
+    ("state", {}), ("join", {"ssid": "Home"}),
+])
+def test_what_the_store_refuses(page, shop, what, words):
+    assert "error" in shop.do(what, **words) and not shop.asked
+
+
+def test_the_store_needs_the_code(page, shop):
+    stranger = Phone(page)
+    assert stranger.enter("AAAAAA") == 403 and stranger.do("remove", id="arcade") == 403 and not shop.asked
+
+
+def test_an_app_that_is_being_updated_does_not_start(page, shop):
+    from dataclasses import replace
+    page.store.now = replace(page.store.now, waiting=("arcade",))
+    assert page.ask("POST", "/api/start", {"id": "arcade"})[0] == 400 and page.ask("POST", "/api/start", {"id": "studio"})[0] == 200
+    assert not page.wanted[1:] and page.wanted[0].id == "studio"
+
+
 def test_a_phone_in_the_hotspot_is_told_so(able):
     assert able._state("192.168.4.17")["here"] == "hotspot" and able._state("192.168.1.17")["here"] == "network"

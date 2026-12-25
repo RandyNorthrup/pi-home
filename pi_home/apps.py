@@ -7,14 +7,17 @@
   "command": ["python3", "-u", "-m", "motion_studio.app"],
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "handover": true,
-  "packages": ["python3-opencv"]
+  "packages": ["python3-opencv"],
+  "data": [".motion_studio_config.json", ".local/share/motion_studio"]
 }
 
 Only ``name`` and ``command`` are needed. The command runs in the folder of the
 file. ``cover`` is a square picture. An app with ``handover`` tells when it is
 ready to draw, so that the display does not stay black until then. The README
 says how. ``packages`` are those of Raspberry Pi OS that the app needs. The
-installer looks after them.
+installer and the store look after them. ``data`` are the files and folders in the
+home folder in which the app remembers something. They stay when it is uninstalled,
+unless somebody wants them to go as well.
 """
 
 from dataclasses import dataclass, field
@@ -28,6 +31,8 @@ log = logging.getLogger(__name__)
 
 MANIFEST = "pi-home.json"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+DATA = re.compile(r"\.\w[\w.-]*(/\w[\w .-]*)*")
+SHARED = {".local", ".local/share", ".local/state", ".config", ".cache", ".ssh", ".gnupg"}   # they belong to many programs
 PLACES = "~/*", "~/apps/*", "/opt/*"  # where to look, unless PI_HOME_APPS says something else
 
 
@@ -42,6 +47,7 @@ class App:
     environment: dict = field(default_factory=dict, hash=False)
     handover: bool = False
     packages: tuple = ()
+    data: tuple = ()
 
 
 def read(file):
@@ -59,13 +65,16 @@ def read(file):
     packages = data.get("packages", [])
     if not isinstance(packages, list) or not all(isinstance(name, str) and PACKAGE.fullmatch(name) for name in packages):
         raise ValueError("the packages have to be a list of names")
+    kept = data.get("data", [])
+    if not isinstance(kept, list) or not all(isinstance(name, str) and DATA.fullmatch(name) and name not in SHARED for name in kept):
+        raise ValueError("the data have to be a list of files and folders of this app")
     folder, cover = file.parent, None
     if isinstance(data.get("cover"), str):
         cover = (folder / data["cover"]).resolve()
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name.strip()[:40], folder, tuple(command), str(data.get("about", ""))[:80], cover, environment, data.get("handover") is True, tuple(packages))
+    return App(folder.name, name.strip()[:40], folder, tuple(command), str(data.get("about", ""))[:80], cover, environment, data.get("handover") is True, tuple(packages), tuple(kept))
 
 
 def find(places=None):

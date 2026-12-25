@@ -50,6 +50,18 @@ def pad(pen):
         pen.ellipse((x - 4, y - 4, x + 4, y + 4), fill=0)
 
 
+def bag(pen):
+    pen.arc((42, 8, 86, 62), 180, 360, fill=255, width=9)
+    pen.rounded_rectangle((20, 38, 108, 116), 15, fill=255)
+    pen.arc((44, 34, 84, 80), 0, 180, fill=0, width=8)
+    pen.ellipse((40, 51, 52, 63), fill=0)
+    pen.ellipse((76, 51, 88, 63), fill=0)
+
+
+def back(pen):
+    pen.polygon([(78, 18), (90, 30), (56, 64), (90, 98), (78, 110), (32, 64)], fill=255)
+
+
 class Large:
     """Draws at a larger scale. All shapes are given for a square of 128."""
 
@@ -68,7 +80,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, wifi, pad)
+    icons = (phone, gear, power, wifi, pad, bag, back)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

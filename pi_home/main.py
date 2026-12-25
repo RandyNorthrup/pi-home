@@ -17,12 +17,13 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 
 import pygame
 
-from . import apps as shelf, console, network, remote
+from . import apps as shelf, console, network, remote, system
 from .button import HomeButton
 from .keeper import Keeper
 from .screen import Screen, run
 from .server import Page
 from .settings import Settings
+from .store import Store
 
 log = logging.getLogger("pi_home")
 
@@ -42,7 +43,15 @@ class Home:
         if network.REDIRECT.exists():  # network.sh has been here
             self.net = Keeper(settings)
             self.net.start()
-            self.door = open_door()
+        self.door = open_door()
+        self.store = Store()
+        self.store.start()
+        self.notice = ""        # what somebody has to do, for the home screen
+        if system.is_old():
+            system.renew(self._notice)
+
+    def _notice(self, text):
+        self.notice = text
 
     def stop(self, *_):
         """The system wants the home screen to end."""
@@ -60,6 +69,9 @@ class Home:
             if chosen is None:
                 continue
             what, how = chosen
+            if what == "renew":
+                log.info("Pi Home has a new version of itself")
+                return  # the system starts it again
             if what == "power":
                 self.settings.change(running="")
                 if self.power(how):
@@ -73,12 +85,27 @@ class Home:
     def show(self, apps, focus, message):
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
-        page = Page(apps, self._want, self.port, net=self.net, door=self.door)
-        screen = Screen(apps, self.settings, net=self.net, door=self.door, focus=focus, message=message, hidden=self.hidden)
+        changes = self.store.now.changes
+        page = Page(apps, self._want, self.port, net=self.net, door=self.door, store=self.store)
+        screen = Screen(apps, self.settings, net=self.net, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
+            nonlocal changes
+            now = self.store.now
+            if now.changes != changes and screen.leaving is None:
+                changes, found = now.changes, shelf.find()
+                screen.renew(found)
+                page.renew(found)
+            if self.notice and screen.panel is None and screen.shop is None and screen.leaving is None:
+                screen.say("Almost done", self.notice)
+                self.notice = ""
             if self.wanted is not None:
                 screen.start(self.wanted)
+                if screen.leaving is None:  # the store is busy with it
+                    self.wanted = None
+                    page.starting = ""
+            if now.restart and not now.waiting and screen.leaving is None:
+                screen.result = "renew", None
             if self.over.is_set():
                 screen.result = "end", None
 
@@ -107,6 +134,13 @@ class Home:
         log.info("starting %s", app.name)
         self.settings.change(running=app.id)
         self.button.pressed.clear()
+        self.store.resting = True
+        try:
+            return self._play(app)
+        finally:
+            self.store.resting = False
+
+    def _play(self, app):
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
         environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1"}, None, None
         if isinstance(self.net, Keeper):
@@ -197,11 +231,11 @@ class Home:
 
 
 def open_door():
-    """What lets a phone change the network. Without its package, that is only possible at the TV."""
+    """What lets a phone change the network and get apps. Without its package, that is only possible at the TV."""
     try:
         from .seal import Door
     except ImportError as error:
-        log.warning("phones cannot change the network: %s", error)
+        log.warning("phones can only start apps: %s", error)
         return None
     return Door()
 

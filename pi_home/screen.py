@@ -13,7 +13,9 @@ from . import network
 from .connect import Connect
 from .draw import ASSETS, H, W, Pen, rounded
 from .pads import Pads
+from .saver import Saver
 from .settings import OPTIONS
+from .shop import ORANGE, WHITE, Care, Shop
 
 log = logging.getLogger(__name__)
 
@@ -23,9 +25,8 @@ ROUND, ROUND_Y, APART = 80, 548, 124        # the round buttons
 COVER = 384                                 # pixels of a cover
 GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole display, and until the home screen is there
 REST = 1800                                 # seconds of the screen saver until the display stays black
-FLOATING, DIM = 6, 0.42                     # covers in the screen saver, and how bright they are
-NEWS = 15.0                                 # seconds that a line about the network stays
-ICONS = "phone", "gear", "power", "wifi", "pad"
+NEWS = 15.0                                 # seconds that a line about the network or the store stays
+ICONS = "phone", "gear", "power", "wifi", "pad", "bag", "back"
 MOST = 6                                    # choices of a panel that are seen at once
 
 
@@ -68,7 +69,7 @@ class Panel:
     update: object = None       # called with the panel before each frame
     width: int = 640
     first: int = 0              # the first choice that is seen, if there are more than MOST
-    tells: bool = False         # whether it says by itself what happens in the network
+    tells: bool = False         # whether it says by itself what happens in the network or the store
 
     def __post_init__(self):
         self.focus = next((number for number, choice in enumerate(self.choices) if number >= self.focus and choice.act), 0)
@@ -101,26 +102,53 @@ def cover(app):
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, door=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, door=None, store=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.door = net or network.Plain(), door     # door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
-        self.news = [self.net.now.busy or self.net.now.note, 0.0]   # about the network, and for how many seconds it is still shown
+        self.store = store      # the Pi Store, if there is one
+        self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
+        self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
         self.at = next((number for number, app in enumerate(apps) if app.id == focus), 0)
         self.row, self.button = 0 if apps else 1, 0
         self.scroll, self.time, self.shown = self._scroll_to(self.at), 0.0, 0.0
-        self.known_time = network.clock
-        self.covers = [self.pen.image(rounded(cover(app), CORNER)) for app in apps]
+        self.known_time, self.saver = network.clock, None
+        self.covers, self._made = [], {}
+        self.renew(apps)
         with Picture.open(ASSETS / "icons.png") as sheet:
             strip = np.asarray(sheet.convert("L"))
         self.icons = {name: self.pen.image(strip[:, n * 128:n * 128 + 128]) for n, name in enumerate(ICONS)}
         self.buttons = (("Phone", "phone", (0, 170, 110), self._phone), ("Settings", "gear", (120, 124, 134), self.settings_panel), ("Power", "power", (222, 66, 58), self._power))
-        self.connect = Connect(self, Panel, Choice)
+        self.shop = None        # the page of the store, while it is open
+        if store is not None:
+            self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
+        self.connect, self.care = Connect(self, Panel, Choice), Care(self, Panel, Choice)
         if message:
-            self.panel = Panel("That did not work", [Choice("OK", lambda: False)], (message,))
+            self.say("That did not work", message)
+
+    def say(self, title, text):
+        lines = self.pen.lines(text, 23, 740)
+        self.panel = Panel(title, [Choice("OK", lambda: False)], tuple(lines), width=640 if len(lines) == 1 else 800)
+
+    def renew(self, apps):
+        """Show these apps from now on. One may have come, gone or changed."""
+        focus, before = self.apps[self.at].id if self.apps else "", self._made
+        self._made = {}
+        for app in apps:
+            key = app.id, app.name, str(app.cover), app.cover.stat().st_mtime_ns if app.cover is not None and app.cover.exists() else 0
+            self._made[key] = before.pop(key, None) or self.pen.image(rounded(cover(app), CORNER))
+        for image in before.values():
+            self.pen.forget(image)
+        self.apps, self.covers = apps, list(self._made.values())
+        self.at = next((number for number, app in enumerate(apps) if app.id == focus), min(self.at, max(0, len(apps) - 1)))
+        if not apps:
+            self.row = 1
 
     # -- panels ---------------------------------------------------------------------
+    def _shop(self):
+        self.shop = Shop(self)
+
     def _phone(self):
         def update(panel):
             codes, line = network.codes(self.net.now)
@@ -150,6 +178,7 @@ class Screen:
             Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
             Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
             Choice("Network", self.connect.show, self.connect.short),
+            *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             Choice("Close", lambda: False),
         ], focus=focus)
 
@@ -164,8 +193,10 @@ class Screen:
     # -- what people do ----------------------------------------------------------------
     def start(self, app):
         """Leave for an app."""
-        if self.leaving is None:
-            self.panel = self.keys = None
+        if self.store is not None and self.store.holds(app.id):
+            self._tell(f"{app.name} is not ready yet. One moment.", "store")
+        elif self.leaving is None:
+            self.panel = self.keys = self.shop = None
             if app in self.apps:
                 self.row, self.at = 0, self.apps.index(app)
             self.leaving, self.pads.idle = [app, 0.0], 0.0
@@ -180,6 +211,9 @@ class Screen:
         word = {"done": "ok"}.get(word, word)
         if self.panel is not None:
             self._in_panel(word)
+        elif self.shop is not None:
+            if not self.shop.obey(word):
+                self.shop = None
         elif word == "ok":
             if self.row == 0:
                 self.start(self.apps[self.at])
@@ -223,6 +257,11 @@ class Screen:
                     if click:
                         self._in_panel("ok")
                     return
+            return
+        if self.shop is not None:
+            word = self.shop.point(x, y, click)
+            if word:
+                self._obey(word)
             return
         for number in range(len(self.apps)):
             if abs(x - self._tile_x(number)) < SIDE / 2 and abs(y - ROW) < SIDE / 2:
@@ -269,8 +308,8 @@ class Screen:
 
     def frame(self, dt, events=()):
         """Draw one. The caller finishes it with ``pen.finish()``."""
-        if self.door is not None and self.door.visible:
-            self.pads.idle = min(self.pads.idle, 5.0)   # somebody has to read the code
+        if self.door is not None and self.door.visible or self.store is not None and self.store.now.waiting:
+            self.pads.idle = min(self.pads.idle, 5.0)   # somebody has to read the code, or waits for an app
         self._hear(dt)
         asleep = self.saving > 0
         self.pads.typing = self.keys is not None
@@ -296,11 +335,14 @@ class Screen:
         pen, look = self.pen, LOOKS[self.settings.theme]
         pen.begin(look.ground)
         self._draw_top(look)
-        self._draw_tiles(look)
-        self._draw_buttons(look)
+        if self.shop is not None:
+            self.shop.draw(look, dt)
+        else:
+            self._draw_tiles(look)
+            self._draw_buttons(look)
         self._draw_hints(look)
         if self.keys is not None:
-            self.keys.draw(pen, look, self._glow(look), dt)
+            self.keys.draw(pen, look, self.glow(look), dt)
         elif self.panel is not None:
             if self.panel.update:
                 self.panel.update(self.panel)
@@ -317,22 +359,15 @@ class Screen:
             pen.rect(0, 0, W, H, (0, 0, 0), dark)
 
     def _draw_saver(self, seconds):
-        """Covers float upward in the dark, and the time wanders about. Nothing stays in its place, and most of the picture is black.
-
-        A bright picture that never changes is bad for projectors and displays.
-        """
+        """Light wanders over a black picture (see saver.py), and the time with it."""
         pen = self.pen
         pen.begin((0, 0, 0))
         light = min(1.0, seconds / 3, max(0.0, (REST - seconds) / 3))
         if light <= 0:
             return
-        for number in range(FLOATING if self.apps else 0):
-            share = number * 0.618 % 1
-            side, lane = 110 + 70 * share, (number * 5 % FLOATING + 0.5) / FLOATING
-            way = H + 2 * side
-            rounds, y = divmod(seconds * (13 + 9 * share) + way * (number + 0.5) / FLOATING, way)
-            x = lane * W + 60 * math.sin(seconds * 0.09 + number * 2)
-            pen.draw(self.covers[(number + int(rounds)) % len(self.apps)], x, H + side - y, side, side, alpha=DIM * light)
+        if self.saver is None:
+            self.saver = Saver(pen)
+        self.saver.draw(seconds, light)
         text = self._clock()
         if text:
             pen.text(text, W / 2 + 400 * math.sin(seconds * 0.031), H / 2 + 250 * math.sin(seconds * 0.047 + 1), 60, (150, 150, 156), alpha=light)
@@ -362,7 +397,7 @@ class Screen:
             light = 0.25 + 0.75 * max(0.0, math.sin(seconds * 4 - number * 0.8))
             pen.plate(W / 2 + (number - 1) * 30, H / 2 + SIDE / 2 + 34, 12, 12, 6, (255, 255, 255), there * light)
 
-    def _glow(self, look):
+    def glow(self, look):
         """The four colors of the frame around what is chosen. They wander around it."""
         a, b = look.ring
         shares = [0.5 + 0.5 * math.sin(self.time * 2.6 + turn * math.pi / 2) for turn in (0, 1, 3, 2)]
@@ -381,7 +416,7 @@ class Screen:
         now = self.net.now
         if now.hotspot or now.wifi:
             pen.draw(self.icons["wifi"], x - 4, 57, 38, 38, color=look.text)
-        for number in range(min(4, len(self.pads.pads))):
+        for number in range(min(4, len(self.pads.pads)) if self.shop is None else 0):
             x = 84 + number * 62
             pen.plate(x, 58, 48, 48, 24, look.accent)
             pen.draw(self.icons["pad"], x, 58, 32, 32, color=look.ground)
@@ -395,13 +430,13 @@ class Screen:
                 continue
             if number < len(self.apps):
                 if number == self.at and self.row == 0 and self.panel is None:
-                    pen.ring(x, ROW, SIDE + 10, SIDE + 10, radius + 5, self._glow(look))
+                    pen.ring(x, ROW, SIDE + 10, SIDE + 10, radius + 5, self.glow(look))
                 pen.draw(self.covers[number], x, ROW, SIDE, SIDE)
             else:
                 pen.plate(x, ROW, SIDE, SIDE, radius, look.shade, 0.045)
         if not self.apps:
             pen.text("No apps yet", W / 2, ROW - 18, 34, look.text, bold=True)
-            pen.text("Put a folder with a pi-home.json into your home folder.", W / 2, ROW + 28, 24, look.soft)
+            pen.text("There are some in the Pi Store." if self.store is not None else "Put a folder with a pi-home.json into your home folder.", W / 2, ROW + 28, 24, look.soft)
         elif self.row == 0 and not (self.door is not None and self.door.visible):   # the code is there
             app, x = self.apps[self.at], self._tile_x(self.at)
             half = pen.width(app.name, 30, bold=True) / 2
@@ -414,16 +449,29 @@ class Screen:
             x, chosen = self._round_x(number), self.row == 1 and number == self.button and self.panel is None
             pen.plate(x, ROUND_Y + 3, ROUND + 2, ROUND + 2, 50, (0, 0, 0), 0.10)
             if chosen:
-                pen.ring(x, ROUND_Y, ROUND + 6, ROUND + 6, ROUND / 2 + 3, self._glow(look), thick=5.0, glow=10.0)
+                pen.ring(x, ROUND_Y, ROUND + 6, ROUND + 6, ROUND / 2 + 3, self.glow(look), thick=5.0, glow=10.0)
             pen.plate(x, ROUND_Y, ROUND, ROUND, ROUND / 2, look.panel)
             pen.draw(self.icons[icon], x, ROUND_Y, 44, 44, color=color)
+            if icon == "bag":
+                self._draw_badge(look, x)
             if chosen:
-                pen.text(label, x, ROUND_Y + 62, 22, look.accent, bold=True)
+                pen.text(label, x, ROUND_Y + 72 if icon == "bag" and self.store.now.waiting else ROUND_Y + 62, 22, look.accent, bold=True)
+
+    def _draw_badge(self, look, x):
+        """At the button of the store: how far a download is, or how many updates there are."""
+        pen, now = self.pen, self.store.now
+        if now.waiting:
+            pen.plate(x, ROUND_Y + 52, 64, 8, 4, look.key)
+            long = max(8, 64 * now.share) if now.share >= 0 else 16
+            pen.plate(x - 32 + long / 2 if now.share >= 0 else x + 24 * math.sin(self.time * 3), ROUND_Y + 52, long, 8, 4, ORANGE)
+        elif now.updates:
+            pen.plate(x + 29, ROUND_Y - 29, 30, 30, 15, ORANGE)
+            pen.text(str(len(now.updates)), x + 29, ROUND_Y - 30, 19, WHITE, bold=True)
 
     def _draw_hints(self, look):
         pen, (ok, back, home) = self.pen, self.pads.names
         pen.rect(34, 640, W - 68, 1, look.text, 0.35)
-        app = self.apps[self.at] if self.apps and self.row == 0 else None
+        app = self.apps[self.at] if self.apps and self.row == 0 and self.shop is None else None
         if app:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60
@@ -431,6 +479,8 @@ class Screen:
             hints = [(ok, "Choose"), (back, "Back"), *zip(self.pads.extra, ("Delete", "Capitals", "Done"), strict=False)]
         elif self.panel is not None:
             hints = [(ok, "OK"), (back, "Back")]
+        elif self.shop is not None:
+            hints = [(ok, "OK" if self.shop.open else "More about it" if self.shop.offers else "Try again"), (back, "Back")]
         else:
             hints = [(ok, "Start" if self.row == 0 else "OK")] + ([(home, "Hold in an app to come home")] if app else [])
         for name, what in hints:
@@ -466,7 +516,7 @@ class Screen:
     def _draw_choice(self, look, choice, focus, x, y, w, h):
         pen, left, right = self.pen, x - w / 2 + 24, x + w / 2 - 24
         if focus and choice.act:
-            pen.ring(x, y, w, h, 14, self._glow(look), thick=4.0, glow=8.0)
+            pen.ring(x, y, w, h, 14, self.glow(look), thick=4.0, glow=8.0)
         if choice.act:
             pen.plate(x, y, w, h, 14, look.key)
         if choice.signal is not None:
@@ -486,20 +536,27 @@ class Screen:
         pen.text(choice.label, left, y - 1, 25, look.text, align=0.0, fit=right - left - wide - 20)
         pen.text(value, right, y - 1, 25, look.accent, align=1.0, fit=w * 0.62)
 
+    def _tell(self, text, about):
+        self.news = [text, NEWS if text else 0.0, about]
+
     def _hear(self, dt):
-        """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went."""
-        now = self.net.now
+        """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went. The store has news as well."""
+        now, note = self.net.now, self.store.now.note if self.store is not None else ""
         text = now.busy or now.note
-        if text != self.news[0]:
-            self.news = [text, NEWS if text else 0.0]
-        elif not now.busy:
+        if note:
+            self.store.forget_note()
+            self._tell(note, "store")
+        elif text != self.heard:
+            self._tell(text, "net")
+        elif not now.busy or self.news[2] != "net":
             self.news[1] = max(0.0, self.news[1] - dt)
+        self.heard = text
         if self.news[1] > 0:
             self.pads.idle = min(self.pads.idle, 5.0)
 
     def _draw_news(self, look):
         pen, now, text = self.pen, self.net.now, self.news[0]
-        more = f"Phones in the same Wi-Fi open {now.lan[0]}" if now.wifi and now.lan and not now.busy and not now.hotspot else ""
+        more = f"Phones in the same Wi-Fi open {now.lan[0]}" if self.news[2] == "net" and now.wifi and now.lan and not now.busy and not now.hotspot else ""
         width, height = min(1000, max(pen.width(text, 25), pen.width(more, 22)) + 80), 104 if more else 66
         alpha = min(1.0, self.news[1] * 3)
         pen.plate(W / 2, 22 + height / 2 + 2, width + 8, height + 8, 26, (0, 0, 0), 0.3 * alpha)
@@ -512,7 +569,7 @@ class Screen:
         pen = self.pen
         pen.plate(W / 2, 74, 548, 124, 26, (0, 0, 0), 0.3)
         pen.plate(W / 2, 72, 540, 116, 24, look.panel)
-        pen.text("Code for the phone that changes the network", W / 2, 38, 22, look.soft, fit=500)
+        pen.text("Type this code on the phone", W / 2, 38, 22, look.soft, fit=500)
         for number, letter in enumerate(self.door.code):
             pen.text(letter, W / 2 + (number - (len(self.door.code) - 1) / 2) * 52, 86, 52, look.accent, bold=True)
 

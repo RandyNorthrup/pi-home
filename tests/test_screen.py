@@ -186,12 +186,13 @@ def test_the_screen_saver_moves_is_dark_and_the_first_press_only_ends_it(show):
     screen.known_time = lambda: (0, 5)
     assert screen.settings.saver == 3 and look(screen).mean() > 150
     bright = np.zeros((720, 1280), int)
-    for minute in range(20):
-        screen.pads.idle = 3 * 60 + 10 + minute * 53
+    for moment in range(60):    # half an hour
+        screen.pads.idle = 3 * 60 + 12 + moment * 29.7
         seen = look(screen)
-        assert 1 < seen.mean() < 45 and seen.max() < 190, "a little light, and never much"
-        bright += seen.max(2) > 40
-    assert bright.max() <= 13, "no place stays bright"
+        assert seen.mean() < 25, "never much light"
+        bright += seen.max(2) > 50
+    assert (bright > 0).mean() > 0.5, "it goes everywhere"
+    assert bright.max() < 25, "no place stays bright"
     screen.pads.idle = 3 * 60 + 2 + REST
     assert look(screen).max() == 0, "after a long while there is no light at all"
     press(screen, "RIGHT")

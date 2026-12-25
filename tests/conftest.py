@@ -2,17 +2,27 @@
 
 import json
 import os
+from pathlib import Path
 import sys
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pytest
 
-from pi_home import network, settings
+from pi_home import network, settings, store
+
+
+def away(_address, _most):
+    """Tests never leave this computer."""
+    raise store.Trouble(store.OFFLINE)
 
 
 @pytest.fixture(autouse=True)
 def own_world(tmp_path, monkeypatch):
+    (tmp_path / "home").mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr(store, "CACHE", tmp_path / "store")
+    monkeypatch.setattr(store, "load", away)
     monkeypatch.setattr(settings, "FILE", tmp_path / "settings.json")
     monkeypatch.setattr(network, "HOTSPOT", tmp_path / "wifi.json")
     monkeypatch.setattr(network, "REDIRECT", tmp_path / "network.nft")

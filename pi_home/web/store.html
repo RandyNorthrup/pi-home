@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Pi Store</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body class="net">
+  <header><h1>Pi Store</h1><p>Apps for the Raspberry Pi</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="shelf" hidden>
+      <div class="work" hidden><p></p><progress max="1"></progress></div>
+      <p class="say" role="status"></p>
+      <button type="button" class="go" id="all" hidden>Update everything</button>
+      <div id="offers"></div>
+      <h2>Installed</h2>
+      <div id="mine"></div>
+      <button type="button" class="plain" id="look">Look for updates</button>
+    </section>
+
+    <section id="one" hidden>
+      <img id="picture" alt="">
+      <h2 id="name"></h2>
+      <p id="facts"></p>
+      <p id="more"></p>
+      <p id="needs"></p>
+      <div class="work" hidden><p></p><progress max="1"></progress></div>
+      <p class="say" role="status"></p>
+      <button type="button" class="go" id="get"></button>
+      <button type="button" class="plain" id="remove">Uninstall</button>
+      <button type="button" class="plain" id="back">Back</button>
+    </section>
+
+    <section id="sure" hidden>
+      <h2 id="sure-title"></h2>
+      <p id="sure-text"></p>
+      <label class="check" id="data-label"><input type="checkbox" id="data"> <span id="data-text"></span></label>
+      <button type="button" class="go" id="sure-go">Uninstall</button>
+      <button type="button" class="plain" id="sure-no">Back</button>
+    </section>
+  </main>
+  <footer><a href="/">All apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/store.js"></script>
+</body>
+</html>

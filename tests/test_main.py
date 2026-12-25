@@ -22,6 +22,7 @@ def home():
     yield home
     home.over.set()
     home.button.close()
+    home.store.close()
 
 
 def app(install, code, **facts):
@@ -196,4 +197,69 @@ def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
 
 def test_without_networkmanager_apps_look_for_themselves(home, install):
     test = app(install, "import os; assert 'PI_HOME_NETWORK' not in os.environ")
-    assert not home.play(test) and home.door is None and not home.net.now.ready
+    assert not home.play(test) and not home.net.now.ready
+
+
+def test_a_new_version_of_pi_home_starts_it_again(home, shown):
+    seen, answers = shown
+    answers += [("renew", None), ("power", "poweroff")]
+    home.run()
+    assert len(seen) == 1 and len(answers) == 1 and not home.over.is_set()
+
+
+def test_the_store_rests_while_an_app_is_on(home, install, monkeypatch):
+    seen = []
+    test = app(install, "")
+    play = home._play
+    monkeypatch.setattr(home, "_play", lambda app: seen.append(home.store.resting) or play(app))
+    assert home.play(test) == "" and seen == [True] and not home.store.resting
+
+
+class Stage:
+    """The home screen without a display. ``script`` is what happens in each frame."""
+
+    leaving = panel = shop = None
+
+    def __init__(self, apps, *_, store, **__):
+        self.apps, self.store, self.result, self.said, self.started = apps, store, None, [], []
+
+    def renew(self, apps):
+        self.apps = apps
+
+    def start(self, app):
+        if not self.store.holds(app.id):
+            self.started.append(app.id)
+
+    def say(self, title, text):
+        self.said.append(text)
+
+    def close(self):
+        pass
+
+
+def test_what_happens_while_the_home_screen_is_there(home, install, monkeypatch):
+    install("One")
+    home.store.close()
+    home.store.join(10)
+    stages = []
+
+    def frames(stage, ask):
+        stages.append(stage)
+        ask()
+        assert [app.id for app in stage.apps] == ["one"] and not stage.started
+        install("Two")
+        home.store._say(changes=home.store.now.changes + 1)
+        home.notice = "Please run this."
+        ask()
+        assert [app.id for app in stage.apps] == ["one", "two"] == [app.id for app in home.stage[1].apps] and stage.said == ["Please run this."]
+        home.store._say(waiting=("two",), restart=True)
+        home.wanted = stage.apps[1]
+        ask()
+        assert home.wanted is None and not stage.started and stage.result is None, "it waits until everything is done"
+        home.store._say(waiting=())
+        ask()
+        return stage.result
+
+    monkeypatch.setattr(main, "Screen", Stage)
+    monkeypatch.setattr(main, "run", frames)
+    assert home.show(apps.find(), "", "") == ("renew", None) and len(stages) == 1 and home.stage is None

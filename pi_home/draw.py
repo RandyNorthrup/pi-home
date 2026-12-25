@@ -70,7 +70,8 @@ class Pen:
     def __init__(self, *, hidden=False):
         self.gl = gl = G.open_context(W, H, hidden=hidden)
         log.info("renderer: %s", gl.glGetString(G.RENDERER).decode(errors="replace"))
-        self._program()
+        self._main = self.program(_VERTEX, _FRAGMENT, (b"a_pos", b"a_uv", b"a_rgba"))
+        self.resume()
         self._quads, self._used, self._runs = bytearray(MOST * _QUAD.size), 0, []
         self._vertices, order = gl.one(gl.glGenBuffers), np.arange(MOST)[:, None] * 4 + np.array([0, 1, 2, 2, 1, 3])
         order = np.ascontiguousarray(order.astype(np.uint16).ravel())
@@ -81,28 +82,35 @@ class Pen:
         gl.glEnable(G.BLEND)
         gl.glBlendFunc(G.ONE, G.ONE_MINUS_SRC_ALPHA)
         pygame.font.init()
-        self._fonts, self._words, self._rings = {}, OrderedDict(), {}
+        self._fonts, self._words, self._rings, self._broken = {}, OrderedDict(), {}, {}
         self._white = self.image(np.full((4, 4), 255, np.uint8))
         self._disc = self.image((np.clip(0.5 - far(128, 128, 126, 126, 63), 0, 1) * 255).astype(np.uint8))
 
-    def _program(self):
+    def program(self, vertex, fragment, inputs):
         gl, program = self.gl, self.gl.glCreateProgram()
-        for kind, source in (G.VERTEX_SHADER, _VERTEX), (G.FRAGMENT_SHADER, _FRAGMENT):
+        for kind, source in (G.VERTEX_SHADER, vertex), (G.FRAGMENT_SHADER, fragment):
             shader = gl.glCreateShader(kind)
             gl.glShaderSource(shader, 1, C.byref(C.c_char_p(source.strip().encode())), None)
             gl.glCompileShader(shader)
             gl.glAttachShader(program, shader)
-        for index, name in enumerate((b"a_pos", b"a_uv", b"a_rgba")):
+        for index, name in enumerate(inputs):
             gl.glBindAttribLocation(program, index, name)
         gl.glLinkProgram(program)
         good = C.c_int()
         gl.glGetProgramiv(program, G.LINK_STATUS, C.byref(good))
         if not good.value:
             raise G.GLError("the shader cannot be built")
-        gl.glUseProgram(program)
+        return program
+
+    def resume(self):
+        """Somebody else has drawn. From now on the pen does it again."""
+        self.gl.glUseProgram(self._main)
 
     def image(self, pixels, **options):
         return Image(self.gl, pixels, **options)
+
+    def forget(self, image):
+        self.gl.glDeleteTextures(1, C.byref(C.c_uint(image.name)))
 
     # -- a frame ---------------------------------------------------------------------
     def begin(self, color):
@@ -182,13 +190,37 @@ class Pen:
         self._add(image, x - image.width / 2, y - image.height / 2, x + image.width / 2, y + image.height / 2, [self._tint(color, alpha) for color in colors])
 
     # -- text ----------------------------------------------------------------------------
+    def _font(self, size, bold):
+        if (size, bold) not in self._fonts:
+            self._fonts[size, bold] = pygame.font.Font(str(ASSETS / f"MPLUS1p-{'Bold' if bold else 'Medium'}.ttf"), size)
+        return self._fonts[size, bold]
+
+    def lines(self, text, size, width, *, bold=False, most=99):
+        """Break a text into lines that are not wider than this. If there are more than ``most``, the last one ends with dots."""
+        key = text, size, width, bold, most
+        if key not in self._broken:
+            font, found = self._font(size, bold), [""]
+            for word in text.split():
+                longer = f"{found[-1]} {word}".strip()
+                if font.size(longer)[0] <= width or not found[-1]:
+                    found[-1] = longer
+                else:
+                    found.append(word)
+            if len(found) > most:
+                last = found[most - 1].split()
+                while len(last) > 1 and font.size(" ".join(last) + "\N{HORIZONTAL ELLIPSIS}")[0] > width:
+                    last.pop()
+                found = [*found[:most - 1], " ".join(last) + "\N{HORIZONTAL ELLIPSIS}"]
+            if len(self._broken) > 60:
+                self._broken.clear()
+            self._broken[key] = found if text.strip() else []
+        return self._broken[key]
+
     def _word(self, text, size, bold):
         key = text, size, bold
         image = self._words.get(key)
         if image is None:
-            if (size, bold) not in self._fonts:
-                self._fonts[size, bold] = pygame.font.Font(str(ASSETS / f"MPLUS1p-{'Bold' if bold else 'Medium'}.ttf"), size)
-            alpha = pygame.surfarray.array_alpha(self._fonts[size, bold].render(text, True, (255, 255, 255))).T
+            alpha = pygame.surfarray.array_alpha(self._font(size, bold).render(text, True, (255, 255, 255))).T
             image = self._words[key] = self.image(np.pad(alpha, 1))
             if len(self._words) > 80:
                 _, old = self._words.popitem(last=False)

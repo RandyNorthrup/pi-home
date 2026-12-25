@@ -22,19 +22,17 @@ git clone https://github.com/RandyNorthrup/pi-home.git
 sudo pi-home/scripts/install.sh
 ```
 
-Add the addresses of apps to the last line to install them as well:
+The installer starts Pi Home with every boot and keeps text off the display while the Pi starts. The Pi Store is a part of it: open the orange bag on the display to get apps.
+
+To install apps right away, add their names to the last line. An address of a Git repository works as well:
 
 ```bash
-sudo pi-home/scripts/install.sh \
-  https://github.com/RandyNorthrup/pi-motion-games.git \
-  https://github.com/RandyNorthrup/pi-motion-studio.git
+sudo pi-home/scripts/install.sh pi-motion-studio pi-camera-wall
 ```
-
-They go to `~/apps`. The installer also gets the packages that they ask for, starts Pi Home with every boot, and keeps text off the display while the Pi starts.
 
 | Later | |
 |---|---|
-| Update everything | `sudo pi-home/scripts/install.sh --update` |
+| Update everything | *Settings → Apps → Update everything*, or `sudo pi-home/scripts/install.sh --update` |
 | Back to the text console with its login | `sudo pi-home/scripts/install.sh --remove` |
 | See what happens | `journalctl -u pi-home -f` |
 
@@ -53,9 +51,29 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows a code for the Wi-Fi, if the Pi has a hotspot, and one for the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, and the network. After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, and the apps. After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
-**Screen saver:** after three minutes without a touch the picture turns black, with a few dim covers and the time floating through it. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in. After another half hour the picture stays black. Any button brings the home screen back.
+**Screen saver:** after three minutes without a touch the picture turns black, and light wanders through it: northern lights, a ribbon of fine threads, drops of color that melt into each other. The scenes take turns. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in.
+
+![The screen saver](docs/screenshots/saver.jpg)
+
+ After another half hour the picture stays black. Any button brings the home screen back.
+
+## The Pi Store
+
+![The Pi Store](docs/screenshots/store.jpg)
+
+The orange bag opens it. Pick an app to read about it, and choose **Get**. The rest happens by itself, with the packages that the app needs, and you can go on meanwhile. The list of apps is in a repository of its own, [pi-store](https://github.com/RandyNorthrup/pi-store).
+
+- **Updates:** a number at the bag tells how many there are. Update an app on its page, or all of them in *Settings → Apps*. Pi Home itself is among them. Nothing is updated without you, so nothing changes on the evening of a show.
+- **Uninstalling:** on the page of the app or in *Settings → Apps*. What an app remembers, such as its settings, stays for the next time. If you want that gone too, choose *Uninstall and delete its settings*.
+- **With a phone:** the page has a link *Pi Store*. As with the network, it asks for the code that the TV shows.
+
+A new version is put together beside the old one and changes places with it only when it is complete. So a lost connection or a power cut never leaves half an app behind. A copy that you have changed yourself, or that did not come from the store, is never replaced.
+
+The store asks GitHub for the list after a start and then every six hours, and never while an app is on. It sends nothing about you or your apps, but as with every website, GitHub sees the address of your connection. Another list is possible: `PI_HOME_STORE` in the environment of the service is its address.
+
+If a new version of Pi Home needs a change in the system, it runs its installer again by itself. That needs a user who may use `sudo` without a password, as the first user of many Raspberry Pis does. Otherwise it asks you to run `sudo pi-home/scripts/install.sh` once.
 
 ## The network
 
@@ -96,11 +114,14 @@ An app is a folder in your home folder, in `~/apps` or in `/opt`, with a file `p
   "command": ["python3", "-m", "my_app"],
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "packages": ["python3-pygame"],
+  "data": [".my_app.json", ".local/share/my_app"],
   "handover": true
 }
 ```
 
-Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. The home screen finds a new app the next time that it appears.
+Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. `data` names the files and folders in the home folder where the app remembers something. They have to be its own. People can delete them when they uninstall it. The home screen finds a new app the next time that it appears.
+
+To put it into the store, see [pi-store](https://github.com/RandyNorthrup/pi-store#adding-an-app).
 
 Pi Home ends itself on the display before an app starts, so the app has the Pi for itself: all of the memory, the display (KMS/DRM, for example through SDL) and port 8080. The app gets the environment variable `PI_HOME=1` and should end on `SIGTERM`. After twelve seconds it is ended the hard way. To offer a way back of its own, it only has to end.
 
