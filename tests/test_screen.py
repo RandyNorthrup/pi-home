@@ -9,7 +9,7 @@ import pytest
 
 from pi_home import apps, network
 from pi_home.gl import GLError
-from pi_home.screen import EDGE, GAP, ROW, SIDE, SLEEP, Screen
+from pi_home.screen import EDGE, GAP, ROW, REST, SIDE, Screen
 from pi_home.settings import Settings
 
 
@@ -128,6 +128,10 @@ def test_settings_power_and_the_codes_for_phones(show):
     press(screen, "RETURN")
     assert Settings().theme == "dark" and screen.panel and near(look(screen)[10, 10] / 0.55, (41, 41, 44), 8)
     press(screen, "DOWN", "RETURN")
+    assert Settings().saver == 10
+    press(screen, "RETURN", "RETURN")
+    assert Settings().saver == 3
+    press(screen, "DOWN", "RETURN")
     assert Settings().start == "last"
     press(screen, "ESCAPE")
     assert screen.panel is None
@@ -174,14 +178,35 @@ def test_nothing_is_installed(show):
     assert screen.leaving is None and screen.row == 1 and look(screen).std() > 5
 
 
-def test_the_display_rests_after_a_while_and_the_first_press_only_wakes_it(show):
+def test_the_screen_saver_moves_is_dark_and_the_first_press_only_ends_it(show):
     screen = show()
-    screen.pads.idle = SLEEP + 5
-    assert look(screen).max() < 60
+    screen.known_time = lambda: (0, 5)
+    assert screen.settings.saver == 3 and look(screen).mean() > 150
+    bright = np.zeros((720, 1280), int)
+    for minute in range(20):
+        screen.pads.idle = 3 * 60 + 10 + minute * 53
+        seen = look(screen)
+        assert 1 < seen.mean() < 45 and seen.max() < 190, "a little light, and never much"
+        bright += seen.max(2) > 40
+    assert bright.max() <= 13, "no place stays bright"
+    screen.pads.idle = 3 * 60 + 2 + REST
+    assert look(screen).max() == 0, "after a long while there is no light at all"
     press(screen, "RIGHT")
+    run(screen, 0.3)
     assert screen.at == 0 and look(screen).max() > 230
     press(screen, "RIGHT")
     assert screen.at == 1
+
+
+def test_the_screen_saver_fades_in_and_a_phone_may_start_an_app_meanwhile(show):
+    screen = show()
+    screen.pads.idle = 3 * 60 + 1
+    assert 60 < look(screen).max() < 200
+    screen.pads.idle = 3 * 60 + 60
+    look(screen)
+    screen.start(screen.apps[2])
+    run(screen, 0.7)
+    assert screen.result == ("start", screen.apps[2])
 
 
 def test_the_clock_is_shown_only_if_it_is_right(show):

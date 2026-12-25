@@ -53,7 +53,9 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows a code for the Wi-Fi, if the Pi has a hotspot, and one for the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, and what happens when the power comes back: the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, and what happens when the power comes back: the home screen, or the app that was on. The second one suits a display that runs all day.
+
+**Screen saver:** after three minutes without a touch the picture turns black, with a few dim covers and the time floating through it. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in. After another half hour the picture stays black. Any button brings the home screen back.
 
 ## Adding an app of your own
 

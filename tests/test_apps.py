@@ -44,6 +44,6 @@ def test_settings_last_and_nonsense_is_ignored(tmp_path):
     first.change(theme="dark", running="games")
     again = Settings(path)
     assert (again.theme, again.running) == ("dark", "games") and [file.name for file in tmp_path.glob("s.*")] == ["s.json"]
-    for text in "", "[]", "3", json.dumps({"theme": "pink", "start": 7}):
+    for text in "", "[]", "3", json.dumps({"theme": "pink", "start": 7, "saver": 0}):
         path.write_text(text, encoding="utf-8")
-        assert (Settings(path).theme, Settings(path).start) == ("light", "home")
+        assert (Settings(path).theme, Settings(path).start, Settings(path).saver) == ("light", "home", 3)

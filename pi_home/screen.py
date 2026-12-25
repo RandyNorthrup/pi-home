@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 import logging
 import math
-import time
 import zlib
 
 import numpy as np
@@ -13,6 +12,7 @@ import pygame
 from . import network
 from .draw import ASSETS, H, W, Pen, rounded
 from .pads import Pads
+from .settings import OPTIONS
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +21,8 @@ CORNER = 0.085                              # radius of their corners, as a shar
 ROUND, ROUND_Y, APART = 80, 548, 124        # the round buttons
 COVER = 384                                 # pixels of a cover
 GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole display, and until the home screen is there
-SLEEP = 600                                 # seconds without a touch until the display gets dark
+REST = 1800                                 # seconds of the screen saver until the display stays black
+FLOATING, DIM = 6, 0.42                     # covers in the screen saver, and how bright they are
 ICONS = "phone", "gear", "power", "wifi", "pad"
 
 
@@ -113,15 +114,17 @@ class Screen:
     def _settings(self):
         settings = self.settings
 
-        def turn(name, first, second):
+        def turn(name):
             def act():
-                settings.change(**{name: second if getattr(settings, name) == first else first})
+                options = OPTIONS[name]
+                settings.change(**{name: options[(options.index(getattr(settings, name)) + 1) % len(options)]})
                 return True
             return act
 
         self.panel = Panel("Settings", [
-            Choice("Theme", turn("theme", "light", "dark"), lambda: settings.theme.capitalize()),
-            Choice("After power comes back", turn("start", "home", "last"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
+            Choice("Theme", turn("theme"), lambda: settings.theme.capitalize()),
+            Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
+            Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
             Choice("Address", lambda: True, network.address),
             Choice("Close", lambda: False),
         ])
@@ -141,7 +144,7 @@ class Screen:
             self.panel = None
             if app in self.apps:
                 self.row, self.at = 0, self.apps.index(app)
-            self.leaving = [app, 0.0]
+            self.leaving, self.pads.idle = [app, 0.0], 0.0
 
     def _obey(self, word):
         if self.panel is not None:
@@ -218,9 +221,14 @@ class Screen:
         return [(W / 2, first + number * 70, width - 56, 60) for number in range(len(panel.choices))]
 
     # -- frames ---------------------------------------------------------------------------
+    @property
+    def saving(self):
+        """For how many seconds the screen saver has been on. Below zero: it is not on."""
+        return self.pads.idle - self.settings.saver * 60 if self.leaving is None else -1.0
+
     def frame(self, dt, events=()):
         """Draw one. The caller finishes it with ``pen.finish()``."""
-        asleep = self.pads.idle > SLEEP
+        asleep = self.saving > 0
         for event in events:
             self.pads.handle(event)
         self.pads.update(dt)
@@ -231,6 +239,10 @@ class Screen:
             if click or self.pads.idle == 0 or self.pads.pointer and self.pads.idle < 0.05:
                 self._point(click)
         self.time += dt
+        if self.saving > 2:
+            self._draw_saver(self.saving - 2)
+            self.shown = 0.0
+            return
         self.shown = min(1.0, self.shown + dt / FADE)
         self.scroll += (self._scroll_to(self.at) - self.scroll) * min(1.0, dt * 12)
         pen, look = self.pen, LOOKS[self.settings.theme]
@@ -244,9 +256,30 @@ class Screen:
         self._draw_pointer(look)
         if self.leaving is not None:
             self._leave(dt)
-        dark = max(1 - ease(self.shown), 0.82 * min(1.0, max(0.0, self.pads.idle - SLEEP) / 2))
+        dark = max(1 - ease(self.shown), ease(min(1.0, max(0.0, self.saving) / 2)))
         if dark > 0:
             pen.rect(0, 0, W, H, (0, 0, 0), dark)
+
+    def _draw_saver(self, seconds):
+        """Covers float upward in the dark, and the time wanders about. Nothing stays in its place, and most of the picture is black.
+
+        A bright picture that never changes is bad for projectors and displays.
+        """
+        pen = self.pen
+        pen.begin((0, 0, 0))
+        light = min(1.0, seconds / 3, max(0.0, (REST - seconds) / 3))
+        if light <= 0:
+            return
+        for number in range(FLOATING if self.apps else 0):
+            share = number * 0.618 % 1
+            side, lane = 110 + 70 * share, (number * 5 % FLOATING + 0.5) / FLOATING
+            way = H + 2 * side
+            rounds, y = divmod(seconds * (13 + 9 * share) + way * (number + 0.5) / FLOATING, way)
+            x = lane * W + 60 * math.sin(seconds * 0.09 + number * 2)
+            pen.draw(self.covers[(number + int(rounds)) % len(self.apps)], x, H + side - y, side, side, alpha=DIM * light)
+        text = self._clock()
+        if text:
+            pen.text(text, W / 2 + 400 * math.sin(seconds * 0.031), H / 2 + 250 * math.sin(seconds * 0.047 + 1), 60, (150, 150, 156), alpha=light)
 
     def _leave(self, dt):
         """The tile grows until it covers everything, and gets dark."""
@@ -279,12 +312,14 @@ class Screen:
         shares = [0.5 + 0.5 * math.sin(self.time * 2.6 + turn * math.pi / 2) for turn in (0, 1, 3, 2)]
         return [tuple(p + (q - p) * share for p, q in zip(a, b, strict=True)) for share in shares]
 
+    def _clock(self):
+        now = self.known_time()
+        return f"{now[0] % 12 or 12}:{now[1]:02} {'AM' if now[0] < 12 else 'PM'}" if now else ""
+
     def _draw_top(self, look):
-        pen, now = self.pen, self.known_time()
+        pen, text = self.pen, self._clock()
         x = W - 60
-        if now:
-            hour, minute = now
-            text = f"{hour % 12 or 12}:{minute:02} {'AM' if hour < 12 else 'PM'}"
+        if text:
             pen.text(text, x, 58, 28, look.text, align=1.0)
             x -= pen.width(text, 28) + 34
         if network.hotspot():
@@ -385,10 +420,9 @@ def run(screen, ask=lambda: None, limit=90):
     """Show it until somebody has chosen something. ``ask`` is called for each frame and may choose as well."""
     clock = pygame.time.Clock()
     while screen.result is None:
-        dt = min(0.05, clock.tick(limit) / 1000)
+        saving = screen.saving
+        dt = min(0.2, clock.tick(limit if saving < 2 else 30 if saving < REST + 5 else 8) / 1000)
         screen.frame(dt, pygame.event.get())
         screen.pen.finish()
         ask()
-        if screen.pads.idle > SLEEP:
-            time.sleep(0.05)
     return screen.result
