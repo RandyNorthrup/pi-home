@@ -25,7 +25,7 @@ class Shop:
     """The internet: places with code, and the list."""
 
     def __init__(self, folder):
-        self.folder, self.apps, self.pictures, self.asked, self.away = folder, {}, {}, [], False
+        self.folder, self.apps, self.pictures, self.asked, self.away, self.busy = folder, {}, {}, [], False, False
 
     def publish(self, number, version, date=1000, *, code="", broken=False, **facts):
         """A new version of an app."""
@@ -53,6 +53,8 @@ class Shop:
             raise Trouble(store.OFFLINE)
         if address == LIST:
             return json.dumps({"format": 1, "apps": list(self.apps.values())}).encode()
+        if self.busy:
+            raise Trouble("HTTP Error 503: Backend.max_conn reached")
         return b"picture"
 
 
@@ -313,6 +315,21 @@ def test_the_pictures(shop, pi):
     asked = len(shop.asked)
     look(pi)
     assert len(shop.asked) == asked + 1, "it has the picture already"
+
+
+def test_a_picture_that_did_not_come_is_asked_for_again_soon(shop, pi):
+    clock = [0.0]
+    pi._clock, shop.busy = lambda: clock[0], True
+    shop.publish("racing", "1.0.0")
+    now = look(pi)
+    assert now.offers and not now.note and not store.cover_file(now.offers[0]).exists()
+    assert pi._next == store.AGAIN
+    clock[0] = pi._next
+    pi.step()
+    assert pi._next == clock[0] + 2 * store.AGAIN, "not all the time"
+    shop.busy, clock[0] = False, pi._next
+    pi.step()
+    assert store.cover_file(now.offers[0]).exists() and pi._next == clock[0] + store.EVERY
 
 
 def test_no_space(shop, pi, monkeypatch, tmp_path):

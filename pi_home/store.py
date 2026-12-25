@@ -391,6 +391,7 @@ class Store(threading.Thread):
         self._clock, self._orders, self._wake, self._over = clock, deque(), threading.Event(), False
         self._lock, self._next, self._looked = threading.Lock(), 0.0, -1e9
         self._wait, self._aloud = AGAIN, False      # aloud: somebody waits for the answer
+        self._lacking = False                       # a picture did not come, so look again soon
 
     # -- for other threads ---------------------------------------------------------------------
     def look(self, *, now=False):
@@ -457,8 +458,12 @@ class Store(threading.Thread):
         elif not self.resting and self._clock() >= self._next:
             aloud, self._aloud, self._next = self._aloud, False, self._clock() + EVERY
             self._say(looking=True)
-            if self._try(self._look, aloud=aloud):
-                self._looked, self._wait = self._clock(), AGAIN
+            self._lacking = False
+            seen = self._try(self._look, aloud=aloud)
+            if seen:
+                self._looked = self._clock()
+            if seen and not self._lacking:
+                self._wait = AGAIN
             else:
                 self._next, self._wait = self._clock() + self._wait, min(AT_MOST, self._wait * 2)
             self._say(looking=False)
@@ -496,7 +501,7 @@ class Store(threading.Thread):
             if self._orders or self._over:
                 self._next = 0.0  # the pictures can wait
                 return
-            self._cover(offer)
+            self._lacking = not self._cover(offer) or self._lacking
         wanted = {cover_file(offer).name for offer in offers}
         for file in CACHE.glob("*.jpg"):
             if file.name not in wanted:
@@ -504,6 +509,7 @@ class Store(threading.Thread):
 
     @staticmethod
     def _cover(offer):
+        """Get the picture of an app. Returns False if it did not come."""
         file = cover_file(offer)
         if offer.cover and not file.exists():
             try:
@@ -512,6 +518,8 @@ class Store(threading.Thread):
                 fresh.replace(file)
             except (Trouble, OSError) as error:
                 log.info("no picture of %s: %s", offer.name, error)
+                return False
+        return True
 
     def _get(self, number):
         offer, mine = self.now.offer(number), self.now.mine.get(number)
