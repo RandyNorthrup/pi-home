@@ -118,7 +118,6 @@ class Keeper(threading.Thread):
             self._own = nm.hotspot()
             if self._own is None:
                 return  # NetworkManager is not there yet
-            nm.wake()
         ordered = bool(self._orders)
         while self._orders:
             act, words, busy = self._orders.popleft()
@@ -155,6 +154,9 @@ class Keeper(threading.Thread):
 
     def _refresh(self):
         self._devices, self._saved, self._looked = nm.devices(), nm.saved(), self._clock()
+        if any(radio.state < nm.SEARCHING for radio in self._radios) and nm.wake():
+            time.sleep(1.5)         # a radio needs a moment
+            self._devices = nm.devices()
 
     # -- what there is ----------------------------------------------------------------------------
     @property

@@ -504,8 +504,11 @@ def test_networkmanager_comes_later_and_may_go(start, caplog):
     air.running = False
     keep.step()
     assert not keep.now.ready
-    air.running, air.wifi = True, "disabled"
+    air.running = True
+    air.switch(False)
     assert run(6).hotspot and air.wifi == "enabled"
+    air.switch(False)
+    assert run(60).hotspot, "somebody has switched Wi-Fi off in between"
     air.running = False
     keep._looked = -1e9
     keep.start()        # the thread goes on

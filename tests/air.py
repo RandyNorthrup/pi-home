@@ -120,8 +120,14 @@ class Air:
         return act(words[2:], fields, text, wait)
 
     def _radio_wifi(self, words, *_):
-        self.wifi = "enabled" if words == ["on"] else "disabled"
+        self.switch(words == ["on"])
         return 0, "", ""
+
+    def switch(self, on):
+        """What ``rfkill`` does as well."""
+        self.wifi = "enabled" if on else "disabled"
+        for radio in self.radios.values():
+            radio.state, radio.con = 30 if on else 20, ""
 
     def _radio(self, *_):
         return 0, f"{self.wifi}\n", ""

@@ -252,9 +252,11 @@ def close_hotspot():
 
 
 def wake():
-    """Wi-Fi may have been switched off with ``nmcli`` or ``raspi-config``."""
-    if ask("-t", "-f", "WIFI", "radio").strip() == "disabled":
+    """Wi-Fi may have been switched off with ``nmcli`` or ``rfkill``. Returns whether it was."""
+    off = ask("-t", "-f", "WIFI", "radio").strip() == "disabled"
+    if off:
         ask("radio", "wifi", "on")
+    return off
 
 
 # -- a second interface -------------------------------------------------------------------------
