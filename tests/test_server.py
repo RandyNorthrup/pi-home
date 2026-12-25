@@ -233,7 +233,7 @@ def test_the_store_on_a_phone(page, shop):
     state = shop.do("shop")["value"]
     found = {app["id"]: app for app in state["apps"]}
     assert [app["state"] for app in state["apps"]] == ["update", "get", "update", "own"] and state["last"] == "It went well."
-    assert found["arcade"]["here"] == "1.0.0" and found["arcade"]["data"] == 50 and found["new"]["needs"] == "A webcam" and found["pi-home"]["home"] and not found["studio"]["offered"]
+    assert found["arcade"]["here"] == "1.0.0" and "~/.arcade" == found["arcade"]["places"] and "gone for good" in found["studio"]["losses"] and found["arcade"]["data"] == 50 and found["new"]["needs"] == "A webcam" and found["pi-home"]["home"] and not found["studio"]["offered"]
     shop.do("get", ids=["pi-home", "new", "arcade"])
     shop.do("remove", id="arcade", data=True)
     shop.do("remove", id="studio")

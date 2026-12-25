@@ -244,7 +244,7 @@ class Page:
             facts = {"about": offer.about, "more": offer.more, "needs": offer.needs, "size": offer.size, "version": offer.version} if offer else {}
             if mine is not None:
                 things = kept(mine.data)
-                facts.update(here=mine.version, data=size_of(things), places=places(things), losses=losses(now, number))
+                facts.update(here=mine.version or (offer.version if offer and offer.commit == mine.commit else ""), data=size_of(things), places=places(things), losses=losses(now, number))
             found.append({"id": number, "name": (offer or mine).name, "offered": offer is not None, "mine": mine is not None, "home": number == SELF, "state": state, **facts})
         return found
 

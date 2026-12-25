@@ -54,6 +54,7 @@ async function askNow(what, data) {
     await stillHere();
     line = null;
     remember();
+    document.querySelector("#code-form .hint").textContent = "Pi Home has started again, or nobody has used this page for an hour. So it needs a new code from the display.";
     throw new Outside();
   }
   const reply = unseal(line.shared, (await answer.json()).sealed);
