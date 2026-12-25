@@ -1,5 +1,6 @@
 """The Pi Store, with a list and with apps that exist only on this computer."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -116,7 +117,25 @@ def test_only_places_that_can_be_trusted():
         assert not store.CODE.fullmatch(address)
 
 
+def test_a_short_problem_of_the_store_is_not_seen(monkeypatch):
+    problems, slept = [503, 502], []
+
+    def answer(_request, timeout):
+        if problems:
+            raise store.urllib.error.HTTPError("x", problems.pop(0), "Backend.max_conn reached", None, None)
+        return io.BytesIO(b"here")
+    monkeypatch.setattr(store.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(store.time, "sleep", slept.append)
+    assert load("https://example.org/x", 10) == b"here" and slept == [1.0, 3.0]
+    problems, slept[:] = [404, 503], []
+    with pytest.raises(Trouble):
+        load("https://example.org/x", 10)
+    assert not slept, "it is really not there"
+
+
 def test_whose_fault_it_is(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PAUSES", (0,))
+
     def answer(_request, timeout):
         raise answer.error
     monkeypatch.setattr(store.urllib.request, "urlopen", answer)

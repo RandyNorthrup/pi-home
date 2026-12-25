@@ -60,6 +60,7 @@ LIST_MOST, COVER_MOST = 1_000_000, 3_000_000        # bytes
 MOST = 2 ** 40                                      # a number that is larger makes no sense, as a size or as a time
 EVERY, FRESH = 6 * 3600.0, 600.0                    # seconds between two looks at the list, and after which it is not new any more
 AGAIN, AT_MOST = 30.0, 3600.0                       # seconds after a look that failed. Doubles each time, up to the second
+PAUSES = 1.0, 3.0, 0                                # seconds. GitHub often has a problem with the first question, and none with the next one
 SLOW = 1800                                         # seconds that packages may take on an old Raspberry Pi
 SPARE = 300_000_000                                 # bytes that stay free
 OFFLINE = "The Pi Store cannot be reached. Is this Raspberry Pi in the internet?"
@@ -135,12 +136,17 @@ def load(address, most):
         raise Trouble("The address of the Pi Store has to start with https://")
     # From here on it is https.
     request = urllib.request.Request(address, headers={"User-Agent": "Pi-Home"})  # noqa: S310
-    try:
-        with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310  # nosec B310
-            data = answer.read(most + 1)
-    except (OSError, http.client.HTTPException, ValueError) as error:
-        log.info("%s: %s", address, error)
-        raise Trouble(BUSY if isinstance(error, urllib.error.HTTPError) else OFFLINE) from error
+    for pause in PAUSES:
+        try:
+            with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310  # nosec B310
+                data = answer.read(most + 1)
+            break
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            log.info("%s: %s", address, error)
+            answered = isinstance(error, urllib.error.HTTPError)
+            if not answered or error.code < 500 or not pause:
+                raise Trouble(BUSY if answered else OFFLINE) from error
+        time.sleep(pause)
     if len(data) > most:
         raise Trouble("The Pi Store sends something that is too large.")
     return data
