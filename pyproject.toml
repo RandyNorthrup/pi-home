@@ -11,7 +11,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Randy Northrup" }]
 keywords = ["raspberry-pi", "launcher", "home-screen", "kiosk", "gamepad", "opengl-es"]
-dependencies = ["numpy>=1.24", "pygame>=2.5", "Pillow>=10.0", "qrcode>=7.4"]
+dependencies = ["numpy>=1.24", "pygame>=2.5", "Pillow>=10.0", "qrcode>=7.4", "PyNaCl>=1.5"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.8", "bandit>=1.7"]

@@ -11,6 +11,9 @@ Type=simple
 User=@USER@
 SupplementaryGroups=video render input audio tty
 WorkingDirectory=@FOLDER@
+# For the file that tells apps about the network.
+RuntimeDirectory=pi-home
+RuntimeDirectoryMode=0700
 Environment=SDL_VIDEODRIVER=kmsdrm
 ExecStart=/usr/bin/python3 -u -m pi_home
 Restart=always

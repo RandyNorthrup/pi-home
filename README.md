@@ -53,9 +53,36 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows a code for the Wi-Fi, if the Pi has a hotspot, and one for the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, the time until the screen saver, and what happens when the power comes back: the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, and the network. After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
 **Screen saver:** after three minutes without a touch the picture turns black, with a few dim covers and the time floating through it. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in. After another half hour the picture stays black. Any button brings the home screen back.
+
+## The network
+
+The Raspberry Pi can be in your network and have a hotspot of its own at the same time. *Settings → Network* shows how things are, and changes them.
+
+![The network](docs/screenshots/network.jpg)
+
+- **A cable** needs no settings. Plug it in.
+- **A Wi-Fi:** choose it from the list and type the password, with a keyboard or with the keys on the display. With a controller, X deletes, Y changes to capitals and Start joins. If the password is wrong, the display says so, and everything is as it was before.
+- **The hotspot** is for phones that are not in your network, and for places without any. *Automatically* means that it comes on when there has been no other network for half a minute, and that it goes when there is one and no phone is in the hotspot any more. It can also be on *always* or *never*. Phones in the hotspot reach the Raspberry Pi, but not each other and not your network.
+
+**With a phone:** the page has a link *Wi-Fi and hotspot*. It asks for a code that the TV shows, so only people in the room can change the network.
+
+**Hotspot and Wi-Fi together:** with a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. That always works. With the built-in one alone, both have to share a channel. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
+
+**Channels** depend on the country: `sudo raspi-config nonint do_wifi_country US`
+
+**A fixed address beside the one of the router**, for a direct cable to a computer. `nmcli connection show` tells the name of the connection:
+
+```bash
+sudo nmcli connection modify "Wired connection 1" ipv4.method auto ipv4.addresses 192.168.88.2/24 ipv4.dhcp-timeout infinity
+sudo nmcli connection up "Wired connection 1"
+```
+
+The last word matters: without it, the fixed address goes away after some minutes when there is no router.
+
+**If Motion Studio or Motion Games had a hotspot here before**, it keeps its name and its password. The installer hands it over from hostapd to NetworkManager, and `--remove` hands it back. To leave the network alone, install with `sudo KEEP_NETWORK=1 pi-home/scripts/install.sh`.
 
 ## Adding an app of your own
 
@@ -89,6 +116,17 @@ def take_display():
             line.recv(1)
 ```
 
+**Where phones find the app.** `PI_HOME_NETWORK` is the path of a JSON file that Pi Home keeps up to date while the app runs. Only the user of Pi Home can read it, because the password of the hotspot is in it. Read it again whenever you show how to connect, since the hotspot comes and goes:
+
+```json
+{
+  "ssid": "Pi Home", "password": "...", "portal_url": "http://192.168.4.1", "ap_enabled": true,
+  "addresses": ["http://192.168.1.20"], "wifi": "Name of the Wi-Fi"
+}
+```
+
+`ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
+
 ## Working on it
 
 ```bash
@@ -98,4 +136,4 @@ python -m pytest
 ruff check .
 ```
 
-It runs in a window on a workstation. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). The code is under the [MIT License](LICENSE).
+It runs in a window on a workstation. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).

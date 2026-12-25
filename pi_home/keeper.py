@@ -30,6 +30,7 @@ ALONE = 30.0            # seconds without another network until the hotspot come
 AT_START = 45.0         # the same after a start, while the Raspberry Pi may still be joining something
 LINGER = 30.0           # seconds that the hotspot stays after it is not needed any more
 CALM, EAGER = 30.0, 2.0  # seconds between two looks at everything, and while something changes
+HOPE = 60.0             # seconds after which nobody waits eagerly any more
 AGAIN = 20.0            # seconds until a hotspot that does not start is tried again. Doubles up to
 AT_MOST = 300.0
 SEARCHES = 120, 240, 480, 900   # seconds until a hotspot on the only radio pauses to look for a known Wi-Fi
@@ -62,6 +63,7 @@ class Keeper(threading.Thread):
         self._search, self._searches = None, 0
         self._both, self._limit = None, ""                              # whether one radio can do both. None: nobody knows yet
         self._guests, self._counted = 0, -1e9                           # phones in the hotspot, and when they have been counted
+        self._hoping = None                                             # since when something is connecting
         self._told = None
 
     # -- for other threads ------------------------------------------------------------------
@@ -136,8 +138,10 @@ class Keeper(threading.Thread):
         """Files of the kernel say for free whether something has changed."""
         fresh = self._fingerprint()
         changed, self._print = fresh != self._print, fresh
-        since = self._clock() - self._looked
-        return changed or since > CALM or since > EAGER and any(device.busy for device in self._devices)
+        now, busy = self._clock(), any(device.busy for device in self._devices)
+        self._hoping = None if not busy or changed else now if self._hoping is None else self._hoping
+        since = now - self._looked
+        return changed or since > CALM or busy and since > EAGER and now - (self._hoping or now) < HOPE
 
     @staticmethod
     def _fingerprint():
@@ -347,8 +351,12 @@ class Keeper(threading.Thread):
         """Look for Wi-Fis, unless the only radio is busy."""
         self._seen = self._clock()
         radio = next((radio for radio in sorted(self._radios, key=lambda radio: not radio.usb) if radio is not self._hot and radio.state >= nm.SEARCHING), None)
-        if radio is not None:
-            self._places = nm.look(radio.name)
+        if radio is None:
+            return
+        if not self._places:  # what it has heard before comes at once
+            self._places = nm.look(radio.name, fresh=False)
+            self._publish()
+        self._places = nm.look(radio.name)
 
     def _join(self, ssid, password, hidden):
         self._refresh()

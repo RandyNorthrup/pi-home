@@ -185,6 +185,27 @@ def test_a_cable_to_a_computer_is_no_network_but_one_to_a_router_is(start):
     assert not now.hotspot and now.cable == "on" and now.lan == ["192.168.1.50:8080"] and not air.hotspot
 
 
+def test_a_fixed_address_beside_a_router_that_never_answers(start):
+    """NetworkManager then says "connecting" for as long as the cable is there, and the address works all the time."""
+    def prepare(air):
+        air.plug()
+        air.cable.state = 70
+
+    air, _, run = start(prepare)
+    now = run(20)
+    assert (now.cable, now.cable_address) == ("direct", "192.168.88.2") and now.hotspot
+    before = len(air.said)
+    run(300)
+    assert len(air.said) - before < 100
+    air.cable.address = ""
+    assert run(40).cable == "waiting"
+    before = len(air.said)
+    run(60)
+    middle = len(air.said)
+    run(60)
+    assert middle - before > 2 * (len(air.said) - middle), "after a minute nobody expects anything soon"
+
+
 def test_a_known_wifi_gets_time_to_come_back(start):
     air, _, run = start(lambda air: air.cons.update({"h": {"id": "Home", "ssid": "Home", "mode": "sta", "psk": "12345678", "auto": True, "hidden": False}}))
     assert not run(40).hotspot
@@ -417,6 +438,18 @@ def test_the_only_radio_looks_for_the_usual_wifi_now_and_then(start):
     air.deaf = 2
     now = run(1000)
     assert now.wifi == "Home" and not now.hotspot
+
+
+def test_what_is_known_already_comes_at_once(start):
+    air, keep, run = start(home)
+    run(4)
+    keep._places, seen = [], []
+    publish = keep._publish
+    keep._publish = lambda **more: (publish(**more), seen.append(([place.ssid for place in keep.now.places], air.now)))
+    keep.look()
+    air.deaf = 1        # the look itself finds nothing
+    keep.step()
+    assert seen[0][0] == ["Home; 5:\\"]
 
 
 def test_somebody_wants_to_look_around(start):

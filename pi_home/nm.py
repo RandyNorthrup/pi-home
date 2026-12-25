@@ -19,7 +19,7 @@ NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
 TWIN = "ap0"
 PATIENCE = 40                           # seconds that a connection may take
-AWAY, SEARCHING = 20, 30                # states of NetworkManager: unavailable, disconnected. Up to 100 it is connecting, then it is connected
+AWAY, SEARCHING, ADDRESSED = 20, 30, 70  # states of NetworkManager: unavailable, disconnected, getting an address. At 100 it is connected
 RADAR = range(52, 145)                  # channels on which a hotspot has to listen for radar first, for a minute or more
 REASONS = (                             # what nmcli says, and what it means
     ("Secrets were required", "password"), ("could not be found", "gone"), ("IP configuration could not be reserved", "address"),
@@ -31,7 +31,7 @@ class Trouble(Exception):
     """``why`` is one of the words in REASONS, or "other"."""
 
     def __init__(self, text):
-        super().__init__(text)
+        super().__init__(next((line for line in text.splitlines() if line.startswith("Error")), text))  # nmcli adds warnings and hints
         self.why = next((why for part, why in REASONS if part in text), "other")
 
 
@@ -51,11 +51,12 @@ class Device:
 
     @property
     def on(self):
-        return self.state >= 100
+        """A cable may have a fixed address, which works at once although NetworkManager still waits for one of a router."""
+        return self.state >= 100 or self.kind == "ethernet" and self.state >= ADDRESSED and bool(self.address)
 
     @property
     def busy(self):
-        return SEARCHING < self.state < 100
+        return SEARCHING < self.state < 100 and not self.on
 
 
 @dataclass(frozen=True)
