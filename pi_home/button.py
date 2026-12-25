@@ -1,8 +1,9 @@
 """The home button: held for a second, it leads back from any app.
 
 It is the button in the middle of a game controller (Xbox, PS), or the Windows
-key of a keyboard. The app has the display, but every program may read the
-devices, so this works without any help from the app.
+key of a keyboard, or "Back" on the remote control of a TV. The app has the
+display, but every program may read the devices, so this works without any help
+from the app.
 """
 
 import glob
@@ -12,6 +13,8 @@ import selectors
 import struct
 import threading
 import time
+
+from . import remote
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ class HomeButton(threading.Thread):
         super().__init__(daemon=True, name="home button")
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
+        self._remotes = set()               # the paths that belong to a TV
 
     def run(self):
         with selectors.DefaultSelector() as selector:
@@ -58,6 +62,8 @@ class HomeButton(threading.Thread):
                 log.debug("cannot listen to %s: %s", path, error)
                 continue
             self._devices[path] = file
+            if remote.is_remote(file):
+                self._remotes.add(path)
 
     def _read(self, selector, key):
         path = key.data
@@ -70,10 +76,11 @@ class HomeButton(threading.Thread):
         if not data:  # unplugged
             selector.unregister(key.fd)
             os.close(self._devices.pop(path))
+            self._remotes.discard(path)
             self._down = {held: since for held, since in self._down.items() if held[0] != path}
             return
         for _, _, kind, code, value in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
-            if kind == KEY and code in HOME:
+            if kind == KEY and (code in HOME or code == remote.BACK and path in self._remotes):
                 if value == 1:
                     self._down[path, code] = time.monotonic()
                 elif value == 0:

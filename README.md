@@ -12,7 +12,7 @@ A home screen for the Raspberry Pi. The Pi starts straight into it, without a lo
 
 - A Raspberry Pi with Raspberry Pi OS Lite. It is tested on a 3 Model B+ with version 13.
 - A TV, a monitor or a projector.
-- One of these: a game controller (Xbox, PlayStation and others that SDL knows), a keyboard, a mouse, or a phone in the same network.
+- One of these: a game controller (Xbox, PlayStation and others that SDL knows), a keyboard, a mouse, the remote control of the TV, or a phone in the same network.
 
 ## Installation
 
@@ -42,12 +42,14 @@ Only the login on the display goes. SSH asks for a password or key as before.
 
 ## Using it
 
-| | Controller | Keyboard | Mouse |
-|---|---|---|---|
-| Move | D-pad or left stick | Arrow keys | Point |
-| Choose | A / ✕ | Enter | Click |
-| Back | B / ○ | Esc | Right click |
-| **Home, from any app** | Hold the Xbox or PS button for a second | Hold the Windows key for a second | |
+| | Controller | Keyboard | Mouse | TV remote |
+|---|---|---|---|---|
+| Move | D-pad or left stick | Arrow keys | Point | Arrows |
+| Choose | A / ✕ | Enter | Click | OK |
+| Back | B / ○ | Esc | Right click | Back |
+| **Home, from any app** | Hold the Xbox or PS button for a second | Hold the Windows key for a second | | Hold Back for a second |
+
+The remote control of a TV works through the HDMI cable if the TV has CEC and it is switched on in the menu of the TV. Makers have their own names for it: Anynet+ (Samsung), Simplink (LG), Bravia Sync (Sony), EasyLink (Philips), Viera Link (Panasonic).
 
 **With a phone:** choose the green button. It shows a code for the Wi-Fi, if the Pi has a hotspot, and one for the page. Tap an app there, and the phone follows to the page of the app.
 

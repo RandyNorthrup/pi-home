@@ -17,7 +17,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 
 import pygame
 
-from . import apps as shelf, console
+from . import apps as shelf, console, remote
 from .button import HomeButton
 from .screen import Screen, run
 from .server import Page
@@ -196,5 +196,7 @@ def main(arguments=None):
     home = Home(Settings(), port=options.port)
     for sign in signal.SIGINT, signal.SIGTERM:
         signal.signal(sign, home.stop)
+    if sys.platform == "linux":
+        remote.introduce()
     with console.quiet():
         home.run()
