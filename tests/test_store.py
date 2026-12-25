@@ -170,7 +170,8 @@ def test_what_an_app_remembers_goes_only_if_somebody_wants_that(shop, pi):
 
 
 def test_an_app_cannot_claim_what_belongs_to_others(install):
-    for data in (["../x"], ["/etc"], [".config"], [".ssh"], ["Documents"], [".a/../../x"], [".local/share"], [5], "x", [""], ["."], [".."], [".a/"], [".a/.."]):
+    for data in (["../x"], ["/etc"], [".config"], [".ssh"], ["Documents"], [".a/../../x"], [".local/share"], [5], "x", [""], ["."], [".."], [".a/"], [".a/.."],
+                 [".ssh/bad"], [".bashrc"], [".local/bin"], [".local/bin/bad"], [".config/systemd/bad"], [".other.json"], [".config/other"], [".pi_home_bad.json"]):
         install("Bad", data=data)
         assert not apps.find(), data
         store._clear(next((Path(os.environ["PI_HOME_APPS"]).parent).glob("bad")))
@@ -202,11 +203,11 @@ def test_a_version_with_a_mistake_is_not_installed(shop, pi, tmp_path):
 @pytest.mark.parametrize("moment", ["before", "between", "after"])
 def test_a_power_cut_while_the_versions_change_places(tmp_path, moment):
     place, target = tmp_path / "apps", tmp_path / "apps" / "racing"
-    new, old = place / store.WORK / "new" / "racing", place / store.WORK / "old" / "racing"
+    new, old = place / store.WORK / "new-1" / "racing", place / store.WORK / "old-2" / "racing"
     for folder, version in (((new, "2"), (target, "1")) if moment == "before" else ((new, "2"), (old, "1")) if moment == "between" else ((target, "2"), (old, "1"))):
         folder.mkdir(parents=True)
         (folder / "version").write_text(version)
-    store.tidy(place)
+    assert store.tidy(place) == (moment == "between")
     assert os.listdir(place) == ["racing"] and (target / "version").read_text() == ("2" if moment == "after" else "1")
 
 
@@ -223,7 +224,7 @@ def test_a_power_cut_while_an_app_is_removed_does_not_bring_a_half_one_back(shop
 
 
 def test_the_old_version_comes_back_if_the_new_one_cannot_take_its_place(tmp_path, monkeypatch):
-    fresh, target = tmp_path / "apps" / store.WORK / "new" / "racing", tmp_path / "apps" / "racing"
+    fresh, target = tmp_path / "apps" / store.WORK / "new-1" / "racing", tmp_path / "apps" / "racing"
     for folder, version in (fresh, "2"), (target, "1"):
         folder.mkdir(parents=True)
         (folder / "version").write_text(version)
@@ -234,6 +235,7 @@ def test_the_old_version_comes_back_if_the_new_one_cannot_take_its_place(tmp_pat
             raise OSError(5, "the card is worn out")
         return rename(self, to)
 
+    monkeypatch.setattr(store, "_exchange", lambda *_: False)
     monkeypatch.setattr(Path, "rename", fail)
     with pytest.raises(OSError):
         store._swap(fresh, target)
@@ -255,6 +257,176 @@ def test_what_somebody_works_on_is_left_alone(shop, pi, tmp_path, install):
     install("By Hand")
     shop.publish("by-hand", "1.0.0")
     assert look(pi).mine["by-hand"].kind == "own" and not pi.now.updates
+
+
+@pytest.fixture()
+def racing(shop, pi, tmp_path):
+    """An app from the store, for which there is an update."""
+    shop.publish("racing", "1.0.0")
+    look(pi)
+    do(pi, ("get", "racing"))
+    shop.publish("racing", "1.1.0", 2000)
+    assert look(pi).updates == ("racing",)
+    return tmp_path / "apps" / "racing"
+
+
+def test_work_in_a_copy_of_the_store_is_never_lost(pi, racing):
+    (racing / "version").write_text("mine")
+    now = do(pi, ("get", "racing"))     # what the store knows is older than this change
+    assert not now.good and "stays as it is" in now.note and (racing / "version").read_text() == "mine" and now.mine["racing"].kind == "own" and not now.updates
+    git(racing, "stash")
+    assert look(pi).mine["racing"].kind == "own", "it is only put aside"
+    git(racing, "stash", "pop")
+    git(racing, "commit", "-aqm", "mine")
+    assert look(pi).mine["racing"].kind == "own", "it is saved, but not on a branch"
+    git(racing, "reset", "-q", "--hard", "HEAD~0")
+    assert "stays as it is" in do(pi, ("get", "racing")).note and (racing / "version").read_text() == "mine"
+
+
+def test_nothing_is_removed_without_telling_what_is_lost(pi, racing):
+    assert "again in the Pi Store" in store.losses(pi.now, "racing")
+    (racing / "notes.txt").write_text("mine")
+    now = do(pi, ("remove", "racing"))
+    assert not now.good and "nothing has been removed" in now.note and (racing / "notes.txt").exists()
+    assert "gone for good" in store.losses(now, "racing")
+    assert do(pi, ("remove", "racing")).good and not racing.exists(), "now they know"
+
+
+def test_a_folder_that_is_no_app_right_now(shop, pi, racing):
+    (racing / "pi-home.json").write_text("{ a mistake")
+    assert "racing" not in look(pi).mine
+    now = do(pi, ("get", "racing"))
+    assert not now.good and "stays as it is" in now.note and (racing / "pi-home.json").read_text() == "{ a mistake"
+
+
+def test_files_that_git_ignores_come_along(shop, pi, tmp_path):
+    place = shop.publish("racing", "1.0.0")
+    (place / ".gitignore").write_text("*.local\n__pycache__/\nown/\nlater\n")
+    shop.publish("racing", "1.0.1")
+    look(pi)
+    do(pi, ("get", "racing"))
+    folder = tmp_path / "apps" / "racing"
+    for name in "key.local", "own/deep/tune", "own/__pycache__/x.pyc", "pi_home/__pycache__/x.pyc", "pi_home/a.local", "later":
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(f"mine: {name}")
+    (place / "later").write_text("the app has this now")
+    git(place, "add", "-f", "later")
+    shop.publish("racing", "1.1.0", 2000)
+    look(pi)
+    assert do(pi, ("get", "racing")).good and (folder / "version").read_text() == "1.1.0"
+    for name in "key.local", "own/deep/tune", "pi_home/a.local":
+        assert (folder / name).read_text() == f"mine: {name}"
+    assert (folder / "later").read_text() == "the app has this now" and not (folder / "own" / "__pycache__").exists() and not (folder / "pi_home" / "__pycache__").exists()
+
+
+def test_another_app_with_the_same_name(shop, pi, tmp_path):
+    shop.publish("racing", "2.0.0", 5000)
+    fork = Shop(tmp_path / "elsewhere").publish("racing", "0.1.0", 1000)
+    git(tmp_path / "apps", "clone", "-q", fork.as_uri(), "racing")
+    now = look(pi)
+    assert now.mine["racing"].kind == "clone" and not now.updates and "not in the Pi Store" in store.losses(now, "racing")
+    assert "stays as it is" in do(pi, ("get", "racing")).note and (tmp_path / "apps" / "racing" / "version").read_text() == "0.1.0"
+
+
+@pytest.mark.parametrize("address", ["https://github.com/Some/App", "https://github.com/some/app.git", "git@github.com:Some/App.git", "ssh://git@github.com/some/app", "https://www.github.com/some/app/"])
+def test_the_same_place_in_other_words(address):
+    assert store._place(address) == "https://github.com/some/app" != store._place("https://github.com/other/app")
+
+
+@posix
+def test_a_link_to_a_folder_is_only_a_link(shop, pi, tmp_path):
+    place = shop.publish("racing", "1.0.0")
+    (tmp_path / "apps" / "racing").symlink_to(place)
+    assert look(pi).mine["racing"].kind == "own"
+    assert do(pi, ("remove", "racing")).good and not os.listdir(tmp_path / "apps") and (place / "version").exists()
+
+
+@posix
+def test_only_one_program_at_a_time_changes_apps(pi, racing, tmp_path):
+    code = "import fcntl, sys, time; file = open(sys.argv[1], 'w'); fcntl.flock(file, fcntl.LOCK_EX); print('it is mine', flush=True); time.sleep(1.5)"
+    with subprocess.Popen([sys.executable, "-c", code, str(store.CACHE.parent / "store.lock")], stdout=subprocess.PIPE) as other:
+        other.stdout.readline()
+        half = tmp_path / "apps" / store.WORK / "new-x" / "other"
+        half.mkdir(parents=True)
+        Store(tmp_path / "apps", home=tmp_path / "pi-home", address=LIST).begin()
+        assert half.exists(), "the other program is just putting it together"
+        said = []
+        store.fetch(pi.now.offer("racing"), racing, lambda words, _share: said.append((words, other.poll())))
+        assert "Waiting" in said[0][0] and next(code for words, code in said if "Downloading" in words) == 0
+    assert (racing / "version").read_text() == "1.1.0" and not half.exists()
+
+
+@posix
+def test_two_folders_change_places_in_one_step(tmp_path):
+    for name in "one", "two":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / name).write_text("")
+    assert store._exchange(tmp_path / "one", tmp_path / "two") and os.listdir(tmp_path / "one") == ["two"] and os.listdir(tmp_path / "two") == ["one"]
+    assert not store._exchange(tmp_path / "one", tmp_path / "none") and (tmp_path / "one").exists()
+
+
+def test_without_that_step_it_takes_two(pi, racing, monkeypatch):
+    monkeypatch.setattr(store, "_exchange", lambda *_: False)
+    assert do(pi, ("get", "racing")).good and (racing / "version").read_text() == "1.1.0" and os.listdir(racing.parent) == ["racing"]
+
+
+def test_an_app_that_comes_back_after_a_power_cut_is_shown(pi, racing, tmp_path):
+    (racing.parent / store.WORK / "old-1").mkdir(parents=True)
+    racing.rename(racing.parent / store.WORK / "old-1" / "racing")
+    again = Store(tmp_path / "apps", home=tmp_path / "pi-home", address=LIST)
+    again.begin()
+    assert again.now.changes == 1 and "racing" in again.now.mine and (racing / "version").exists()
+
+
+def test_what_cannot_be_deleted_is_in_nobodys_way(pi, racing, monkeypatch):
+    clear = store._clear
+    monkeypatch.setattr(store, "_clear", lambda path: clear(path) if store.WORK not in str(path) else False)
+    now = do(pi, ("get", "racing"))
+    assert now.good and now.mine["racing"].version == "1.1.0" and now.note == "Racing is now version 1.1.0."
+    monkeypatch.setattr(store, "_clear", clear)
+    assert store.tidy(racing.parent) is False and os.listdir(racing.parent) == ["racing"] and (racing / "version").read_text() == "1.1.0"
+
+
+@posix
+def test_locked_folders_are_deleted_and_links_are_not_followed(tmp_path):
+    outside, folder = tmp_path / "outside", tmp_path / "folder"
+    outside.write_text("")
+    outside.chmod(0o400)
+    (folder / "locked" / "deep").mkdir(parents=True)
+    (folder / "locked" / "deep" / "file").write_text("")
+    (folder / "locked" / "link").symlink_to(outside)
+    (folder / "locked").chmod(0)
+    assert store._clear(folder) and not folder.exists() and outside.stat().st_mode & 0o777 == 0o400
+
+
+def test_a_running_app_is_left_alone(pi, racing):
+    assert pi.play("racing")
+    now = do(pi, ("get", "racing"), ("remove", "racing"))
+    assert not now.good and "end it first" in now.last and not now.note and not now.waiting and (racing / "version").read_text() == "1.0.0"
+    pi.rest()
+    pi.get("racing")
+    assert not pi.play("racing"), "it is just being updated"
+    assert do(pi).good and pi.play("racing")
+
+
+def test_a_card_that_cannot_be_written(shop, pi, monkeypatch, tmp_path):
+    shop.publish("racing", "1.0.0")
+    (tmp_path / "file").write_text("")
+    monkeypatch.setattr(store, "CACHE", tmp_path / "file" / "store")
+    pi._next = 0.0
+    pi.step()
+    assert [offer.id for offer in pi.now.offers] == ["racing"] and not pi.now.note, "the display stays dark"
+
+
+def test_strange_texts_and_numbers():
+    good = {"id": "a", "name": "A\0\ud800 \x1b[1mB", "code": "https://github.com/x/a", "version": "1.2.0", "commit": "a" * 40, "date": 5, "about": "x\0y", "needs": 5}
+    offer = store.read_offer(good)
+    assert (offer.name, offer.about, offer.needs) == ("A [1mB", "xy", "")
+    for wrong in {"size": 10 ** 400}, {"date": -1}, {"date": 2 ** 70}, {"date": True}, {"name": "\0"}:
+        with pytest.raises(ValueError):
+            store.read_offer({**good, **wrong})
+    with pytest.raises(Trouble, match="cannot be read"):
+        store.read_list("[" * 100_000)
 
 
 def test_a_copy_that_is_newer_than_the_store_stays(shop, pi, tmp_path):
@@ -299,11 +471,12 @@ def test_without_the_internet(shop, pi, tmp_path):
 
 def test_the_store_is_quiet_while_an_app_is_on(shop, pi):
     clock = [0.0]
-    pi._clock, pi._next, pi.resting = lambda: clock[0], 0.0, True
+    pi._clock, pi._next = lambda: clock[0], 0.0
+    assert pi.play("other")
     before = len(shop.asked)
     pi.step()
     assert len(shop.asked) == before
-    pi.resting = False
+    pi.rest()
     pi.step()
     assert len(shop.asked) > before
 

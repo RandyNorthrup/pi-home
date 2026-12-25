@@ -211,8 +211,12 @@ def test_the_store_rests_while_an_app_is_on(home, install, monkeypatch):
     seen = []
     test = app(install, "")
     play = home._play
-    monkeypatch.setattr(home, "_play", lambda app: seen.append(home.store.resting) or play(app))
-    assert home.play(test) == "" and seen == [True] and not home.store.resting
+    monkeypatch.setattr(home, "_play", lambda app: seen.append(home.store.playing) or play(app))
+    assert home.play(test) == "" and seen == [test.id] and not home.store.playing
+    home.store.close()
+    home.store.join(10)
+    home.store._say(waiting=(test.id,))
+    assert "wait" in home.play(test) and len(seen) == 1, "it would start with half of its files"
 
 
 class Stage:
@@ -257,6 +261,14 @@ def test_what_happens_while_the_home_screen_is_there(home, install, monkeypatch)
         ask()
         assert home.wanted is None and not stage.started and stage.result is None, "it waits until everything is done"
         home.store._say(waiting=())
+        ask()
+        assert stage.result == ("renew", None)
+        home.store._say(restart=False)
+        stage.result = None
+        home._renewed("Please run that.")
+        ask()
+        assert stage.result is None and stage.said[-1] == "Please run that."
+        home._renewed("")
         ask()
         return stage.result
 

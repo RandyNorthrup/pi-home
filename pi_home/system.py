@@ -41,15 +41,16 @@ def _is_installed():
 
 
 def renew(tell):
-    """Run the installer in the background. At its end it starts Pi Home again. ``tell`` is called if somebody has to help."""
+    """Run the installer in the background. ``tell`` gets "" when Pi Home may start again, or what somebody has to do."""
     def work():
         log.info("the installer runs again")
-        # Not a part of this service: it goes on while the service starts again.
-        answer = subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemd-run", "--quiet", "--collect", "--pipe", "--wait", f"--setenv=HOME_USER={_me()}", str(SCRIPT)],
+        # Not a part of this service, so that it goes on if the service ends. It does not start
+        # the service again: somebody may just have started an app.
+        answer = subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemd-run", "--quiet", "--collect", "--pipe", "--wait", f"--setenv=HOME_USER={_me()}", "--setenv=NO_RESTART=1", str(SCRIPT)],
                                 capture_output=True, text=True, check=False)
         if answer.returncode:
             log.error("the installer did not work: %s", (answer.stderr or answer.stdout).strip()[-600:])
-            tell(BY_HAND)
+        tell(BY_HAND if answer.returncode else "")
 
     thread = threading.Thread(target=work, daemon=True, name="installer")
     thread.start()

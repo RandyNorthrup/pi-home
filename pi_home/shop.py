@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image as Picture
 
 from .draw import W, rounded
-from .store import SELF, cover_file, kept, size_of
+from .store import SELF, cover_file, kept, losses, places, size_of
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +25,10 @@ def megabytes(size):
 
 
 def day(seconds):
-    then = time.localtime(seconds)
+    try:
+        then = time.localtime(seconds)
+    except (OverflowError, OSError, ValueError):    # what a system with 32 bits does not know
+        return "another time"
     return f"{time.strftime('%B', then)} {then.tm_mday}, {then.tm_year}"
 
 
@@ -51,6 +54,10 @@ class Shop:
 
     def chosen(self):
         offers = self.offers
+        if self.open is not None:   # it stays the same one, also if the list changes
+            self.at = next((at for at, offer in enumerate(offers) if offer.id == self.open), self.at)
+            if self.at >= len(offers) or offers[self.at].id != self.open:
+                self._close()
         self.at = min(self.at, max(0, len(offers) - 1))
         return offers[self.at] if offers else None
 
@@ -378,11 +385,11 @@ class Care:
             return go
 
         back = leave if from_shop else lambda: self.one(number)
-        things, lines = kept(mine.data), []
-        lines.append("You can get it again in the Pi Store." if self.now.offer(number) else "It is not in the Pi Store, so it does not come back from there.")
+        things, lines = kept(mine.data), [losses(self.now, number)]
         choices = [self.choice("Cancel", back), self.choice("Uninstall", act(False))]
         if things:
             size = megabytes(size_of(things))
-            lines.append("Its settings stay, unless you delete them as well.")
+            lines.append(f"Its settings stay, unless you delete them as well: {places(things)}")
             choices.append(self.choice("Uninstall and delete its settings", act(True), lambda: size))
-        return self._open(f"Uninstall {mine.name}?", choices, tuple(lines), back=back, update=lambda panel: None)
+        lines = tuple(part for line in lines for part in self.screen.pen.lines(line, 23, 720))
+        return self._open(f"Uninstall {mine.name}?", choices, lines, back=back, update=lambda panel: None)

@@ -37,7 +37,8 @@ def test_somebody_is_asked_to_help_only_if_it_does_not_work(monkeypatch, code):
     asked, said = [], []
     monkeypatch.setattr(system.subprocess, "run", lambda command, **_: asked.append(command) or subprocess.CompletedProcess(command, code, "", "sudo: a password is required"))
     system.renew(said.append).join(5)
-    assert asked[0][:2] == ["/usr/bin/sudo", "-n"] and asked[0][-1].endswith("scripts/install.sh") and said == ([system.BY_HAND] if code else [])
+    assert asked[0][:2] == ["/usr/bin/sudo", "-n"] and asked[0][-1].endswith("scripts/install.sh") and "--setenv=NO_RESTART=1" in asked[0]
+    assert said == [system.BY_HAND if code else ""]
 
 
 def test_the_installer_finds_the_level():
@@ -50,11 +51,42 @@ def test_the_installer_finds_the_level():
 @posix
 @pytest.mark.parametrize(("names", "good"), [
     (["python3-opencv", "g++", "libstdc++6", "gcc"], True), ([], False), (["openssh-server-"], False), (["-o", "x"], False), (["--reinstall"], False), (["./x.deb"], False),
-    (["/tmp/x.deb"], False), (["a=1"], False), (["a/b"], False), (["x*"], False), (["A"], False), (["gcc", "sudo-"], False), (["a b"], False), (["gcc\nx"], False), (["x"] * 41, False),
+    (["/tmp/x.deb"], False), (["a=1"], False), (["a/b"], False), (["x*"], False), (["A"], False), (["gcc", "sudo-"], False), (["a b"], False), (["gcc\nx"], False), (["x"] * 101, False),
 ])
 def test_only_names_of_packages_become_root(names, good):
     answer = subprocess.run(["/bin/bash", "-p", str(SCRIPTS / "get-packages.sh"), *names], env={**os.environ, "PI_HOME_CHECK_ONLY": "1"}, capture_output=True, text=True, check=False)
     assert (answer.returncode == 0) == good, answer.stderr
+
+
+FAKE = """#!/bin/bash
+echo "$(basename "$0") $*" >>said
+case "$(basename "$0") $*" in
+  "apt-get update") if [[ -e locked ]]; then rm locked; echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 5" >&2; exit 100; fi ;;
+  "apt-cache pkgnames good") echo good; echo good-doc ;;
+  "apt-get install"*) if [[ -e broken ]]; then echo "E: no internet" >&2; exit 100; fi ;;
+esac
+"""
+
+
+@posix
+@pytest.mark.parametrize(("names", "files", "code", "installs"), [
+    (["good"], [], 0, True), (["good"], ["locked"], 0, True), (["good"], ["broken"], 1, True), (["good", "go.+"], [], 3, False), (["goo"], [], 3, False),
+])
+def test_how_packages_are_installed(tmp_path, names, files, code, installs):
+    """With programs that only write down what they are asked for."""
+    for name in "dpkg", "apt-get", "apt-cache", "sleep":
+        (tmp_path / name).write_text(FAKE)
+        (tmp_path / name).chmod(0o755)
+    for name in files:
+        (tmp_path / name).write_text("")
+    script = (SCRIPTS / "get-packages.sh").read_text(encoding="utf-8")
+    assert script.count("\nexport PATH=") == script.count("\ncd /\n") == 1
+    script = script.replace("export PATH=", f"export PATH={tmp_path}:").replace("\ncd /\n", f"\ncd {tmp_path}\n")
+    answer = subprocess.run(["/bin/bash", "-p", "-c", script, "x", *names], capture_output=True, text=True, check=False)
+    said = (tmp_path / "said").read_text().splitlines()
+    assert answer.returncode == code and said.count("apt-get update") == (2 if "locked" in files else 1) and ("sleep 5" in said) == ("locked" in files)
+    assert (said[-1] == f"apt-get install -y --no-install-recommends --no-remove -- {' '.join(names)}") == installs and said[0] == "dpkg --configure -a"
+    assert "broken" not in files or "no internet" in answer.stderr
 
 
 @posix

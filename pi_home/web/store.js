@@ -77,10 +77,10 @@ $("back").onclick = () => { shown = ""; open("shelf"); };
 $("remove").onclick = () => {
   const app = shop.apps.find((one) => one.id === shown);
   put("sure-title", `Uninstall ${app.name}?`);
-  put("sure-text", app.offered ? "You can get it again in the Pi Store." : "It is not in the Pi Store, so it does not come back from there.");
+  put("sure-text", app.losses);
   $("data-label").hidden = !app.data;
   $("data").checked = false;
-  $("data-text").textContent = `Delete its settings as well (${size(app.data)})`;
+  $("data-text").textContent = `Delete its settings as well (${size(app.data)}): ${app.places}`;
   open("sure");
 };
 $("sure-no").onclick = () => open("one");

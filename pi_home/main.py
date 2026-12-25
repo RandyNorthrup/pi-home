@@ -46,12 +46,13 @@ class Home:
         self.door = open_door()
         self.store = Store()
         self.store.start()
-        self.notice = ""        # what somebody has to do, for the home screen
+        self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
         if system.is_old():
-            system.renew(self._notice)
+            system.renew(self._renewed)
 
-    def _notice(self, text):
-        self.notice = text
+    def _renewed(self, trouble):
+        """The installer has run again."""
+        self.notice, self.stale = trouble, not trouble
 
     def stop(self, *_):
         """The system wants the home screen to end."""
@@ -70,7 +71,7 @@ class Home:
                 continue
             what, how = chosen
             if what == "renew":
-                log.info("Pi Home has a new version of itself")
+                log.info("Pi Home starts again, because it has a new version of itself")
                 return  # the system starts it again
             if what == "power":
                 self.settings.change(running="")
@@ -104,7 +105,7 @@ class Home:
                 if screen.leaving is None:  # the store is busy with it
                     self.wanted = None
                     page.starting = ""
-            if now.restart and not now.waiting and screen.leaving is None:
+            if (now.restart or self.stale) and not now.waiting and screen.leaving is None:
                 screen.result = "renew", None
             if self.over.is_set():
                 screen.result = "end", None
@@ -131,14 +132,15 @@ class Home:
     # -- an app -----------------------------------------------------------------------------
     def play(self, app):
         """Run it until it ends or somebody wants to go home. Returns what went wrong, or nothing."""
-        log.info("starting %s", app.name)
-        self.settings.change(running=app.id)
-        self.button.pressed.clear()
-        self.store.resting = True
+        if not self.store.play(app.id):
+            return f"{app.name} is just being changed. Please wait a moment."
         try:
+            log.info("starting %s", app.name)
+            self.settings.change(running=app.id)
+            self.button.pressed.clear()
             return self._play(app)
         finally:
-            self.store.resting = False
+            self.store.rest()
 
     def _play(self, app):
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
@@ -152,7 +154,7 @@ class Home:
         began, ended = time.monotonic(), False
         try:
             self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             log.error("cannot start %s: %s", app.name, error)
             self.leave()
             self.settings.change(running="")

@@ -69,7 +69,7 @@ The orange bag opens it. Pick an app to read about it, and choose **Get**. The r
 - **Uninstalling:** on the page of the app or in *Settings → Apps*. What an app remembers, such as its settings, stays for the next time. If you want that gone too, choose *Uninstall and delete its settings*.
 - **With a phone:** the page has a link *Pi Store*. As with the network, it asks for the code that the TV shows.
 
-A new version is put together beside the old one and changes places with it only when it is complete. So a lost connection or a power cut never leaves half an app behind. A copy that you have changed yourself, or that did not come from the store, is never replaced.
+A new version is put together beside the old one and changes places with it only when it is complete. So a lost connection or a power cut never leaves half an app behind. A copy that you have changed yourself, or that did not come from the store, is never replaced, and Pi Home tells you before you uninstall one.
 
 The store asks GitHub for the list after a start and then every six hours, and never while an app is on. It sends nothing about you or your apps, but as with every website, GitHub sees the address of your connection. Another list is possible: `PI_HOME_STORE` in the environment of the service is its address.
 
@@ -119,7 +119,7 @@ An app is a folder in your home folder, in `~/apps` or in `/opt`, with a file `p
 }
 ```
 
-Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. `data` names the files and folders in the home folder where the app remembers something. They have to be its own. People can delete them when they uninstall it. The home screen finds a new app the next time that it appears.
+Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. `data` names the files and folders in the home folder where the app remembers something. They have to be its own, so every word of the name of the app has to be in their names, as in this example. People can delete them when they uninstall it. The home screen finds a new app the next time that it appears.
 
 To put it into the store, see [pi-store](https://github.com/RandyNorthrup/pi-store#adding-an-app).
 

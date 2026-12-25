@@ -8,7 +8,7 @@ import pygame
 import pytest
 
 from pi_home import apps, store
-from pi_home.shop import day, megabytes
+from pi_home.shop import Shop, day, megabytes
 from pi_home.store import Mine, Now, Offer
 from test_screen import look, press, run, show as home  # noqa: F401
 
@@ -173,6 +173,21 @@ def test_the_settings_know_all_apps(show, fake, tmp_path):
     assert screen.panel.title == "Settings" and screen.panel.choices[screen.panel.focus].label == "Apps"
 
 
+def test_the_page_of_an_app_stays_if_the_list_changes(show, fake):
+    screen = show()
+    shop = Shop(screen)
+    shop.obey("right")
+    shop.obey("ok")
+    assert shop.open == shop.chosen().id == "app-1"
+    fake.change(offers=(offer("a-new-one", "A New One"), *fake.now.offers))
+    assert shop.chosen().id == "app-1" and shop.at == 2
+    shop.obey("ok")
+    assert fake.asked[-1] == ("get", "app-1")
+    fake.change(offers=tuple(one for one in fake.now.offers if one.id != "app-1"))
+    shop.chosen()
+    assert shop.open is None, "the store does not have it any more"
+
+
 def test_uninstalling_asks_first_and_says_what_stays(show, fake, tmp_path):
     (tmp_path / "home" / ".app").write_bytes(b"x" * 2_000_000)
     screen = show()
@@ -180,7 +195,7 @@ def test_uninstalling_asks_first_and_says_what_stays(show, fake, tmp_path):
     go(screen, "App 0")
     go(screen, "Uninstall")
     assert labels(screen) == ["Cancel", "Uninstall", "Uninstall and delete its settings"] and screen.panel.focus == 0
-    assert screen.panel.choices[2].value() == "2 MB" and "settings stay" in screen.panel.lines[1]
+    assert screen.panel.choices[2].value() == "2 MB" and "settings stay" in screen.panel.lines[1] and "~/.app" in screen.panel.lines[1]
     look(screen)
     press(screen, "RETURN")
     assert screen.panel.title == "App 0" and not any(asked[0] == "remove" for asked in fake.asked)

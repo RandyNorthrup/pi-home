@@ -18,7 +18,10 @@ All of this happens in one thread. Others read ``now`` and call ``look``, ``get`
 
 import argparse
 from collections import deque
+import contextlib
+import ctypes
 from dataclasses import dataclass, field, replace
+import errno
 import http.client
 import json
 import logging
@@ -28,12 +31,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 
 from . import apps
+
+if os.name == "posix":
+    import fcntl
 
 log = logging.getLogger(__name__)
 
@@ -47,13 +54,16 @@ FORMAT = 1                                          # of the list. A later one m
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 CODE = re.compile(r"https://github\.com/[\w-][\w.-]*/[\w-][\w.-]*")
 COMMIT, VERSION = re.compile(r"[0-9a-f]{40}"), re.compile(r"\d{1,4}(\.\d{1,4}){1,3}")
+CACHES = "__pycache__", "*.pyc", ".pytest_cache", ".mypy_cache", ".ruff_cache"    # nobody misses these
 WAYS = "https"                                      # how Git may get something
 LIST_MOST, COVER_MOST = 1_000_000, 3_000_000        # bytes
+MOST = 2 ** 40                                      # a number that is larger makes no sense, as a size or as a time
 EVERY, FRESH = 6 * 3600.0, 600.0                    # seconds between two looks at the list, and after which it is not new any more
 AGAIN, AT_MOST = 30.0, 3600.0                       # seconds after a look that failed. Doubles each time, up to the second
 SLOW = 1800                                         # seconds that packages may take on an old Raspberry Pi
 SPARE = 300_000_000                                 # bytes that stay free
 OFFLINE = "The Pi Store cannot be reached. Is this Raspberry Pi in the internet?"
+OWN = "{} has not come from the Pi Store, or somebody has changed it here. So it stays as it is. Uninstall it first to get the one of the store."
 BUSY = "The Pi Store has a problem right now. Please try it again later."
 FULL = "There is not enough space on the SD card for {}."
 INSTALLER = "sudo pi-home/scripts/install.sh"
@@ -90,6 +100,7 @@ class Mine:
     date: int = 0
     version: str = ""       # "" if nobody knows
     data: tuple = ()        # where it keeps what it remembers
+    origin: str = ""        # where Git has got it, as _place writes it
 
 
 @dataclass(frozen=True)
@@ -111,6 +122,11 @@ class Now:
     def offer(self, number):
         return next((offer for offer in self.offers if offer.id == number), None)
 
+    def comes_back(self, number):
+        """Whether the store has the same app, so that somebody who uninstalls it can get it again."""
+        offer, mine = self.offer(number), self.mine.get(number)
+        return offer is not None and mine is not None and is_same(offer, mine)
+
 
 # -- the list ------------------------------------------------------------------------------
 def load(address, most):
@@ -130,11 +146,6 @@ def load(address, most):
     return data
 
 
-def _text(data, name, most):
-    value = data.get(name, "")
-    return " ".join(value.split())[:most] if isinstance(value, str) else ""
-
-
 def read_offer(data, base=""):
     """One app of the list, or ValueError."""
     if not isinstance(data, dict):
@@ -142,12 +153,12 @@ def read_offer(data, base=""):
     for name, form in ("id", ID), ("code", CODE), ("commit", COMMIT), ("version", VERSION):
         if not isinstance(data.get(name), str) or not form.fullmatch(data[name]):
             raise ValueError(f"no proper {name}")
-    if not _text(data, "name", 40) or type(data.get("date")) is not int or type(data.get("size", 0)) is not int:
+    if not apps.text(data.get("name"), 40) or not all(type(number) is int and 0 <= number < MOST for number in (data.get("date"), data.get("size", 0))):
         raise ValueError("no proper name, date or size")
     cover = data.get("cover", "")
     cover = f"{base}/{cover}" if isinstance(cover, str) and re.fullmatch(r"covers/[\w-]+\.jpg", cover) else ""
-    return Offer(data["id"], _text(data, "name", 40), data["code"], data["version"], data["commit"], data["date"], max(0, data.get("size", 0)),
-                 _text(data, "about", 80), _text(data, "more", 600), _text(data, "needs", 160), cover)
+    return Offer(data["id"], apps.text(data["name"], 40), data["code"], data["version"], data["commit"], data["date"], data.get("size", 0),
+                 apps.text(data.get("about"), 80), apps.text(data.get("more"), 600), apps.text(data.get("needs"), 160), cover)
 
 
 def read_list(text, base=""):
@@ -159,7 +170,7 @@ def read_list(text, base=""):
             raise Trouble("The Pi Store needs a newer Pi Home. Its installer can update it.")
         if not isinstance(entries, list):
             raise TypeError
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
         raise Trouble("The list of the Pi Store cannot be read.") from error
     found = {}
     for entry in entries:
@@ -211,80 +222,181 @@ def git(folder, *words, tell=None):
         if lost and "returned error: " not in text:  # else GitHub is there, and has a problem itself
             raise Trouble("The connection to the internet was lost. Please try it again.")
         raise Trouble("It could not be downloaded. Please try it again later.")
-    return answer.decode(errors="replace").strip()
+    return answer.decode(errors="surrogateescape").strip()
+
+
+def _place(address):
+    """An address of Git in the one way in which the list writes it."""
+    address = re.sub(r"^(ssh://)?(git@|https?://)(www\.)?github\.com[:/]", "https://github.com/", address.strip(), flags=re.IGNORECASE)
+    return address.rstrip("/").removesuffix(".git").lower()
 
 
 def examine(number, name, folder, data=()):
-    """What is known about a folder with an app."""
+    """What is known about a folder with an app. "own" as soon as there is anything that would be lost if the folder went."""
     own = Mine(number, name, folder, data=data)
-    if not (folder / ".git").is_dir():
+    if folder.is_symlink() or not (folder / ".git").is_dir():
         return own
-    try:
-        commit, date = git(folder, "log", "-1", "--format=%H %ct").split()
-        if git(folder, "status", "--porcelain") or git(folder, "rev-list", "--count", "--branches", "--not", "--remotes") != "0":
-            return own  # somebody works on it here
-    except (Trouble, ValueError):
-        return own
-    found = replace(own, kind="clone", commit=commit, date=int(date))
+    commit = version = ""
     try:
         mark = json.loads((folder / ".git" / MARK).read_text(encoding="utf-8"))
-        if mark["commit"] == commit:
-            return replace(found, kind="store", version=str(mark["version"]))
-    except (OSError, ValueError, KeyError, TypeError):
+        if COMMIT.fullmatch(mark["commit"]) and VERSION.fullmatch(mark["version"]):
+            commit, version = mark["commit"], mark["version"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
-    return found
+    try:
+        head, date = git(folder, "log", "-1", "--format=%H %ct").split()
+        origin = _place(git(folder, "remote", "get-url", "origin"))
+        # What is not saved, what is only put aside, and what is saved only here.
+        if git(folder, "status", "--porcelain", "--untracked-files=normal") or git(folder, "stash", "list"):
+            return own
+        if git(folder, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes", *([commit] if commit else [])) != "0":
+            return own
+    except (Trouble, ValueError):
+        return own
+    found = replace(own, kind="clone", commit=head, date=int(date), origin=origin)
+    return replace(found, kind="store", version=version) if head == commit else found
+
+
+def is_same(offer, mine):
+    """Whether something is a copy of what the store has. Not if somebody has changed it, or if it is another app with this name."""
+    return mine.kind == "store" or mine.kind == "clone" and mine.origin == _place(offer.code)
 
 
 def is_newer(offer, mine):
-    """Whether the store has something better than what is here. A copy of somebody's own is never touched."""
-    if mine.kind == "own" or offer.commit == mine.commit:
+    """Whether the store has something better than what is here."""
+    if not is_same(offer, mine) or offer.commit == mine.commit:
         return False
     return mine.kind == "store" or offer.date > mine.date
 
 
 # -- getting and removing ----------------------------------------------------------------------
-def _clear(folder):
-    """Delete a folder of the store. Git keeps some files read-only, and Windows then refuses to delete them."""
-    def force(act, path, _error):
-        os.chmod(path, 0o700)
-        act(path)
+@contextlib.contextmanager
+def alone(tell=lambda words, share: None, *, wait=True):
+    """Only one program at a time may change apps. The installer does it as well. Yields False if another one is at it."""
+    if os.name != "posix":
+        yield True
+        return
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    with open(CACHE.parent / "store.lock", "w") as file:
+        until = time.monotonic() + (SLOW if wait else 0)
+        while True:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait:
+                    yield False
+                    return
+                if time.monotonic() > until:
+                    raise Trouble("Something else is being installed. Please try it again later.") from None
+                tell("Waiting until something else is installed", -1.0)
+                time.sleep(0.5)
+        yield True  # closing the file lets the next one in
 
-    if folder.exists():
-        shutil.rmtree(folder, **({"onexc": force} if sys.version_info >= (3, 12) else {"onerror": force}))
+
+def _clear(path):
+    """Delete a file or a folder, as much of it as possible. Returns whether everything is gone."""
+    def force(_act, name, _error):
+        """Git keeps some files read-only, and Windows then refuses to delete them."""
+        with contextlib.suppress(OSError):
+            os.chmod(os.path.dirname(name), 0o700)
+            if not os.path.islink(name):
+                os.chmod(name, 0o700)
+            if os.path.isdir(name) and not os.path.islink(name):
+                shutil.rmtree(name, ignore_errors=True)
+            else:
+                os.unlink(name)
+
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, **({"onexc": force} if sys.version_info >= (3, 12) else {"onerror": force}))
+    else:
+        with contextlib.suppress(OSError):
+            path.unlink()
+    return not os.path.lexists(path)
+
+
+def _room(place, what):
+    """An empty folder for something that is not complete: "new-", "old-" or "gone-" with something behind it."""
+    (place / WORK).mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f"{what}-", dir=place / WORK))
+
+
+def _sync():
+    """After a power cut everything until here is really there."""
+    if hasattr(os, "sync"):
+        os.sync()
+
+
+def _exchange(one, other):
+    """Let two folders change places in a single step, so that there is no moment without either. Returns False where that is not possible."""
+    if sys.platform != "linux":
+        return False
+    try:
+        here, both = -100, 2    # AT_FDCWD and RENAME_EXCHANGE
+        return ctypes.CDLL(None).renameat2(here, os.fsencode(one), here, os.fsencode(other), both) == 0
+    except (AttributeError, OSError):
+        return False
 
 
 def _swap(fresh, target):
-    """Put a complete folder into its place, and bring the old one back if that does not work."""
-    old = target.parent / WORK / "old" / target.name
-    _clear(old)
-    old.parent.mkdir(parents=True, exist_ok=True)
-    if hasattr(os, "sync"):
-        os.sync()  # after a power cut the new files are really there
-    if target.exists():
-        target.rename(old)
-    try:
+    """Put a complete folder into its place, or bring the old one back if that does not work. ``tidy`` then removes what is left."""
+    _sync()
+    if not os.path.lexists(target):
         fresh.rename(target)
-    except OSError:
-        if old.exists():
+    elif not _exchange(fresh, target):
+        old = _room(target.parent, "old") / target.name
+        target.rename(old)
+        try:
+            fresh.rename(target)
+        except OSError:
             old.rename(target)
-        raise
-    if hasattr(os, "sync"):
-        os.sync()
-    _clear(old)
+            raise
+        try:
+            old.parent.rename(old.parent.with_name(old.parent.name.replace("old", "gone", 1)))  # it never comes back
+        except OSError as error:
+            log.warning("%s is left: %s", old, error)
+    _sync()
+
+
+def _carry(old, fresh):
+    """Files that Git has been told to ignore come along: they are somebody's own, for example settings in the folder of the app."""
+    def link(source, target):
+        if not os.path.lexists(target):
+            try:
+                os.link(source, target, follow_symlinks=False)
+            except (OSError, NotImplementedError):
+                shutil.copy2(source, target, follow_symlinks=False)
+        return target
+
+    for line in git(old, "status", "--porcelain", "--ignored", "-z").split("\0") if (old / ".git").is_dir() else ():
+        name = Path(line[3:])
+        if not line.startswith("!! ") or any(name.match(cache) for cache in CACHES):
+            continue
+        source, target = old / name, fresh / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not source.is_dir() or source.is_symlink():
+            link(source, target)
+        elif target.is_dir() or not os.path.lexists(target):
+            shutil.copytree(source, target, symlinks=True, copy_function=link, ignore=shutil.ignore_patterns(*CACHES), dirs_exist_ok=True)
 
 
 def tidy(place):
-    """Empty the folder of the store. If a swap was not finished, for example because of a power cut, the old version comes back."""
-    work = place / WORK
+    """Empty the folder of the store. If a swap was not finished, for example because of a power cut, the old version comes back.
+    Returns whether one has. Only for those who are ``alone``."""
+    work, back = place / WORK, False
     if not work.is_dir():
-        return
+        return back
     try:
-        for old in (work / "old").glob("*"):
-            if not (place / old.name).exists():
+        for old in work.glob("old-*/*"):
+            if not os.path.lexists(place / old.name):
                 old.rename(place / old.name)
-        _clear(work)
+                back = True
     except OSError as error:
-        log.warning("%s could not be cleaned up: %s", work, error)
+        log.warning("an old version cannot come back: %s", error)
+        return back
+    if not _clear(work):
+        log.warning("%s could not be cleaned up", work)
+    return back
 
 
 def missing(packages):
@@ -314,41 +426,56 @@ def get_packages(packages, name):
 
 def fetch(offer, target, tell=lambda words, share: None, *, packages=True):
     """Get an app and put it into the folder ``target``."""
-    fresh = target.parent / WORK / "new" / target.name
+    def check():
+        """Look at the folder itself, because what is known about it may be old."""
+        if os.path.lexists(target) and not is_same(offer, examine(offer.id, offer.name, target)):
+            raise Trouble(OWN.format(offer.name))
+
     try:
-        _clear(fresh)
-        fresh.mkdir(parents=True)
-        if shutil.disk_usage(fresh).free < 3 * offer.size + SPARE:
-            raise Trouble(FULL.format(offer.name))
-        words = f"Downloading {offer.name}"
-        tell(words, 0.0)
-        git(fresh, "init", "--quiet", "--initial-branch=main")
-        git(fresh, "remote", "add", "origin", offer.code)
-        git(fresh, "fetch", "--depth", "1", "--no-tags", "--progress", "origin", offer.commit, tell=lambda share: tell(words, share * 0.9))
-        git(fresh, "checkout", "--detach", "--progress", "FETCH_HEAD", tell=lambda share: tell(words, 0.9 + share * 0.1))
-        if git(fresh, "rev-parse", "HEAD") != offer.commit:
-            raise Trouble(f"{offer.name} is not what the Pi Store has promised.")
-        if offer.id == SELF:
-            if not (fresh / "pi_home" / "__main__.py").is_file():
-                raise Trouble("This version of Pi Home is not complete.")
-        else:
+        with alone(tell):
             try:
-                app = apps.read(fresh / apps.MANIFEST)
-            except (OSError, ValueError) as error:
-                raise Trouble(f"{offer.name} has a mistake in this version. Please try it again later.") from error
-            if packages:
-                tell(f"Getting what {offer.name} needs", -1.0)
-                get_packages(app.packages, offer.name)
-        (fresh / ".git" / MARK).write_text(json.dumps({"version": offer.version, "commit": offer.commit}), encoding="utf-8")
-        tell(f"Installing {offer.name}", -1.0)
-        _swap(fresh, target)
+                check()
+                fresh = _room(target.parent, "new") / target.name
+                _put_together(offer, fresh, tell, packages=packages)
+                tell(f"Installing {offer.name}", -1.0)
+                check()     # a download can take long
+                _carry(target, fresh)
+                _swap(fresh, target)
+            finally:
+                tidy(target.parent)
     except PermissionError as error:
+        log.warning("%s: %s", offer.name, error)
         raise Trouble(f"Pi Home may not write to {target.parent}.") from error
     except OSError as error:
         log.exception("%s could not be installed", offer.name)
-        raise Trouble(FULL.format(offer.name) if error.errno == 28 else f"{offer.name} could not be installed.") from error
-    finally:
-        tidy(target.parent)
+        raise Trouble(FULL.format(offer.name) if error.errno == errno.ENOSPC else f"{offer.name} could not be installed.") from error
+
+
+def _put_together(offer, fresh, tell, *, packages):
+    fresh.mkdir()
+    if shutil.disk_usage(fresh).free < 3 * offer.size + SPARE:
+        raise Trouble(FULL.format(offer.name))
+    doing = f"Downloading {offer.name}"
+    tell(doing, 0.0)
+    git(fresh, "init", "--quiet", "--initial-branch=main")
+    git(fresh, "remote", "add", "origin", offer.code)
+    git(fresh, "fetch", "--depth", "1", "--no-tags", "--progress", "origin", offer.commit, tell=lambda share: tell(doing, share * 0.9))
+    git(fresh, "checkout", "--detach", "--progress", "FETCH_HEAD", tell=lambda share: tell(doing, 0.9 + share * 0.1))
+    if git(fresh, "rev-parse", "HEAD") != offer.commit:
+        raise Trouble(f"{offer.name} is not what the Pi Store has promised.")
+    if offer.id == SELF:
+        if not (fresh / "pi_home" / "__main__.py").is_file():
+            raise Trouble("This version of Pi Home is not complete.")
+    else:
+        try:
+            app = apps.read(fresh / apps.MANIFEST)
+        except (OSError, ValueError) as error:
+            log.error("%s: %s", offer.name, error)
+            raise Trouble(f"{offer.name} has a mistake in this version. Please try it again later.") from error
+        if packages:
+            tell(f"Getting what {offer.name} needs", -1.0)
+            get_packages(app.packages, offer.name)
+    (fresh / ".git" / MARK).write_text(json.dumps({"version": offer.version, "commit": offer.commit}), encoding="utf-8")
 
 
 def kept(data):
@@ -361,19 +488,32 @@ def size_of(paths):
     return sum(file.lstat().st_size for path in paths for file in ([path, *path.rglob("*")] if path.is_dir() else [path]))
 
 
+def losses(now, number):
+    """What somebody should know before an app goes."""
+    if now.mine[number].kind == "own":
+        return "This copy has not come from the Pi Store, or somebody has changed it. What is in its folder is then gone for good."
+    return "You can get it again in the Pi Store." if now.comes_back(number) else "It is not in the Pi Store, so it does not come back from there."
+
+
+def places(paths):
+    """Files and folders in the home folder, in words."""
+    return ", ".join(f"~/{path.relative_to(Path.home()).as_posix()}" for path in paths)
+
+
 def delete(mine, *, data=False):
     """Uninstall an app, and if somebody wants that, everything that it remembers."""
-    gone = mine.folder.parent / WORK / "gone" / mine.folder.name
+    left = []
     try:
-        _clear(gone)
-        gone.parent.mkdir(parents=True, exist_ok=True)
-        mine.folder.rename(gone)    # at once, and not bit by bit
-        for path in kept(mine.data) if data else ():
-            _clear(path) if path.is_dir() and not path.is_symlink() else path.unlink()
-        tidy(mine.folder.parent)
+        with alone():
+            mine.folder.rename(_room(mine.folder.parent, "gone") / mine.folder.name)    # at once, and not bit by bit
+            left = [path for path in (kept(mine.data) if data else ()) if not _clear(path)]
+            tidy(mine.folder.parent)
     except OSError as error:
         log.warning("%s could not be removed: %s", mine.folder, error)
-        raise Trouble(f"{mine.name} could not be removed completely.") from error
+        raise Trouble(f"{mine.name} could not be removed.") from error
+    if left:
+        log.warning("left: %s", ", ".join(map(str, left)))
+        raise Trouble(f"{mine.name} is uninstalled, but its settings could not be deleted completely.")
 
 
 # -- the thread -----------------------------------------------------------------------------------
@@ -390,7 +530,7 @@ class Store(threading.Thread):
         super().__init__(daemon=True, name="store")
         self.place, self.home = place or Path.home() / "apps", home or HOME
         self.address = address or os.environ.get("PI_HOME_STORE") or CATALOG
-        self.now, self.resting = Now(), False       # resting: an app is on. It gets the whole Raspberry Pi
+        self.now, self.playing = Now(), ""          # playing: the app that is on. It gets the whole Raspberry Pi
         self._clock, self._orders, self._wake, self._over = clock, deque(), threading.Event(), False
         self._lock, self._next, self._looked = threading.Lock(), 0.0, -1e9
         self._wait, self._aloud = AGAIN, False      # aloud: somebody waits for the answer
@@ -415,9 +555,23 @@ class Store(threading.Thread):
         """Whether something is to be done with an app, so that it cannot start right now."""
         return number in self.now.waiting
 
+    def play(self, number):
+        """An app starts, so nobody may change it from now on until ``rest``. Returns False if something is just being done with it."""
+        with self._lock:
+            if number in self.now.waiting:
+                return False
+            self.playing = number
+            return True
+
+    def rest(self):
+        self.playing = ""
+
     def _order(self, number, act, *words):
         with self._lock:
-            if number not in self.now.waiting:
+            if number == self.playing:
+                # For a phone. The display belongs to the app.
+                self.now = replace(self.now, note="", last="This app is on right now. Please end it first.", good=False)
+            elif number not in self.now.waiting:
                 self._orders.append((act, words))
                 self.now = replace(self.now, waiting=(*self.now.waiting, number), note="")
         self._wake.set()
@@ -443,8 +597,12 @@ class Store(threading.Thread):
 
     def begin(self):
         """What is known without the internet."""
-        for place in {self.place, self.home.parent}:
-            tidy(place)
+        try:
+            with alone(wait=False) as first:    # else somebody else is just putting something together there
+                if first and any([tidy(place) for place in {self.place, self.home.parent}]):
+                    self._say(changes=self.now.changes + 1)
+        except OSError as error:
+            log.warning("cannot clean up: %s", error)
         try:
             text = (CACHE / "catalog.json").read_bytes()
             self._say(offers=read_list(text, self.address.rpartition("/")[0]))
@@ -458,7 +616,7 @@ class Store(threading.Thread):
             self._try(act, *words)
             with self._lock:
                 self.now = replace(self.now, waiting=self.now.waiting[1:], doing="", share=-1.0)
-        elif not self.resting and self._clock() >= self._next:
+        elif not self.playing and self._clock() >= self._next:
             aloud, self._aloud, self._next = self._aloud, False, self._clock() + EVERY
             self._say(looking=True)
             self._lacking = False
@@ -481,7 +639,8 @@ class Store(threading.Thread):
                 self._say(note=str(error), good=False)
         except Exception:
             log.exception("the store has a problem")
-            self._say(note="That did not work.", good=False)
+            if aloud:
+                self._say(note="That did not work.", good=False)
         return False
 
     def _count(self, **facts):
@@ -494,12 +653,15 @@ class Store(threading.Thread):
     def _look(self):
         text = load(self.address, LIST_MOST)
         offers = read_list(text, self.address.rpartition("/")[0])
-        CACHE.mkdir(parents=True, exist_ok=True)
-        fresh = CACHE / "catalog.new"
-        fresh.write_bytes(text)
-        fresh.replace(CACHE / "catalog.json")
         self._say(offers=offers, checked=time.time())
         self._count()
+        try:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            fresh = CACHE / "catalog.new"
+            fresh.write_bytes(text)
+            fresh.replace(CACHE / "catalog.json")
+        except OSError as error:    # it only helps at the next start
+            log.warning("the list cannot be kept: %s", error)
         for offer in offers:
             if self._orders or self._over:
                 self._next = 0.0  # the pictures can wait
@@ -508,7 +670,7 @@ class Store(threading.Thread):
         wanted = {cover_file(offer).name for offer in offers}
         for file in CACHE.glob("*.jpg"):
             if file.name not in wanted:
-                file.unlink(missing_ok=True)
+                _clear(file)
 
     @staticmethod
     def _cover(offer):
@@ -528,9 +690,11 @@ class Store(threading.Thread):
         offer, mine = self.now.offer(number), self.now.mine.get(number)
         if offer is None:
             raise Trouble("The Pi Store does not have this app any more.")
-        if mine is not None and mine.kind == "own":
-            raise Trouble(f"{mine.name} has not come from the Pi Store, so it stays as it is. Uninstall it first to get the one of the store.")
-        fetch(offer, mine.folder if mine else self.place / offer.id, lambda words, share: self._say(doing=words, share=share))
+        try:
+            fetch(offer, mine.folder if mine else self.place / offer.id, lambda words, share: self._say(doing=words, share=share))
+        except Trouble:
+            self._count()
+            raise
         done = f"{offer.name} is {'now version ' + offer.version if mine else 'installed'}."
         self._count(note=done, good=True, changes=self.now.changes + 1, restart=self.now.restart or number == SELF)
 
@@ -540,6 +704,8 @@ class Store(threading.Thread):
             raise Trouble("There is nothing to remove.")
         self._say(doing=f"Removing {mine.name}", share=-1.0)
         try:
+            if mine.kind != "own" and examine(number, mine.name, mine.folder).kind == "own":
+                raise Trouble(f"Somebody has changed {mine.name} here, and that would be lost. So nothing has been removed yet.")     # next time they are told before
             delete(mine, data=data)
         finally:
             self._count(changes=self.now.changes + 1)
@@ -568,7 +734,7 @@ def main(arguments=None):
     if options.update:
         wanted += now.updates
         for mine in now.mine.values():
-            if mine.kind == "clone" and now.offer(mine.id) is None:  # from somewhere else
+            if mine.kind == "clone" and not now.comes_back(mine.id):  # from somewhere else
                 try:
                     git(mine.folder, "pull", "--ff-only", "--quiet")
                     print(f"  {mine.name}")

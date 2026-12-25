@@ -21,7 +21,7 @@ from . import network, nm
 from .connect import wrong_password
 from .screen import cover
 from .settings import OPTIONS
-from .store import SELF, cover_file, kept, size_of
+from .store import SELF, cover_file, kept, losses, places, size_of
 
 log = logging.getLogger(__name__)
 
@@ -242,8 +242,10 @@ class Page:
             offer, mine = offers.get(number), now.mine.get(number)
             state = "busy" if number in now.waiting else "get" if mine is None else "update" if number in now.updates else "own" if mine.kind == "own" else "installed"
             facts = {"about": offer.about, "more": offer.more, "needs": offer.needs, "size": offer.size, "version": offer.version} if offer else {}
-            found.append({"id": number, "name": (offer or mine).name, "offered": offer is not None, "mine": mine is not None, "home": number == SELF, "state": state,
-                          "here": mine.version if mine else "", "data": size_of(kept(mine.data)) if mine else 0, **facts})
+            if mine is not None:
+                things = kept(mine.data)
+                facts.update(here=mine.version, data=size_of(things), places=places(things), losses=losses(now, number))
+            found.append({"id": number, "name": (offer or mine).name, "offered": offer is not None, "mine": mine is not None, "home": number == SELF, "state": state, **facts})
         return found
 
     def offered(self, number):
