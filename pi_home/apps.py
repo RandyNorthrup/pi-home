@@ -7,14 +7,18 @@
   "command": ["python3", "-u", "-m", "motion_studio.app"],
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "handover": true,
-  "packages": ["python3-opencv"]
+  "packages": ["python3-opencv"],
+  "data": [".motion_studio_config.json", ".local/share/motion_studio"]
 }
 
 Only ``name`` and ``command`` are needed. The command runs in the folder of the
 file. ``cover`` is a square picture. An app with ``handover`` tells when it is
 ready to draw, so that the display does not stay black until then. The README
 says how. ``packages`` are those of Raspberry Pi OS that the app needs. The
-installer looks after them.
+installer and the store look after them. ``data`` are the files and folders in the
+home folder in which the app remembers something. They stay when it is uninstalled,
+unless somebody wants them to go as well. So that no app can claim what belongs to
+others, every word of the name of the app has to be in their names.
 """
 
 from dataclasses import dataclass, field
@@ -27,7 +31,9 @@ import re
 log = logging.getLogger(__name__)
 
 MANIFEST = "pi-home.json"
-PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*[a-z0-9+]")  # for apt a minus at the end means "remove it"
+DATA = re.compile(r"\.\w[\w.-]*(/\w[\w .-]*)*")
+SHARED = ".local/share/", ".local/state/", ".config/", ".cache/"    # in these many programs have a place of their own
 PLACES = "~/*", "~/apps/*", "/opt/*"  # where to look, unless PI_HOME_APPS says something else
 
 
@@ -42,30 +48,57 @@ class App:
     environment: dict = field(default_factory=dict, hash=False)
     handover: bool = False
     packages: tuple = ()
+    data: tuple = ()
+
+
+def text(value, most):
+    """Words that can be drawn, in one line, or "" if this is something else."""
+    return "".join(letter for letter in " ".join(value.split()) if letter.isprintable())[:most].strip() if isinstance(value, str) else ""
+
+
+def _is_word(value):
+    """Whether the system takes this for the command and the environment of a program."""
+    try:
+        return isinstance(value, str) and b"\0" not in os.fsencode(value)
+    except UnicodeEncodeError:
+        return False
+
+
+def _is_its_own(path, name):
+    """Whether a file or folder in the home folder can only belong to the app with this name."""
+    own = next((path[len(shared):] for shared in SHARED if path.startswith(shared)), path).split("/")[0].lower()
+    words = re.findall(r"[^\W_]+", name.lower())
+    return bool(words) and all(word in own for word in words) and "pi_home" not in own
 
 
 def read(file):
     """The app that a file describes. ValueError if it makes no sense."""
-    data = json.loads(file.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("it is too deep") from error
     if not isinstance(data, dict):
         raise ValueError("it has to be an object")
-    name, command, environment = data.get("name"), data.get("command"), data.get("environment", {})
-    if not isinstance(name, str) or not name.strip():
+    name, command, environment = text(data.get("name"), 40), data.get("command"), data.get("environment", {})
+    if not name:
         raise ValueError("it has no name")
-    if not isinstance(command, list) or not command or not all(isinstance(word, str) for word in command):
+    if not isinstance(command, list) or not command or not all(map(_is_word, command)):
         raise ValueError("the command has to be a list of words")
-    if not isinstance(environment, dict) or not all(isinstance(value, str) for value in environment.values()):
+    if not isinstance(environment, dict) or not all(re.fullmatch(r"[A-Za-z_]\w*", key) and _is_word(value) for key, value in environment.items()):
         raise ValueError("the environment has to be an object with texts")
     packages = data.get("packages", [])
-    if not isinstance(packages, list) or not all(isinstance(name, str) and PACKAGE.fullmatch(name) for name in packages):
+    if not isinstance(packages, list) or not all(isinstance(package, str) and PACKAGE.fullmatch(package) for package in packages):
         raise ValueError("the packages have to be a list of names")
+    kept = data.get("data", [])
+    if not isinstance(kept, list) or not all(isinstance(path, str) and DATA.fullmatch(path) and _is_its_own(path, name) for path in kept):
+        raise ValueError("the data have to be a list of files and folders that have the name of this app")
     folder, cover = file.parent, None
     if isinstance(data.get("cover"), str):
         cover = (folder / data["cover"]).resolve()
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name.strip()[:40], folder, tuple(command), str(data.get("about", ""))[:80], cover, environment, data.get("handover") is True, tuple(packages))
+    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept))
 
 
 def find(places=None):

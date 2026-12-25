@@ -19,7 +19,7 @@ function show(list) {
     button.onclick = () => start(app, button);
     return button;
   }));
-  note.textContent = list.length ? "" : "No apps are installed yet.";
+  note.textContent = list.length ? "" : "No apps are installed yet. There are some in the Pi Store.";
 }
 
 async function start(app, button) {
@@ -52,6 +52,7 @@ async function look() {
   const state = await answer.json();
   if (state.starting) { follow(state.starting); return; }
   document.getElementById("network").hidden = !state.network;
+  document.getElementById("store").hidden = !state.store;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
 

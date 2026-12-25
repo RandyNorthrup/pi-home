@@ -2,12 +2,14 @@
 # Make the Raspberry Pi start straight into the home screen, without a login.
 #
 #   sudo scripts/install.sh                      install, or install again
-#   sudo scripts/install.sh ADDRESS...           the same, and add the apps from these git addresses
+#   sudo scripts/install.sh APP...               the same, and add these apps: names in the Pi Store, or git addresses
 #   sudo scripts/install.sh --update             get the newest version of everything
 #   sudo scripts/install.sh --remove             back to the text console with its login
 #
 # HOME_USER chooses another user than the one who calls this. KEEP_NETWORK=1 leaves
-# the Wi-Fi and the hotspot to others (see network.sh).
+# the Wi-Fi and the hotspot to others (see network.sh), also when this runs again
+# later. KEEP_NETWORK=0 ends that.
+# NO_RESTART=1 is for Pi Home itself, which starts again when nobody uses it.
 set -euo pipefail
 
 [[ $EUID == 0 ]] || { echo "Please run this with sudo." >&2; exit 1; }
@@ -16,14 +18,17 @@ WHO="${HOME_USER:-${SUDO_USER:-$(id -un 1000)}}"
 THEIRS="$(getent passwd "$WHO" | cut -d: -f6)"
 UNIT=/etc/systemd/system/pi-home.service
 RIGHTS=/etc/sudoers.d/pi-home
+STATE=/etc/pi-home
+HELPER=/usr/local/lib/pi-home/get-packages
 BOOT=/boot/firmware
 [[ -f "$BOOT/cmdline.txt" ]] || BOOT=/boot
 as_user() { sudo -u "$WHO" -H "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home 2>/dev/null || true
-  rm -f "$UNIT" "$RIGHTS"
-  if [[ -f /etc/pi-home/network.nft ]]; then "$FOLDER/scripts/network.sh" --remove; fi
+  rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
+  rmdir "$(dirname "$HELPER")" 2>/dev/null || true
+  if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
   for file in cmdline.txt config.txt; do
     if [[ -f "$BOOT/$file.before-pi-home" ]]; then mv "$BOOT/$file.before-pi-home" "$BOOT/$file"; fi
   done
@@ -34,47 +39,64 @@ if [[ "${1:-}" == --remove ]]; then
   exit
 fi
 
+store() { (cd "$FOLDER" && as_user python3 -m pi_home.store "$@"); }
+get() { "$FOLDER/scripts/get-packages.sh" "$@"; }
+command -v git >/dev/null || get git ca-certificates
+
+if [[ "${1:-}" == --update ]]; then
+  echo "Looking for newer versions..."
+  store --update || echo "  Not everything could be updated."
+  # What follows is the work of the new version of this file.
+  exec "$FOLDER/scripts/install.sh"
+fi
+
 echo "[1/7] Apps..."
 as_user mkdir -p "$THEIRS/apps"
-if [[ "${1:-}" == --update ]]; then
-  shift
-  for place in "$FOLDER" "$THEIRS"/apps/*; do
-    if [[ -d "$place/.git" ]]; then
-      echo "  $(basename "$place")"
-      as_user git -C "$place" pull --ff-only --quiet || echo "  could not be updated, so it stays as it is"
-    fi
-  done
-fi
-for address in "$@"; do
-  name="$(basename "$address" .git)"
+for app in "$@"; do
+  name="$(basename "$app" .git)"
   if [[ -e "$THEIRS/apps/$name" ]]; then
     echo "  $name is here already"
-  else
-    command -v git >/dev/null || { apt-get update && apt-get install -y git; }
-    as_user git clone --quiet --depth 1 -- "$address" "$THEIRS/apps/$name"
+  elif [[ "$app" == *:* ]]; then
+    as_user git clone --quiet --depth 1 -- "$app" "$THEIRS/apps/$name"
     echo "  $name"
+  else
+    store --get "$app" || echo "  To try it again: open the Pi Store on the display"
   fi
 done
 
 echo "[2/7] Packages..."
-MISSING=()
-for package in python3-numpy python3-pil python3-pygame python3-qrcode $(cd "$FOLDER" && as_user python3 -m pi_home.apps); do
-  [[ "$(dpkg-query -W -f '${Status}' "$package" 2>/dev/null)" == *"ok installed" ]] || MISSING+=("$package")
-done
-if ((${#MISSING[@]})); then
-  apt-get update
-  apt-get install -y --no-install-recommends "${MISSING[@]}"
-fi
+get_missing() {
+  local package missing=()
+  for package in "$@"; do
+    [[ "$(dpkg-query -W -f '${Status}' "$package" 2>/dev/null)" == *"ok installed" ]] || missing+=("$package")
+  done
+  if ((${#missing[@]})); then
+    echo "  ${missing[*]}"
+    get "${missing[@]}"
+  fi
+}
+get_missing python3-numpy python3-pil python3-pygame python3-qrcode python3-nacl
+WANTED="$(cd "$FOLDER" && as_user python3 -m pi_home.apps)" || WANTED=""
+# shellcheck disable=SC2086  # these are many names
+get_missing $WANTED || echo "  Not everything that the apps need could be installed. Please try it again later."
 
-echo "[3/7] Letting ${WHO} turn the Pi off..."
+echo "[3/7] Letting ${WHO} turn the Pi off and get packages for apps..."
+install -d -m 755 -o root -g root "$(dirname "$HELPER")"
+install -m 755 -o root -g root "$FOLDER/scripts/get-packages.sh" "$HELPER"
 DRAFT="$(mktemp)"
-echo "${WHO} ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot" >"$DRAFT"
+echo "${WHO} ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, ${HELPER}" >"$DRAFT"
 visudo -cqf "$DRAFT"
 install -m 440 -o root -g root "$DRAFT" "$RIGHTS"
 rm -f "$DRAFT"
 
 echo "[4/7] The network..."
-if [[ -n "${KEEP_NETWORK:-}" ]]; then
+install -d -m 755 "$STATE"
+if [[ "${KEEP_NETWORK:-}" == 0 ]]; then
+  rm -f "$STATE/keep-network"
+elif [[ -n "${KEEP_NETWORK:-}" ]]; then
+  touch "$STATE/keep-network"
+fi
+if [[ -e "$STATE/keep-network" ]]; then
   echo "  stays as it is"
 elif ! HOME_USER="$WHO" "$FOLDER/scripts/network.sh"; then
   echo "  The network stays as it was. Everything else works. To try it again: sudo $FOLDER/scripts/network.sh"
@@ -112,5 +134,7 @@ if [[ -f "$BOOT/config.txt" ]] && ! grep -q '^disable_splash=' "$BOOT/config.txt
 fi
 
 echo "[7/7] Starting..."
-systemctl restart pi-home
+# Pi Home compares this with its own number after an update of itself (see system.py).
+python3 -I -c 'import re, sys; print(re.search(r"^LEVEL = (\d+)", open(sys.argv[1]).read(), re.M)[1])' "$FOLDER/pi_home/system.py" >"$STATE/level"
+[[ -n "${NO_RESTART:-}" ]] || systemctl restart pi-home
 echo "Done. After a restart the Pi comes straight to the home screen."
