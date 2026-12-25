@@ -189,7 +189,7 @@ class Keeper(threading.Thread):
         return self._guests
 
     def _called(self, uuid):
-        return next((nm.readable(place.ssid) for place in self._saved if place.uuid == uuid), "Wi-Fi")
+        return next((known.name for known in self._saved if known.uuid == uuid), "Wi-Fi")
 
     # -- the hotspot --------------------------------------------------------------------------------
     def _tend(self):
@@ -332,7 +332,7 @@ class Keeper(threading.Thread):
         self._close()
         for _ in range(3):
             found = nm.look(hot.name)
-            there = [known for known in self._saved if any(place.ssid == known.ssid for place in found)]
+            there = [known for known in self._saved if any(nm.readable(place.ssid) == known.name for place in found)]
             if there or not back:
                 break
             time.sleep(1)           # the first look after a hotspot may miss some
@@ -344,7 +344,7 @@ class Keeper(threading.Thread):
                 self._refresh()
                 return
             except nm.Trouble as error:
-                log.info("%s is there but cannot be joined: %s", nm.readable(known.ssid), error)
+                log.info("%s is there but cannot be joined: %s", known.name, error)
         self._refresh()
         self._open()
 
@@ -373,10 +373,10 @@ class Keeper(threading.Thread):
             self._close()
             self._places = []       # the radio has not heard anything during the hotspot
         place = self._find(ssid, radio)
-        known = [known.uuid for known in self._saved if known.ssid == ssid]
+        known = [known.uuid for known in self._saved if known.name == name]
         fresh = ""
         try:
-            if place is None and not hidden and not any(one.hidden for one in self._saved if one.ssid == ssid):
+            if place is None and not hidden and not any(one.hidden for one in self._saved if one.name == name):
                 raise nm.Trouble("It could not be found")
             if password or not known:
                 fresh = nm.add(ssid, password, sae=place is not None and place.sae, hidden=hidden)
@@ -417,10 +417,11 @@ class Keeper(threading.Thread):
         return None
 
     def _forget(self, ssid):
+        name = nm.readable(ssid)
         for known in nm.saved():
-            if known.ssid == ssid:
+            if known.name == name:
                 nm.forget(known.uuid)
-        self._say(f"{nm.readable(ssid)} is forgotten.")
+        self._say(f"{name} is forgotten.")
 
     def _chosen(self):
         self._next, self._wait, self._both, self._limit = 0.0, AGAIN, None if self._both is False else self._both, ""
@@ -444,7 +445,7 @@ class Keeper(threading.Thread):
                 cable="" if cable is None else "on" if cable.on and cable.gateway else "direct" if cable.on else "waiting" if cable.plugged else "off",
                 cable_address=cable.address.split("/")[0] if cable is not None and cable.on else "",
                 wifi=self._called(joined.uuid) if joined else "", wifi_address=joined.address.split("/")[0] if joined else "",
-                places=tuple(place for place in self._places if place.ssid != self._own["ssid"]), known=frozenset(known.ssid for known in self._saved),
+                places=tuple(place for place in self._places if place.ssid != self._own["ssid"]), known=frozenset(known.name for known in self._saved),
                 can_look=hot is None or hot.name == nm.TWIN or len(self._radios) > 1, limit=self._limit if len(self._radios) == 1 else "",
             )
         self.now = Now(**facts)

@@ -19,7 +19,7 @@ NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
 TWIN = "ap0"
 PATIENCE = 40                           # seconds that a connection may take
-AWAY, SEARCHING, ADDRESSED = 20, 30, 70  # states of NetworkManager: unavailable, disconnected, getting an address. At 100 it is connected
+AWAY, SEARCHING, ADDRESSED, CONNECTED = 20, 30, 70, 100  # states of NetworkManager: unavailable, disconnected, getting an address, connected. Above, it is ending
 RADAR = range(52, 145)                  # channels on which a hotspot has to listen for radar first, for a minute or more
 REASONS = (                             # what nmcli says, and what it means
     ("Secrets were required", "password"), ("could not be found", "gone"), ("IP configuration could not be reserved", "address"),
@@ -51,19 +51,20 @@ class Device:
 
     @property
     def on(self):
-        """A cable may have a fixed address, which works at once although NetworkManager still waits for one of a router."""
-        return self.state >= 100 or self.kind == "ethernet" and self.state >= ADDRESSED and bool(self.address)
+        """A cable may have a fixed address, which works at once although NetworkManager still waits for one of a router.
+        And a Wi-Fi that has just gone is still connected for some seconds, but without an address."""
+        return bool(self.address) and (ADDRESSED if self.kind == "ethernet" else CONNECTED) <= self.state <= CONNECTED
 
     @property
     def busy(self):
-        return SEARCHING < self.state < 100 and not self.on
+        return self.state > SEARCHING and not self.on
 
 
 @dataclass(frozen=True)
 class Saved:
     """A Wi-Fi that the Raspberry Pi knows."""
     uuid: str
-    ssid: str
+    name: str                   # as people see it. NetworkManager does not tell the bytes
     hidden: bool = False
 
 
@@ -140,7 +141,7 @@ def saved():
     if not numbers:
         return []
     shown = ask("-t", "-f", "connection.uuid,802-11-wireless.ssid,802-11-wireless.mode,802-11-wireless.hidden", "connection", "show", *numbers)
-    return [Saved(facts["connection.uuid"], facts["802-11-wireless.ssid"], facts.get("802-11-wireless.hidden") == "yes")
+    return [Saved(facts["connection.uuid"], readable(facts["802-11-wireless.ssid"]), facts.get("802-11-wireless.hidden") == "yes")
             for facts in _blocks(shown) if facts.get("802-11-wireless.mode") in ("infrastructure", "")]
 
 
@@ -188,8 +189,12 @@ def look(radio, *, fresh=True):
 
 
 def readable(ssid):
-    """A name may be any bytes. This is what people see."""
-    text = ssid.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    """A name may be any bytes. This is what people see, and what NetworkManager tells about a saved Wi-Fi: Latin-1 if it is no UTF-8."""
+    raw = ssid.encode("utf-8", "surrogateescape")
+    try:
+        text = raw.decode()
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
     return "".join(mark if mark.isprintable() else "\N{REPLACEMENT CHARACTER}" for mark in text)
 
 

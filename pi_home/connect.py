@@ -87,9 +87,9 @@ class Connect:
             now, found = self.now, []
             if not now.radios:
                 return [self.choice("Back", self.show)]
-            order = sorted(now.places, key=lambda place: (readable(place.ssid) != now.wifi, place.ssid not in now.known, -place.signal))
+            order = sorted(now.places, key=lambda place: (readable(place.ssid) != now.wifi, readable(place.ssid) not in now.known, -place.signal))
             for place in order:
-                how = "Connected" if readable(place.ssid) == now.wifi else "Saved" if place.ssid in now.known else "Needs a login" if place.lock == "other" else ""
+                how = "Connected" if readable(place.ssid) == now.wifi else "Saved" if readable(place.ssid) in now.known else "Needs a login" if place.lock == "other" else ""
                 found.append(self.choice(readable(place.ssid), lambda place=place: self._chosen(place), lambda how=how: how, place.signal, bool(place.lock)))
             found.append(self.choice("Another Wi-Fi", self._another))
             if not now.can_look:
@@ -123,7 +123,7 @@ class Connect:
 
     def _chosen(self, place):
         now, name = self.now, readable(place.ssid)
-        if name == now.wifi or place.ssid in now.known:
+        if name == now.wifi or name in now.known:
             choices = [] if name == now.wifi else [self.choice("Join", lambda: self._join(place.ssid))]
             if place.lock and name != now.wifi:
                 choices.append(self.choice("Type the password again", lambda: self._password(place.ssid)))

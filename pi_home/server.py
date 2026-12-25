@@ -218,7 +218,7 @@ class Page:
             "cable": now.cable, "cableAddress": now.cable_address, "wifi": now.wifi, "wifiAddress": now.wifi_address,
             "hotspot": now.hotspot, "guests": now.guests, "name": nm.readable(now.ssid), "how": self.net.settings.hotspot,
             "here": "hotspot" if client.rpartition(".")[0] == now.portal.rpartition(".")[0] else "network",
-            "places": [{"ssid": place.ssid, "name": nm.readable(place.ssid), "signal": place.signal, "lock": place.lock, "saved": place.ssid in now.known,
+            "places": [{"ssid": place.ssid, "name": nm.readable(place.ssid), "signal": place.signal, "lock": place.lock, "saved": nm.readable(place.ssid) in now.known,
                         "joined": nm.readable(place.ssid) == now.wifi} for place in now.places[:40]],
         }
 

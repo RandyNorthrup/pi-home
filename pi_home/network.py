@@ -31,7 +31,7 @@ class Now:
     password: str = ""
     portal: str = "192.168.4.1"
     places: tuple = ()          # the Wi-Fis in the air (nm.Place)
-    known: frozenset = frozenset()  # names of those that the Raspberry Pi joins by itself
+    known: frozenset = frozenset()  # names, as people see them, of those that the Raspberry Pi joins by itself
     can_look: bool = True       # False: the only radio is busy with the hotspot
     busy: str = ""              # what happens right now
     note: str = ""              # how the last change went

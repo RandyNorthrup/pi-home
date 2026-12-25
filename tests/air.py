@@ -25,7 +25,7 @@ class Air:
         self.now, self.said, self.typed, self.folder, self.usb = 1000.0, [], [], folder, set(usb)
         self.radios = {name: SimpleNamespace(state=30, con="", ap=True, mac=f"B8:27:EB:00:00:{number:02X}") for number, name in enumerate(radios)}
         self.cable = SimpleNamespace(state=20, plugged=False, address="", gateway="")
-        self.kernel = {}
+        self.kernel, self.lost = {}, {}     # lost: when a Wi-Fi has gone
         self.nets = {}          # name: what there is in the air
         self.cons = {"hot-1": {"id": "pi-hotspot", "ssid": "Pi; Home", "mode": "ap", "psk": "hot: pass", "auto": False, "hidden": False, "band": "bg", "channel": "6", "mac": ""}}
         self.running = self.rights = self.twins = self.hotspots = True      # whether NetworkManager runs, may be used, and what the chip can do
@@ -52,7 +52,10 @@ class Air:
         """NetworkManager joins what it knows, as soon as it hears it."""
         for radio in self.radios.values():
             if radio.con in self.cons and self.cons[radio.con]["mode"] != "ap" and self.cons[radio.con]["ssid"] not in self.nets:
-                radio.state, radio.con = 30, ""
+                self.lost.setdefault(radio.con, self.now)
+                if self.now - self.lost[radio.con] > 15:  # it hopes for some seconds
+                    del self.lost[radio.con]
+                    radio.state, radio.con = 30, ""
         for number, con in self.cons.items():
             net = self.nets.get(con["ssid"])
             if con["auto"] and net and net.password == con["psk"] and all(radio.con != number for radio in self.radios.values()):
@@ -64,7 +67,7 @@ class Air:
     def _kernel(self):
         """What the files in /sys/class/net say."""
         for name, device in (*self.radios.items(), ("eth0", self.cable)):
-            state = "up" if device.state == 100 else "down"
+            state = "up" if device.state == 100 and getattr(device, "con", "") not in self.lost else "down"
             if self.kernel.get(name) != state:
                 self.kernel[name] = state
                 (self.folder / name / "operstate").write_text(f"{state}\n", encoding="ascii")
@@ -137,7 +140,7 @@ class Air:
         for name, radio in self.radios.items():
             con = self.cons.get(radio.con)
             net = self.nets.get(con["ssid"]) if con else None
-            on = radio.state == 100
+            on = radio.state == 100 and radio.con not in self.lost
             address = "192.168.4.1/24" if radio.con == "hot-1" else f"192.168.1.{20 + len(name)}/24" if on else ""
             facts = {"GENERAL.DEVICE": name, "GENERAL.TYPE": "wifi", "GENERAL.HWADDR": radio.mac, "GENERAL.STATE": f"{radio.state} ({STATES[radio.state]})",
                      "GENERAL.CON-UUID": radio.con, "WIFI-PROPERTIES.AP": "yes" if radio.ap else "no"}
@@ -180,10 +183,19 @@ class Air:
             number, con = next(((number, con) for number, con in self.cons.items() if word in (number, con["id"])), (None, None))
             if con is None:
                 return 10, "", f"Error: {word} - no such connection profile.\n"
-            facts = {"connection.uuid": number, "802-11-wireless.ssid": con["ssid"], "802-11-wireless.mode": "ap" if con["mode"] == "ap" else "infrastructure",
+            facts = {"connection.uuid": number, "802-11-wireless.ssid": self._shown(con["ssid"]), "802-11-wireless.mode": "ap" if con["mode"] == "ap" else "infrastructure",
                      "802-11-wireless.hidden": "yes" if con["hidden"] else "no", "802-11-wireless-security.psk": con["psk"]}
             blocks.append("".join(f"{field}:{facts[field]}\n" for field in fields))
         return 0, "\n".join(blocks), ""
+
+    @staticmethod
+    def _shown(ssid):
+        """A name that is no UTF-8 is guessed here. The bytes cannot be seen."""
+        raw = ssid.encode("utf-8", "surrogateescape")
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            return raw.decode("latin-1")
 
     def _connection_add(self, words, *_):
         if not self.rights:

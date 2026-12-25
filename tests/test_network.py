@@ -83,7 +83,7 @@ def test_a_list_of_wifis(start):
     assert list(found)[:2] == ["Café ☕", "Work"] and "\0\0\0" not in found, "the strongest first, and none without a name"
     assert [found[name].lock for name in ("Café ☕", "Home; 5:\\", "Work", "Old", "New")] == ["", "password", "other", "other", "password"]
     assert found["New"].sae and not found["Both"].sae and found["Café ☕"].channel == 1
-    assert nm.readable("Latin \udce9") == "Latin \N{REPLACEMENT CHARACTER}" and nm.readable("a\nb") == "a\N{REPLACEMENT CHARACTER}b"
+    assert nm.readable("Latin \udce9") == "Latin é" and nm.readable("a\nb") == "a\N{REPLACEMENT CHARACTER}b"
 
 
 def test_the_same_name_counts_once():
@@ -126,6 +126,17 @@ WIRED-PROPERTIES.CARRIER:on
 IP4.ADDRESS[1]:10.0.2.15/24
 IP4.GATEWAY:10.0.2.2
 """
+
+
+def test_what_counts_as_connected():
+    def card(kind, state, address="192.168.1.2/24"):
+        device = nm.Device("x", kind, state, address=address)
+        return device.on, device.busy
+
+    assert card("wifi", 100) == (True, False) and card("wifi", 70) == (False, True)
+    assert card("wifi", 100, "") == card("wifi", 110) == (False, True), "it has just gone, or is just ending"
+    assert card("ethernet", 70) == (True, False) and card("ethernet", 70, "") == (False, True), "a fixed address"
+    assert card("wifi", 30, "") == card("wifi", 20, "") == (False, False)
 
 
 def test_the_network_cards():
@@ -339,6 +350,21 @@ def test_the_wifi_moves_to_the_other_radio_when_the_hotspot_is_wanted(start):
     keep.choose("always")
     now = run(10)
     assert air.joined == {"wlan1": "Home"} and air.hotspot == "wlan0" and now.wifi and now.hotspot
+
+
+def test_a_name_that_is_not_utf8(start):
+    air, keep, run = start(lambda air: air.net("Cal\udce9", "12345678"))
+    keep.look()
+    run(4)
+    keep.join("Cal\udce9", "12345678")
+    now = run(3)
+    assert now.wifi == "Calé" and now.known == {"Calé"} and list(air.joined.values()) == ["Cal\udce9"]
+    keep.join("Cal\udce9", "12345678")
+    run(3)
+    assert len(air.cons) == 2, "it replaces the first one"
+    keep.forget("Cal\udce9")
+    now = run(3)
+    assert not now.wifi and len(air.cons) == 1
 
 
 def test_hidden_and_open_ones_and_the_kind_that_only_knows_wpa3(start):
