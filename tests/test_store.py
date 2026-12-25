@@ -116,6 +116,24 @@ def test_only_places_that_can_be_trusted():
         assert not store.CODE.fullmatch(address)
 
 
+def test_whose_fault_it_is(monkeypatch, tmp_path):
+    def answer(_request, timeout):
+        raise answer.error
+    monkeypatch.setattr(store.urllib.request, "urlopen", answer)
+    for answer.error, words in ((store.urllib.error.HTTPError("x", 503, "Backend.max_conn reached", None, None), store.BUSY), (store.urllib.error.URLError("no route"), store.OFFLINE), (TimeoutError(), store.OFFLINE)):
+        with pytest.raises(Trouble) as trouble:
+            load("https://example.org/x", 10)
+        assert str(trouble.value) == words
+    for said, words in ("fatal: unable to access 'x': The requested URL returned error: 503", "try it again later"), ("fatal: unable to access 'x': Could not resolve host: github.com", "connection to the internet"):
+        fake = tmp_path / "git.py"
+        fake.write_text(f"import sys; print({said!r}, file=sys.stderr); sys.exit(128)")
+        run = subprocess.Popen
+        with monkeypatch.context() as patch:
+            patch.setattr(store.subprocess, "Popen", lambda _command, run=run, fake=fake, **options: run([sys.executable, str(fake)], **options))
+            with pytest.raises(Trouble, match=words):
+                store.git(tmp_path, "fetch")
+
+
 def test_an_app_comes_changes_and_goes(shop, pi, tmp_path):
     shop.publish("racing", "1.0.0", data=[".racing.json"])
     assert [offer.name for offer in look(pi).offers] == ["Racing"] and not pi.now.updates and "racing" not in pi.now.mine

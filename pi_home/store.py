@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 from . import apps
@@ -53,6 +54,7 @@ AGAIN, AT_MOST = 30.0, 3600.0                       # seconds after a look that 
 SLOW = 1800                                         # seconds that packages may take on an old Raspberry Pi
 SPARE = 300_000_000                                 # bytes that stay free
 OFFLINE = "The Pi Store cannot be reached. Is this Raspberry Pi in the internet?"
+BUSY = "The Pi Store has a problem right now. Please try it again later."
 FULL = "There is not enough space on the SD card for {}."
 INSTALLER = "sudo pi-home/scripts/install.sh"
 
@@ -122,7 +124,7 @@ def load(address, most):
             data = answer.read(most + 1)
     except (OSError, http.client.HTTPException, ValueError) as error:
         log.info("%s: %s", address, error)
-        raise Trouble(OFFLINE) from error
+        raise Trouble(BUSY if isinstance(error, urllib.error.HTTPError) else OFFLINE) from error
     if len(data) > most:
         raise Trouble("The Pi Store sends something that is too large.")
     return data
@@ -205,7 +207,8 @@ def git(folder, *words, tell=None):
         log.warning("git %s: %s", " ".join(words[:2]), text[-600:])
         if "No space left" in text:
             raise Trouble(FULL.format("this"))
-        if "unable to access" in text or "Could not resolve" in text or "early EOF" in text or "RPC failed" in text:
+        lost = any(words in text for words in ("unable to access", "Could not resolve", "early EOF", "RPC failed"))
+        if lost and "returned error: " not in text:  # else GitHub is there, and has a problem itself
             raise Trouble("The connection to the internet was lost. Please try it again.")
         raise Trouble("It could not be downloaded. Please try it again later.")
     return answer.decode(errors="replace").strip()
