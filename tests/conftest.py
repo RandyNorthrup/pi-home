@@ -9,7 +9,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pytest
 
-from pi_home import network, settings, store
+from pi_home import network, settings, store, system
 
 
 def away(_address, _most):
@@ -23,6 +23,7 @@ def own_world(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(store, "CACHE", tmp_path / "store")
     monkeypatch.setattr(store, "load", away)
+    monkeypatch.setattr(system, "UNIT", tmp_path / "pi-home.service")     # never installs Pi Home on this computer
     monkeypatch.setattr(settings, "FILE", tmp_path / "settings.json")
     monkeypatch.setattr(network, "HOTSPOT", tmp_path / "wifi.json")
     monkeypatch.setattr(network, "REDIRECT", tmp_path / "network.nft")

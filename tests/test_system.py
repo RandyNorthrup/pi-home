@@ -19,11 +19,15 @@ posix = pytest.mark.skipif(sys.platform != "linux", reason="needs Linux")
 @pytest.mark.parametrize(("done", "old"), [(None, True), ("", True), (str(system.LEVEL - 1), True), (str(system.LEVEL), False), (str(system.LEVEL + 1), False)])
 def test_when_the_installer_has_to_run_again(tmp_path, monkeypatch, done, old):
     monkeypatch.setattr(system, "DONE", tmp_path / "level")
-    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    monkeypatch.setattr(system, "UNIT", tmp_path / "unit")
+    monkeypatch.setenv("INVOCATION_ID", "x")    # as in every terminal of a desktop that systemd has started
     if done is not None:
         (tmp_path / "level").write_text(done)
-    assert not system.is_old(), "nobody has installed this copy"
-    monkeypatch.setenv("INVOCATION_ID", "x")
+    assert not system.is_old(), "nobody has installed Pi Home"
+    unit = (SCRIPTS / "pi-home.service").read_text(encoding="utf-8")
+    (tmp_path / "unit").write_text(unit.replace("@FOLDER@", str(tmp_path)))
+    assert not system.is_old(), "somebody tries another copy than the one that is installed"
+    (tmp_path / "unit").write_text(unit.replace("@FOLDER@", str(SCRIPTS.parent)))
     assert system.is_old() == old
 
 

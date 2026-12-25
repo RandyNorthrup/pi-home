@@ -10,25 +10,34 @@ import logging
 import os
 from pathlib import Path
 import subprocess
-import sys
 import threading
 
 log = logging.getLogger(__name__)
 
 LEVEL = 1
-DONE = Path("/etc/pi-home/level")
+DONE, UNIT = Path("/etc/pi-home/level"), Path("/etc/systemd/system/pi-home.service")
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install.sh"
 BY_HAND = "Pi Home has a new version of itself. Please run this once: sudo pi-home/scripts/install.sh"
 
 
 def is_old():
     """Whether the installer has to run again. Never for a copy that has not been installed."""
-    if sys.platform != "linux" or "INVOCATION_ID" not in os.environ:  # systemd has not started this
+    if not _is_installed():
         return False
     try:
         return int(DONE.read_text()) < LEVEL
     except (OSError, ValueError):
         return True
+
+
+def _is_installed():
+    """Whether the service that starts with the Raspberry Pi is this copy, and not only some copy that somebody tries."""
+    try:
+        text = UNIT.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    folder = next((line.partition("=")[2].strip() for line in text.splitlines() if line.startswith("WorkingDirectory=")), "")
+    return bool(folder) and Path(folder).resolve() == SCRIPT.parent.parent
 
 
 def renew(tell):
