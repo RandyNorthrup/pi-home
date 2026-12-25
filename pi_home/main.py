@@ -1,0 +1,200 @@
+"""Shows the home screen, runs the chosen app, and comes back when it has ended."""
+
+import argparse
+import contextlib
+import logging
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+# Raspberry Pi OS Lite has no desktop. SDL then draws straight to the display.
+if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
+
+import pygame
+
+from . import apps as shelf, console
+from .button import HomeButton
+from .screen import Screen, run
+from .server import Page
+from .settings import Settings
+
+log = logging.getLogger("pi_home")
+
+PATIENCE = 12.0         # seconds that an app gets to end by itself
+AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
+LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+
+
+class Home:
+    def __init__(self, settings, *, port=8080, hidden=False):
+        self.settings, self.port, self.hidden = settings, port, hidden
+        self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
+        self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
+        self.button = HomeButton()
+        self.button.start()
+
+    def stop(self, *_):
+        """The system wants the home screen to end."""
+        self.over.set()
+
+    def run(self):
+        apps, focus, message = shelf.find(), "", ""
+        resume = next((app for app in apps if app.id == self.settings.running), None)
+        if resume is not None:
+            focus = resume.id
+            if self.settings.start == "last":
+                message = self.play(resume)
+        while not self.over.is_set():
+            chosen, message = self.show(shelf.find(), focus, message), ""
+            if chosen is None:
+                continue
+            what, how = chosen
+            if what == "power":
+                self.settings.change(running="")
+                if self.power(how):
+                    self.over.wait(30)  # the system ends this program. Until then the display stays black
+                    return
+                focus, message = "", "The system did not allow that."
+                continue
+            focus, message = how.id, self.play(how)
+
+    # -- the home screen ----------------------------------------------------------------
+    def show(self, apps, focus, message):
+        """Returns what somebody has chosen, or None when the system wants to end."""
+        self.wanted = None
+        page = Page(apps, self._want, self.port)
+        screen = Screen(apps, self.settings, focus=focus, message=message, hidden=self.hidden)
+
+        def ask():
+            if self.wanted is not None:
+                screen.start(self.wanted)
+            if self.over.is_set():
+                screen.result = "end", None
+
+        self.stage = screen, page
+        result = "end", None
+        try:
+            result = run(screen, ask)
+        finally:
+            if result[0] != "start" or not result[1].handover or os.name != "posix":
+                self.leave()
+        return None if result[0] == "end" else result
+
+    def leave(self):
+        """Give the display and the port of the page away. The app needs both."""
+        if self.stage is not None:
+            (screen, page), self.stage = self.stage, None
+            screen.close()
+            page.close()
+
+    def _want(self, app):
+        self.wanted = app
+
+    # -- an app -----------------------------------------------------------------------------
+    def play(self, app):
+        """Run it until it ends or somebody wants to go home. Returns what went wrong, or nothing."""
+        log.info("starting %s", app.name)
+        self.settings.change(running=app.id)
+        self.button.pressed.clear()
+        group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
+        environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1"}, None, None
+        if app.handover and os.name == "posix":
+            line, theirs = socket.socketpair()
+            environment["PI_HOME_DISPLAY"] = str(theirs.fileno())
+            group["pass_fds"] = (theirs.fileno(),)
+        began, ended = time.monotonic(), False
+        try:
+            self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
+        except OSError as error:
+            log.error("cannot start %s: %s", app.name, error)
+            self.leave()
+            self.settings.change(running="")
+            return f"{app.name} cannot be started."
+        finally:
+            if theirs is not None:
+                theirs.close()
+        if line is not None:
+            with line:
+                self.hand_over(line)
+        while self.child.poll() is None:
+            if self.button.pressed.wait(0.1) or self.over.is_set():
+                ended = True
+                self.end(self.child)
+        code, seconds = self.child.returncode, time.monotonic() - began
+        self.child = None
+        log.info("%s has ended after %.0f s with %s", app.name, seconds, code)
+        if self.over.is_set():
+            return ""  # the power goes, or the service restarts. It goes on with this app if the settings say so
+        self.settings.change(running="")
+        if ended or code == 0:
+            return ""
+        return f"{app.name} could not start." if seconds < AT_ONCE else f"{app.name} has stopped because of an error."
+
+    def hand_over(self, line):
+        """Show the picture of the app until it asks for the display, and answer when the display is free."""
+        line.setblocking(False)
+        clock, until = pygame.time.Clock(), time.monotonic() + LOADING
+        while self.child.poll() is None and time.monotonic() < until and not self.over.is_set() and not self.button.pressed.is_set():
+            try:
+                line.recv(1)
+                break
+            except BlockingIOError:
+                dt = min(0.1, clock.tick(30) / 1000)
+            if self.stage is not None:
+                screen, _ = self.stage
+                pygame.event.get()
+                screen.wait(dt)
+                screen.pen.finish()
+        self.leave()
+        with contextlib.suppress(OSError):
+            line.send(b".")
+
+    @staticmethod
+    def end(child):
+        """Ask an app to end, and insist after a while."""
+        posix = os.name == "posix"
+        for sign in (signal.SIGTERM, signal.SIGKILL) if posix else (signal.SIGTERM,):
+            try:
+                if posix:
+                    os.killpg(child.pid, sign)
+                else:
+                    child.terminate()
+                child.wait(PATIENCE)
+                break
+            except ProcessLookupError:
+                child.wait()
+                break
+            except subprocess.TimeoutExpired:
+                log.warning("the app does not end by itself")
+        if posix:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)  # helpers that it has left behind
+            except ProcessLookupError:
+                pass
+
+    # -- power ----------------------------------------------------------------------------------
+    @staticmethod
+    def power(how):
+        """Turn the Pi off or start it again. The installer has allowed exactly these two commands."""
+        log.info("the system is asked to %s", how)
+        answer = subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", how], capture_output=True, text=True, check=False)
+        if answer.returncode:
+            log.error("that did not work: %s", answer.stderr.strip())
+        return not answer.returncode
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(prog="pi_home", description="A home screen for the Raspberry Pi")
+    parser.add_argument("--port", type=int, default=8080, help="port of the page for phones (default: %(default)s)")
+    options = parser.parse_args(arguments)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    home = Home(Settings(), port=options.port)
+    for sign in signal.SIGINT, signal.SIGTERM:
+        signal.signal(sign, home.stop)
+    with console.quiet():
+        home.run()

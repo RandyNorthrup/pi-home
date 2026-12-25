@@ -1,0 +1,31 @@
+"""Tests never touch the settings of the person who runs them, and look for apps only in a folder of their own."""
+
+import json
+import os
+import sys
+
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pytest
+
+from pi_home import network, settings
+
+
+@pytest.fixture(autouse=True)
+def own_world(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(network, "HOTSPOT", tmp_path / "wifi.json")
+    monkeypatch.setattr(network, "_ahead", None)
+    monkeypatch.setenv("PI_HOME_APPS", str(tmp_path / "apps" / "*"))
+    (tmp_path / "apps").mkdir()
+
+
+@pytest.fixture()
+def install(tmp_path):
+    """Puts an app into place that runs some Python code."""
+    def install(name, code="", **facts):
+        folder = tmp_path / "apps" / name.lower().replace(" ", "-")
+        folder.mkdir()
+        (folder / "pi-home.json").write_text(json.dumps({"name": name, "command": [sys.executable, "-c", code], **facts}), encoding="utf-8")
+        return folder
+    return install

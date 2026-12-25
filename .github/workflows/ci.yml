@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install ruff bandit
+      - run: ruff check .
+      - run: bandit -q -r pi_home -c pyproject.toml -ll
+      - run: shellcheck scripts/*.sh
+
+  tests:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]  # Raspberry Pi OS 12 and 13 have the first and the last
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install OpenGL ES (software) and a virtual display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth libgles2 libegl1 libgl1-mesa-dri
+      - run: pip install -r requirements-dev.txt
+      - name: Run the tests with the real home screen
+        env:
+          PI_HOME_NEEDS_GL: "1"
+          SDL_AUDIODRIVER: dummy
+        run: xvfb-run -a python -m pytest -v

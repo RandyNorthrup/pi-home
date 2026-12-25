@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pi-home"
+version = "1.0.0"
+description = "A home screen for the Raspberry Pi: choose what it does with a game controller, a keyboard, a mouse or a phone"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Randy Northrup" }]
+keywords = ["raspberry-pi", "launcher", "home-screen", "kiosk", "gamepad", "opengl-es"]
+dependencies = ["numpy>=1.24", "pygame>=2.5", "Pillow>=10.0", "qrcode>=7.4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.8", "bandit>=1.7"]
+
+[tool.setuptools.packages.find]
+include = ["pi_home*"]
+
+[tool.setuptools.package-data]
+pi_home = ["assets/*", "web/*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "S", "B", "UP"]
+ignore = [
+    "E501",  # long lines keep tables readable
+    "S104",  # the page is for the whole network
+    "S603",  # it starts the apps that are installed
+    "S110",  # a group of processes that is already gone
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S108", "E402"]
+"pi_home/main.py" = ["E402"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--tb=short"
+
+[tool.bandit]
+exclude_dirs = ["tests"]
+skips = ["B101", "B104", "B110", "B404", "B603"]

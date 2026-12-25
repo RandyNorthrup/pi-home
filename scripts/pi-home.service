@@ -1,0 +1,28 @@
+# Installed by install.sh, which fills in the user and the folder.
+[Unit]
+Description=Pi Home, the home screen of this Raspberry Pi
+# There is one display: whoever starts here ends the others.
+Conflicts=getty@tty1.service motion-studio.service motion-games.service camera-wall.service
+After=getty@tty1.service systemd-udev-trigger.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+SupplementaryGroups=video render input audio tty
+WorkingDirectory=@FOLDER@
+Environment=SDL_VIDEODRIVER=kmsdrm
+ExecStart=/usr/bin/python3 -u -m pi_home
+Restart=always
+RestartSec=1
+# An app gets time to end by itself before the system goes on.
+TimeoutStopSec=30
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target
