@@ -303,15 +303,18 @@ def alone(tell=lambda words, share: None, *, wait=True):
 def _clear(path):
     """Delete a file or a folder, as much of it as possible. Returns whether everything is gone."""
     def force(_act, name, _error):
-        """Git keeps some files read-only, and Windows then refuses to delete them."""
+        """A folder may be locked, and Windows refuses to delete files that are read-only, as some of Git are."""
+        name = Path(name)
         with contextlib.suppress(OSError):
-            os.chmod(os.path.dirname(name), 0o700)
-            if not os.path.islink(name):
-                os.chmod(name, 0o700)
-            if os.path.isdir(name) and not os.path.islink(name):
+            if name != path:    # what is around the whole belongs to somebody else
+                name.parent.chmod(0o700)
+            if name.is_dir() and not name.is_symlink():
+                name.chmod(0o700)
                 shutil.rmtree(name, ignore_errors=True)
             else:
-                os.unlink(name)
+                if os.name == "nt":  # elsewhere it does not matter, and the file may have a second name that stays
+                    name.chmod(0o700)
+                name.unlink()
 
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, **({"onexc": force} if sys.version_info >= (3, 12) else {"onerror": force}))

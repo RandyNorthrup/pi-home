@@ -415,7 +415,16 @@ def test_locked_folders_are_deleted_and_links_are_not_followed(tmp_path):
     (folder / "locked" / "deep" / "file").write_text("")
     (folder / "locked" / "link").symlink_to(outside)
     (folder / "locked").chmod(0)
+    os.link(outside, folder / "same")
     assert store._clear(folder) and not folder.exists() and outside.stat().st_mode & 0o777 == 0o400
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "getuid") or os.getuid() == 0, reason="needs a folder that may not be written")
+def test_what_is_around_a_folder_stays_as_it_is(tmp_path):
+    (tmp_path / "around" / "folder").mkdir(parents=True)
+    (tmp_path / "around").chmod(0o555)
+    assert not store._clear(tmp_path / "around" / "folder") and (tmp_path / "around").stat().st_mode & 0o777 == 0o555
+    (tmp_path / "around").chmod(0o755)
 
 
 def test_a_running_app_is_left_alone(pi, racing):
