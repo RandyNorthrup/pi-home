@@ -10,6 +10,7 @@ from PIL import Image as Picture
 import pygame
 
 from . import network
+from .connect import Connect
 from .draw import ASSETS, H, W, Pen, rounded
 from .pads import Pads
 from .settings import OPTIONS
@@ -23,7 +24,9 @@ COVER = 384                                 # pixels of a cover
 GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole display, and until the home screen is there
 REST = 1800                                 # seconds of the screen saver until the display stays black
 FLOATING, DIM = 6, 0.42                     # covers in the screen saver, and how bright they are
+NEWS = 15.0                                 # seconds that a line about the network stays
 ICONS = "phone", "gear", "power", "wifi", "pad"
+MOST = 6                                    # choices of a panel that are seen at once
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,10 @@ LOOKS = {
 @dataclass
 class Choice:
     label: str
-    act: object                 # what to do. It returns True if the panel stays
+    act: object                 # what to do. It returns True if the panel stays. None: this is only something to read
     value: object = None        # a function that says how things are now
+    signal: int | None = None   # how well a Wi-Fi is received, in percent
+    lock: bool = False
 
 
 @dataclass
@@ -59,6 +64,14 @@ class Panel:
     codes: tuple = ()           # (heading, text of the code, line below it)
     focus: int = 0
     images: list = field(default_factory=list)
+    back: object = None         # where "back" leads. None: to the apps
+    update: object = None       # called with the panel before each frame
+    width: int = 640
+    first: int = 0              # the first choice that is seen, if there are more than MOST
+    tells: bool = False         # whether it says by itself what happens in the network
+
+    def __post_init__(self):
+        self.focus = next((number for number, choice in enumerate(self.choices) if number >= self.focus and choice.act), 0)
 
 
 def ease(t):
@@ -88,8 +101,11 @@ def cover(app):
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, door=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
+        self.net, self.door = net or network.Plain(), door     # door: shows a code to whoever changes the network with a phone
+        self.keys = None        # the keyboard on the display, while somebody types
+        self.news = [self.net.now.busy or self.net.now.note, 0.0]   # about the network, and for how many seconds it is still shown
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
         self.at = next((number for number, app in enumerate(apps) if app.id == focus), 0)
         self.row, self.button = 0 if apps else 1, 0
@@ -99,19 +115,27 @@ class Screen:
         with Picture.open(ASSETS / "icons.png") as sheet:
             strip = np.asarray(sheet.convert("L"))
         self.icons = {name: self.pen.image(strip[:, n * 128:n * 128 + 128]) for n, name in enumerate(ICONS)}
-        self.buttons = (("Phone", "phone", (0, 170, 110), self._phone), ("Settings", "gear", (120, 124, 134), self._settings), ("Power", "power", (222, 66, 58), self._power))
+        self.buttons = (("Phone", "phone", (0, 170, 110), self._phone), ("Settings", "gear", (120, 124, 134), self.settings_panel), ("Power", "power", (222, 66, 58), self._power))
+        self.connect = Connect(self, Panel, Choice)
         if message:
             self.panel = Panel("That did not work", [Choice("OK", lambda: False)], (message,))
 
     # -- panels ---------------------------------------------------------------------
     def _phone(self):
-        codes, images = network.codes(), []
-        for _, text, _ in codes:
-            modules = network.qr(text)
-            images.append(self.pen.image(np.dstack([np.where(modules, 0, 255)] * 3 + [np.full(modules.shape, 255)]), smooth=False) if modules is not None else None)
-        self.panel = Panel("Choose with a phone", [Choice("Close", lambda: False)], codes=codes, images=images)
+        def update(panel):
+            codes, line = network.codes(self.net.now)
+            panel.lines = (line,) if line else ()
+            if codes != panel.codes:  # the hotspot has come or gone
+                panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
-    def _settings(self):
+        self.panel = Panel("Choose with a phone", [Choice("Close", lambda: False)], update=update)
+        update(self.panel)
+
+    def _code(self, text):
+        modules = network.qr(text)
+        return self.pen.image(np.dstack([np.where(modules, 0, 255)] * 3 + [np.full(modules.shape, 255)]), smooth=False) if modules is not None else None
+
+    def settings_panel(self, focus=0):
         settings = self.settings
 
         def turn(name):
@@ -125,9 +149,9 @@ class Screen:
             Choice("Theme", turn("theme"), lambda: settings.theme.capitalize()),
             Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
             Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
-            Choice("Address", lambda: True, network.address),
+            Choice("Network", self.connect.show, self.connect.short),
             Choice("Close", lambda: False),
-        ])
+        ], focus=focus)
 
     def _power(self):
         def leave(how):
@@ -141,12 +165,19 @@ class Screen:
     def start(self, app):
         """Leave for an app."""
         if self.leaving is None:
-            self.panel = None
+            self.panel = self.keys = None
             if app in self.apps:
                 self.row, self.at = 0, self.apps.index(app)
             self.leaving, self.pads.idle = [app, 0.0], 0.0
 
     def _obey(self, word):
+        if word == "back" and self.door is not None and self.door.visible:
+            self.door.hide()
+            return
+        if self.keys is not None:
+            self.keys.obey(word)
+            return
+        word = {"done": "ok"}.get(word, word)
         if self.panel is not None:
             self._in_panel(word)
         elif word == "ok":
@@ -167,8 +198,13 @@ class Screen:
         panel = self.panel
         if word == "back":
             self.panel = None
+            if panel.back:
+                panel.back()
         elif word in ("up", "down"):
-            panel.focus = (panel.focus + (1 if word == "down" else -1)) % len(panel.choices)
+            for _ in panel.choices:
+                panel.focus = (panel.focus + (1 if word == "down" else -1)) % len(panel.choices)
+                if panel.choices[panel.focus].act:
+                    break
         elif word == "ok" and not panel.choices[panel.focus].act():
             self.panel = None
 
@@ -177,9 +213,12 @@ class Screen:
         if self.pads.pointer is None:
             return
         x, y = self.pads.pointer
+        if self.keys is not None:
+            self.keys.point(x, y, click)
+            return
         if self.panel is not None:
-            for number, (cx, cy, w, h) in enumerate(self._rows(self.panel)):
-                if abs(x - cx) < w / 2 and abs(y - cy) < h / 2:
+            for number, (cx, cy, w, h) in self._rows(self.panel):
+                if abs(x - cx) < w / 2 and abs(y - cy) < h / 2 and self.panel.choices[number].act:
                     self.panel.focus = number
                     if click:
                         self._in_panel("ok")
@@ -212,13 +251,15 @@ class Screen:
 
     @staticmethod
     def _size(panel):
-        return (900 if panel.codes else 640), 118 + 70 * len(panel.choices) + 40 * len(panel.lines) + (372 if panel.codes else 0)
+        return (900 if panel.codes else panel.width), 118 + 70 * min(MOST, len(panel.choices)) + 40 * len(panel.lines) + (372 if panel.codes else 0)
 
     def _rows(self, panel):
-        """Middle and size of the rows with choices."""
+        """(number, (middle and size)) of the choices that are seen."""
         width, height = self._size(panel)
-        first = H / 2 + height / 2 - 24 - 70 * len(panel.choices) + 35
-        return [(W / 2, first + number * 70, width - 56, 60) for number in range(len(panel.choices))]
+        seen = min(MOST, len(panel.choices))
+        panel.first = max(0, min(len(panel.choices) - seen, max(panel.focus - seen + 2, min(panel.first, panel.focus - 1))))
+        top = H / 2 + height / 2 - 24 - 70 * seen + 35
+        return [(panel.first + row, (W / 2, top + row * 70, width - 56, 60)) for row in range(seen)]
 
     # -- frames ---------------------------------------------------------------------------
     @property
@@ -228,12 +269,19 @@ class Screen:
 
     def frame(self, dt, events=()):
         """Draw one. The caller finishes it with ``pen.finish()``."""
+        if self.door is not None and self.door.visible:
+            self.pads.idle = min(self.pads.idle, 5.0)   # somebody has to read the code
+        self._hear(dt)
         asleep = self.saving > 0
+        self.pads.typing = self.keys is not None
         for event in events:
             self.pads.handle(event)
         self.pads.update(dt)
         words, click = self.pads.take()
+        letters = self.pads.read()
         if self.leaving is None and not asleep:  # what wakes the display does nothing else
+            if letters and self.keys is not None:
+                self.keys.type(letters)
             for word in words:
                 self._obey(word)
             if click or self.pads.idle == 0 or self.pads.pointer and self.pads.idle < 0.05:
@@ -251,8 +299,16 @@ class Screen:
         self._draw_tiles(look)
         self._draw_buttons(look)
         self._draw_hints(look)
-        if self.panel is not None:
+        if self.keys is not None:
+            self.keys.draw(pen, look, self._glow(look), dt)
+        elif self.panel is not None:
+            if self.panel.update:
+                self.panel.update(self.panel)
             self._draw_panel(look, self.panel)
+        if self.door is not None and self.door.visible:
+            self._draw_door(look)
+        elif self.news[1] > 0 and self.keys is None and (self.panel is None or not self.panel.tells):
+            self._draw_news(look)
         self._draw_pointer(look)
         if self.leaving is not None:
             self._leave(dt)
@@ -322,7 +378,8 @@ class Screen:
         if text:
             pen.text(text, x, 58, 28, look.text, align=1.0)
             x -= pen.width(text, 28) + 34
-        if network.hotspot():
+        now = self.net.now
+        if now.hotspot or now.wifi:
             pen.draw(self.icons["wifi"], x - 4, 57, 38, 38, color=look.text)
         for number in range(min(4, len(self.pads.pads))):
             x = 84 + number * 62
@@ -370,7 +427,12 @@ class Screen:
         if app:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60
-        hints = [(ok, "OK"), (back, "Back")] if self.panel is not None else [(ok, "Start" if self.row == 0 else "OK")] + ([(home, "Hold in an app to come home")] if app else [])
+        if self.keys is not None:
+            hints = [(ok, "Choose"), (back, "Back"), *zip(self.pads.extra, ("Delete", "Capitals", "Done"), strict=False)]
+        elif self.panel is not None:
+            hints = [(ok, "OK"), (back, "Back")]
+        else:
+            hints = [(ok, "Start" if self.row == 0 else "OK")] + ([(home, "Hold in an app to come home")] if app else [])
         for name, what in hints:
             x -= pen.width(what, 22)
             pen.text(what, x, 680, 22, look.text, align=0.0)
@@ -381,13 +443,13 @@ class Screen:
             x -= 34
 
     def _draw_panel(self, look, panel):
-        pen, (width, height) = self.pen, self._size(panel)
+        pen, rows, (width, height) = self.pen, self._rows(panel), self._size(panel)
         top = H / 2 - height / 2
         pen.rect(0, 0, W, H, (0, 0, 0), 0.45)
         pen.plate(W / 2, H / 2, width, height, 26, look.panel)
-        pen.text(panel.title, W / 2, top + 52, 30, look.text, bold=True)
+        pen.text(panel.title, W / 2, top + 52, 30, look.text, bold=True, fit=width - 60)
         for number, line in enumerate(panel.lines):
-            pen.text(line, W / 2, top + 106 + number * 40, 23, look.soft, fit=width - 60)
+            pen.text(line, W / 2, top + (462 if panel.codes else 102) + number * 38, 23, look.soft, fit=width - 60)
         for number, ((heading, _, below), image) in enumerate(zip(panel.codes, panel.images, strict=True)):
             x = W / 2 + (number - (len(panel.codes) - 1) / 2) * 420
             pen.text(heading, x, top + 110, 23, look.soft)
@@ -395,15 +457,64 @@ class Screen:
             if image is not None:
                 pen.draw(image, x, top + 262, 236, 236)
             pen.text(below, x, top + 416, 24, look.text, bold=True, fit=400)
-        for number, ((x, y, w, h), choice) in enumerate(zip(self._rows(panel), panel.choices, strict=True)):
-            if number == panel.focus:
-                pen.ring(x, y, w, h, 14, self._glow(look), thick=4.0, glow=8.0)
+        for number, (x, y, w, h) in rows:
+            self._draw_choice(look, panel.choices[number], number == panel.focus, x, y, w, h)
+        for more, y in (panel.first > 0, rows[0][1][1] - 40), (rows[-1][0] < len(panel.choices) - 1, rows[-1][1][1] + 40):
+            if more:  # the list goes on
+                pen.plate(W / 2, y, 64, 5, 3, look.soft, 0.7)
+
+    def _draw_choice(self, look, choice, focus, x, y, w, h):
+        pen, left, right = self.pen, x - w / 2 + 24, x + w / 2 - 24
+        if focus and choice.act:
+            pen.ring(x, y, w, h, 14, self._glow(look), thick=4.0, glow=8.0)
+        if choice.act:
             pen.plate(x, y, w, h, 14, look.key)
-            if choice.value is None:
-                pen.text(choice.label, x, y - 1, 25, look.text)
-            else:
-                pen.text(choice.label, x - w / 2 + 24, y - 1, 25, look.text, align=0.0)
-                pen.text(choice.value(), x + w / 2 - 24, y - 1, 25, look.accent, align=1.0, fit=w / 2)
+        if choice.signal is not None:
+            for bar in range(4):
+                tall = 8 + bar * 6
+                pen.plate(right - 27 + bar * 9, y + 13 - tall / 2, 6, tall, 2, look.text, 1.0 if choice.signal > bar * 25 else 0.22)
+            if choice.lock:  # a padlock
+                pen.plate(right - 52, y - 5, 14, 18, 7, look.soft)
+                pen.plate(right - 52, y - 4, 8, 14, 4, look.key)
+                pen.plate(right - 52, y + 4, 18, 14, 3, look.soft)
+            right -= 76
+        value = choice.value() if choice.value else ""
+        if not value and choice.signal is None and choice.value is None:
+            pen.text(choice.label, x, y - 1, 25, look.text, fit=w - 40)
+            return
+        wide = min(pen.width(value, 25), w * 0.62)
+        pen.text(choice.label, left, y - 1, 25, look.text, align=0.0, fit=right - left - wide - 20)
+        pen.text(value, right, y - 1, 25, look.accent, align=1.0, fit=w * 0.62)
+
+    def _hear(self, dt):
+        """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went."""
+        now = self.net.now
+        text = now.busy or now.note
+        if text != self.news[0]:
+            self.news = [text, NEWS if text else 0.0]
+        elif not now.busy:
+            self.news[1] = max(0.0, self.news[1] - dt)
+        if self.news[1] > 0:
+            self.pads.idle = min(self.pads.idle, 5.0)
+
+    def _draw_news(self, look):
+        pen, now, text = self.pen, self.net.now, self.news[0]
+        more = f"Phones in the same Wi-Fi open {now.lan[0]}" if now.wifi and now.lan and not now.busy and not now.hotspot else ""
+        width, height = min(1000, max(pen.width(text, 25), pen.width(more, 22)) + 80), 104 if more else 66
+        alpha = min(1.0, self.news[1] * 3)
+        pen.plate(W / 2, 22 + height / 2 + 2, width + 8, height + 8, 26, (0, 0, 0), 0.3 * alpha)
+        pen.plate(W / 2, 22 + height / 2, width, height, 24, look.panel, alpha)
+        pen.text(text, W / 2, 54, 25, look.text, alpha=alpha, fit=width - 60)
+        pen.text(more, W / 2, 92, 22, look.accent, alpha=alpha, fit=width - 60)
+
+    def _draw_door(self, look):
+        """The code that a phone has to know before it may change the network."""
+        pen = self.pen
+        pen.plate(W / 2, 74, 548, 124, 26, (0, 0, 0), 0.3)
+        pen.plate(W / 2, 72, 540, 116, 24, look.panel)
+        pen.text("Code for the phone that changes the network", W / 2, 38, 22, look.soft, fit=500)
+        for number, letter in enumerate(self.door.code):
+            pen.text(letter, W / 2 + (number - (len(self.door.code) - 1) / 2) * 52, 86, 52, look.accent, bold=True)
 
     def _draw_pointer(self, look):
         if self.pads.pointer and self.pads.idle < 3:

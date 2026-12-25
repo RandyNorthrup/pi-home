@@ -1,5 +1,6 @@
-"""Where the Raspberry Pi is in the network, and what time it is."""
+"""Where the Raspberry Pi is in the network, how a phone gets there, and what time it is."""
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import socket
@@ -10,30 +11,72 @@ import numpy as np
 
 PORT = 8080
 HOTSPOT = Path("/etc/motion_studio/wifi.json")          # made by the setup scripts of Motion Studio and Motion Games
+REDIRECT = Path("/etc/pi-home/network.nft")             # made by network.sh: addresses work without the port
 SYNCED = Path("/run/systemd/timesync/synchronized")     # there once the system has the time from the internet
 _ahead = None           # seconds between the clock of a phone and the one of the system
 
 
-def hotspot():
-    """The Wi-Fi of the Raspberry Pi as a dictionary, or None."""
-    try:
-        wifi = json.loads(HOTSPOT.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return wifi if isinstance(wifi, dict) and wifi.get("ap_enabled") and wifi.get("ssid") else None
+@dataclass(frozen=True)
+class Now:
+    """The network at this moment."""
+    ready: bool = False         # whether Pi Home looks after it. If not, it only tells what it finds
+    cable: str = ""             # "" for no socket, "off" for no cable, "waiting", "direct" for one without a router, or "on"
+    cable_address: str = ""
+    wifi: str = ""              # the name of the Wi-Fi that the Raspberry Pi has joined
+    wifi_address: str = ""
+    radios: int = 0
+    hotspot: bool = False       # whether it is on
+    guests: int = 0             # phones in it
+    ssid: str = ""              # of the hotspot
+    password: str = ""
+    portal: str = "192.168.4.1"
+    places: tuple = ()          # the Wi-Fis in the air (nm.Place)
+    known: frozenset = frozenset()  # names of those that the Raspberry Pi joins by itself
+    can_look: bool = True       # False: the only radio is busy with the hotspot
+    busy: str = ""              # what happens right now
+    note: str = ""              # how the last change went
+    good: bool = True           # whether that is good news
+    limit: str = ""             # a sentence, if the hotspot and the Wi-Fi do not go together here
+
+    @property
+    def lan(self):
+        """The addresses in networks of others, the best one first, without http://."""
+        port = "" if REDIRECT.exists() else f":{PORT}"
+        ways = ((self.cable != "on", self.cable_address), (False, self.wifi_address))
+        return [address + port for _, address in sorted(ways, key=lambda way: way[0]) if address]
 
 
-def address():
-    """Of the page for phones, without http://."""
-    wifi = hotspot()
-    if wifi and str(wifi.get("portal_url", "")).startswith("http://"):
-        return wifi["portal_url"].removeprefix("http://")
+class Plain:
+    """Without NetworkManager, or without its part of the installer: this only looks."""
+
+    @property
+    def now(self):
+        try:
+            wifi = json.loads(HOTSPOT.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            wifi = None
+        if not isinstance(wifi, dict) or not wifi.get("ap_enabled") or not wifi.get("ssid"):
+            wifi = {}
+        portal = str(wifi.get("portal_url", ""))
+        return Now(cable="on", cable_address=_own_address(), hotspot=bool(wifi), ssid=str(wifi.get("ssid", "")), password=str(wifi.get("password", "")),
+                   portal=portal.removeprefix("http://").rstrip("/") if portal.startswith("http://") else Now.portal)
+
+    def close(self):
+        pass
+
+
+def _own_address():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         try:
             probe.connect(("192.0.2.1", 9))  # an address that nobody has. This only looks up the way and sends nothing
-            return f"{probe.getsockname()[0]}:{PORT}"
+            return probe.getsockname()[0]
         except OSError:
-            return f"{socket.gethostname()}.local:{PORT}"
+            return ""
+
+
+def address(now):
+    """Of the page for phones, without http://."""
+    return now.portal if now.hotspot else next(iter(now.lan), f"{socket.gethostname()}.local:{PORT}")
 
 
 def _escape(text):
@@ -42,16 +85,17 @@ def _escape(text):
     return text
 
 
-def codes():
-    """What a phone has to scan, in this order: (heading, text of the code, line below it)."""
-    wifi, page = hotspot(), address()
-    found = []
-    if wifi:
-        password = str(wifi.get("password", ""))
-        text = f"WIFI:T:WPA;S:{_escape(wifi['ssid'])};P:{_escape(password)};;" if password else f"WIFI:T:nopass;S:{_escape(wifi['ssid'])};;"
-        found.append(("1  Join the Wi-Fi", text, wifi["ssid"]))
+def codes(now):
+    """What a phone has to scan, in this order: (heading, text of the code, line below it). And a line for the other way in."""
+    page, found = address(now), []
+    if now.hotspot:
+        text = f"WIFI:T:WPA;S:{_escape(now.ssid)};P:{_escape(now.password)};;" if now.password else f"WIFI:T:nopass;S:{_escape(now.ssid)};;"
+        found.append(("1  Join the Wi-Fi", text, now.ssid))
+        line = f"Already in {now.wifi or 'the same network'}? Then open {now.lan[0]}" if now.lan else ""
+    else:
+        line = f"Your phone has to be in the same Wi-Fi: {now.wifi}" if now.wifi else "Your phone has to be in the same network as this Raspberry Pi."
     found.append((f"{len(found) + 1}  Open the page" if found else "Open the page", f"http://{page}", page))
-    return tuple(found)
+    return tuple(found), line
 
 
 def qr(text):

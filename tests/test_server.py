@@ -1,15 +1,19 @@
 """The page for phones, over real HTTP."""
 
+import base64
 import http.client
 from io import BytesIO
 import json
 import socket
 import time
+from types import SimpleNamespace
 
+from nacl.public import Box, PrivateKey, PublicKey
 from PIL import Image
 import pytest
 
-from pi_home import apps, network, server
+from pi_home import apps, network, seal, server
+from pi_home.nm import Place
 from pi_home.server import Page
 
 OWN = {"Host": "192.168.4.1", "X-Pi-Home": "1"}
@@ -71,7 +75,7 @@ def test_other_websites_cannot_choose(page):
 
 
 def test_a_phone_that_joins_the_wifi_gets_the_page(page, monkeypatch):
-    monkeypatch.setattr(network, "address", lambda: "192.168.4.1")
+    monkeypatch.setattr(network, "address", lambda _now: "192.168.4.1")
     for path in sorted(server.PROBES):
         code, _, headers = page.ask("GET", path, headers={"Host": "captive.example.com"})
         assert (code, headers["Location"]) == (302, "http://192.168.4.1/")
@@ -108,11 +112,98 @@ def test_it_waits_for_its_port_and_gives_it_back(monkeypatch):
         other.bind(("127.0.0.1", port))
 
 
-def test_codes_for_phones(tmp_path):
-    network.HOTSPOT.write_text(json.dumps({"ssid": "My;Pi", "password": "a:b", "portal_url": "http://192.168.4.1", "ap_enabled": True}), encoding="utf-8")
-    (_, wifi, name), (_, address, below) = network.codes()
-    assert (wifi, name, address, below) == (r"WIFI:T:WPA;S:My\;Pi;P:a\:b;;", "My;Pi", "http://192.168.4.1", "192.168.4.1")
-    modules = network.qr(wifi)
-    assert modules.shape[0] == modules.shape[1] >= 21
-    network.HOTSPOT.write_text("[]", encoding="utf-8")
-    assert len(network.codes()) == 1 and network.codes()[0][2].endswith(":8080")
+# -- changing the network -----------------------------------------------------------------------
+class Phone:
+    """What network.js does."""
+
+    def __init__(self, page):
+        self.page, self.count, self.session = page, 0, None
+        key = PrivateKey.generate()
+        self.public = base64.b64encode(bytes(key.public_key)).decode()
+        self.box = Box(key, PublicKey(base64.b64decode(json.loads(page.ask("GET", "/api/hello")[1])["key"])))
+
+    def seal(self, value):
+        return base64.b64encode(bytes(self.box.encrypt(json.dumps(value).encode()))).decode()
+
+    def enter(self, code):
+        status, content, _ = self.page.ask("POST", "/api/enter", {"key": self.public, "sealed": self.seal({"code": code})})
+        self.session = json.loads(content).get("session")
+        return status
+
+    def do(self, what, **words):
+        self.count += 1
+        data = {"session": self.session, "sealed": self.seal({"count": self.count, "do": what, "with": words})}
+        status, content, _ = self.page.ask("POST", "/api/do", data)
+        if status != 200:
+            return status
+        answer = json.loads(self.box.decrypt(base64.b64decode(json.loads(content)["sealed"])))
+        assert answer["to"] == self.count
+        self.sent = data
+        return answer["value"]
+
+
+@pytest.fixture()
+def able(page):
+    asked = []
+    page.net = SimpleNamespace(
+        now=network.Now(ready=True, radios=1, hotspot=True, ssid="Pi Home", password="EXAMPLE234", places=(Place("Home", 80, "password"), Place("Bad \udce9", 9, "")), known=frozenset({"Home"})),  # noqa: S106 - invented
+        settings=SimpleNamespace(hotspot="automatic"), look=lambda pause: asked.append(("look", pause)), forget=lambda ssid: asked.append(("forget", ssid)),
+        choose=lambda how: asked.append(("choose", how)), join=lambda ssid, password, hidden: asked.append(("join", ssid, password, hidden)))
+    page.door, page.asked = seal.Door(), asked
+    return page
+
+
+def test_without_the_installer_of_the_network_nobody_can_change_it(page):
+    assert json.loads(page.ask("GET", "/api/apps")[1])["network"] is False
+    assert page.ask("GET", "/api/hello")[0] == 404
+    for path in "/api/code", "/api/enter", "/api/do":
+        assert page.ask("POST", path, {})[0] == 404
+
+
+def test_who_has_seen_the_code_may_change_the_network(able):
+    phone = Phone(able)
+    assert phone.enter(able.door.code) == 403, "it has to be on the TV"
+    assert able.ask("POST", "/api/code", {})[0] == 200 and able.door.visible
+    assert phone.enter("AAAAAA") == 403 and phone.do("state") == 403
+    phone.count = 0
+    assert phone.enter(" " + able.door.code.lower()) == 200 and not able.door.visible
+    state = phone.do("state")["value"]
+    assert state["name"] == "Pi Home" and state["here"] == "network" and [place["saved"] for place in state["places"]] == [True, False]
+    assert "EXAMPLE234" not in json.dumps(state)
+    phone.do("join", ssid="Home", password="correct horse", hidden=False)  # noqa: S106 - invented
+    assert "correct" not in json.dumps(phone.sent), "sealed"
+    phone.do("join", ssid=state["places"][1]["ssid"])
+    phone.do("forget", ssid="Home")
+    phone.do("hotspot", how="always")
+    phone.do("look", pause=True)
+    assert able.asked == [("join", "Home", "correct horse", False), ("join", "Bad \udce9", "", False), ("forget", "Home"), ("choose", "always"), ("look", True)]
+    assert able.ask("POST", "/api/do", phone.sent)[0] == 403, "nobody can send the same again"
+
+
+@pytest.mark.parametrize("what, words", [
+    ("join", {"ssid": "Home", "password": "short"}), ("join", {"ssid": "x" * 33}), ("join", {"ssid": ""}), ("join", {"ssid": 5}), ("join", {"ssid": "\ud83d"}), ("join", {"ssid": "Home", "password": 12345678}),
+    ("hotspot", {"how": "sometimes"}), ("hotspot", {"how": ["always"]}), ("forget", {}), ("reboot", {}), (["join"], {}), (None, {}),
+])
+def test_nonsense_is_refused(able, what, words):
+    able.door.show()
+    phone = Phone(able)
+    phone.enter(able.door.code)
+    assert "error" in phone.do(what, **words) and not able.asked
+
+
+def test_guessing_the_code(able, monkeypatch):
+    able.door.show()
+    first, phone = able.door.code, Phone(able)
+    for _ in range(seal.TRIES):
+        assert phone.enter("AAAAAA") == 403
+    assert able.door.code != first and phone.enter(first) == 403
+    for wrong in {}, {"key": "x", "sealed": "y"}, {"key": phone.public, "sealed": base64.b64encode(b"x" * 60).decode()}, {"key": [], "sealed": 5}:
+        assert able.ask("POST", "/api/enter", wrong)[0] == 403
+    assert phone.enter(able.door.code) == 200
+    now = time.monotonic()
+    monkeypatch.setattr(seal, "time", SimpleNamespace(monotonic=lambda: now + seal.IDLE + 5))
+    assert phone.do("state") == 403, "after an hour it needs a new code"
+
+
+def test_a_phone_in_the_hotspot_is_told_so(able):
+    assert able._state("192.168.4.17")["here"] == "hotspot" and able._state("192.168.1.17")["here"] == "network"

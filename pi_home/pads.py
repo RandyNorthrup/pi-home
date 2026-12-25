@@ -1,4 +1,8 @@
-"""Game controllers, keyboard and mouse, as plain words: "ok", "back", "left", "right", "up", "down"."""
+"""Game controllers, keyboard and mouse, as plain words: "ok", "back", "left", "right", "up", "down".
+
+"erase", "shift" and "done" only matter while somebody types with a controller. A
+real keyboard then gives letters instead of words.
+"""
 
 import logging
 
@@ -9,7 +13,8 @@ log = logging.getLogger(__name__)
 
 PADS = {
     pygame.CONTROLLER_BUTTON_A: "ok", pygame.CONTROLLER_BUTTON_B: "back", pygame.CONTROLLER_BUTTON_DPAD_LEFT: "left", pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "right",
-    pygame.CONTROLLER_BUTTON_DPAD_UP: "up", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "down", pygame.CONTROLLER_BUTTON_START: "ok",
+    pygame.CONTROLLER_BUTTON_DPAD_UP: "up", pygame.CONTROLLER_BUTTON_DPAD_DOWN: "down", pygame.CONTROLLER_BUTTON_START: "done",
+    pygame.CONTROLLER_BUTTON_X: "erase", pygame.CONTROLLER_BUTTON_Y: "shift",
 }
 KEYS = {
     pygame.K_RETURN: "ok", pygame.K_KP_ENTER: "ok", pygame.K_SPACE: "ok", pygame.K_ESCAPE: "back", pygame.K_BACKSPACE: "back",
@@ -24,6 +29,7 @@ class Pads:
     def __init__(self):
         self.pads, self.words, self._held = {}, [], {}
         self.pointer, self.click, self.idle = None, False, 0.0
+        self.typing, self.letters = False, ""   # whether a text is wanted, and what a keyboard has typed since the last ``read``
         controller.init()
 
     def handle(self, event):
@@ -33,9 +39,15 @@ class Pads:
         elif kind == pygame.CONTROLLERBUTTONUP:
             self._held.pop(PADS.get(event.button), None)
         elif kind == pygame.KEYDOWN:
-            self._press(KEYS.get(event.key))
+            letter = getattr(event, "unicode", "")
+            if self.typing and letter and letter.isprintable():
+                self.letters, self.idle = self.letters + letter, 0.0
+            else:
+                self._press("erase" if self.typing and event.key == pygame.K_BACKSPACE else KEYS.get(event.key))
         elif kind == pygame.KEYUP:
             self._held.pop(KEYS.get(event.key), None)
+            if event.key == pygame.K_BACKSPACE:
+                self._held.pop("erase", None)
         elif kind == pygame.MOUSEMOTION:
             self.pointer, self.idle = event.pos, 0.0
         elif kind == pygame.MOUSEBUTTONDOWN:
@@ -54,7 +66,7 @@ class Pads:
         self.idle = 0.0
         if word:
             self.words.append(word)
-            if word in WAYS:
+            if word in WAYS or word == "erase":
                 self._held[word] = -FIRST
 
     def _plug(self, index):
@@ -88,6 +100,18 @@ class Pads:
         news = self.words, self.click
         self.words, self.click = [], False
         return news
+
+    def read(self):
+        """The letters that a keyboard has typed since the last call."""
+        news, self.letters = self.letters, ""
+        return news
+
+    @property
+    def extra(self):
+        """The buttons for "erase", "shift" and "done". A keyboard needs none."""
+        if not self.pads:
+            return ()
+        return ("□", "△", "Options") if self.names[0] == "✕" else ("X", "Y", "Menu" if "Xbox" in self.names[2] else "Start")
 
     @property
     def names(self):

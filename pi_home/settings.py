@@ -4,18 +4,22 @@ import json
 import logging
 import os
 from pathlib import Path
+import threading
 
 log = logging.getLogger(__name__)
 
 FILE = Path.home() / ".pi_home.json"
-OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1)}  # the first one counts until somebody chooses
+OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never")}
+# The first one counts until somebody chooses.
 # saver: minutes without a touch until the screen saver comes
+# hotspot: "automatic" means that it is on while there is no other network
 
 
 class Settings:
     def __init__(self, path=None):
         self.path = path or FILE
-        self.theme, self.start, self.saver = (options[0] for options in OPTIONS.values())
+        self.theme, self.start, self.saver, self.hotspot = (options[0] for options in OPTIONS.values())
+        self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -29,14 +33,15 @@ class Settings:
             log.warning("cannot read %s: %s", self.path, error)
 
     def change(self, **values):
-        for name, value in values.items():
-            setattr(self, name, value)
-        fresh = self.path.with_suffix(".new")
-        try:
-            with fresh.open("w", encoding="utf-8") as file:
-                json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running}, file)
-                file.flush()
-                os.fsync(file.fileno())
-            fresh.replace(self.path)
-        except OSError as error:
-            log.warning("cannot save the settings: %s", error)
+        with self._lock:
+            for name, value in values.items():
+                setattr(self, name, value)
+            fresh = self.path.with_suffix(".new")
+            try:
+                with fresh.open("w", encoding="utf-8") as file:
+                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running}, file)
+                    file.flush()
+                    os.fsync(file.fileno())
+                fresh.replace(self.path)
+            except OSError as error:
+                log.warning("cannot save the settings: %s", error)

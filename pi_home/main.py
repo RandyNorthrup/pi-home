@@ -17,8 +17,9 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 
 import pygame
 
-from . import apps as shelf, console, remote
+from . import apps as shelf, console, network, remote
 from .button import HomeButton
+from .keeper import Keeper
 from .screen import Screen, run
 from .server import Page
 from .settings import Settings
@@ -37,6 +38,11 @@ class Home:
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.button = HomeButton()
         self.button.start()
+        self.net, self.door = network.Plain(), None
+        if network.REDIRECT.exists():  # network.sh has been here
+            self.net = Keeper(settings)
+            self.net.start()
+            self.door = open_door()
 
     def stop(self, *_):
         """The system wants the home screen to end."""
@@ -67,8 +73,8 @@ class Home:
     def show(self, apps, focus, message):
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
-        page = Page(apps, self._want, self.port)
-        screen = Screen(apps, self.settings, focus=focus, message=message, hidden=self.hidden)
+        page = Page(apps, self._want, self.port, net=self.net, door=self.door)
+        screen = Screen(apps, self.settings, net=self.net, door=self.door, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             if self.wanted is not None:
@@ -103,6 +109,8 @@ class Home:
         self.button.pressed.clear()
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
         environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1"}, None, None
+        if isinstance(self.net, Keeper):
+            environment["PI_HOME_NETWORK"] = str(self.net.file)
         if app.handover and os.name == "posix":
             line, theirs = socket.socketpair()
             environment["PI_HOME_DISPLAY"] = str(theirs.fileno())
@@ -186,6 +194,16 @@ class Home:
         if answer.returncode:
             log.error("that did not work: %s", answer.stderr.strip())
         return not answer.returncode
+
+
+def open_door():
+    """What lets a phone change the network. Without its package, that is only possible at the TV."""
+    try:
+        from .seal import Door
+    except ImportError as error:
+        log.warning("phones cannot change the network: %s", error)
+        return None
+    return Door()
 
 
 def main(arguments=None):

@@ -1,5 +1,6 @@
 """The home screen itself, drawn into a hidden window."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,7 +9,9 @@ import pygame
 import pytest
 
 from pi_home import apps, network
+from pi_home.connect import wrong_password
 from pi_home.gl import GLError
+from pi_home.nm import Place
 from pi_home.screen import EDGE, GAP, ROW, REST, SIDE, Screen
 from pi_home.settings import Settings
 
@@ -158,7 +161,7 @@ def test_the_mouse(show):
     assert screen.at == 2 and screen.leaving is None
     point(round(screen._round_x(2)), 548, 1)
     assert screen.panel.title == "Power"
-    x, y, _, _ = screen._rows(screen.panel)[2]
+    _, (x, y, _, _) = screen._rows(screen.panel)[2]
     point(round(x), round(y), 1)
     assert screen.panel is None and screen.result is None
     point(round(screen._tile_x(1)), ROW, 1)
@@ -217,3 +220,239 @@ def test_the_clock_is_shown_only_if_it_is_right(show):
     screen.known_time = lambda: (0, 5)
     with_ = look(screen)[40:76, 1100:1240]
     assert without.std() < 1 < with_.std()
+
+
+# -- the network ------------------------------------------------------------------------------
+class Net:
+    """Knows a network that does not exist, and remembers what it was asked for."""
+
+    def __init__(self, **facts):
+        self.asked, self.settings = [], Settings()
+        self.now = network.Now(**{"ready": True, "radios": 2, "cable": "off", "hotspot": True, "ssid": "Pi Home", "password": "EXAMPLE234", "places": (
+            Place("Home", 90, "password", 6), Place("Caf\u00e9", 60, "", 1), Place("Work", 40, "other", 11), Place("Old", 30, "password", 11)), "known": frozenset({"Old"}), **facts})
+
+    def change(self, **facts):
+        self.now = replace(self.now, **facts)
+
+    def join(self, ssid, password="", *, hidden=False):
+        self.asked.append(("join", ssid, password, hidden))
+
+    def forget(self, ssid):
+        self.asked.append(("forget", ssid))
+
+    def choose(self, how):
+        self.settings.change(hotspot=how)
+        self.asked.append(("choose", how))
+
+    def look(self, *, pause=False):
+        if pause:
+            self.asked.append(("pause",))
+
+
+def labels(screen):
+    return [choice.label for choice in screen.panel.choices]
+
+
+def go(screen, label):
+    """Choose a row of the panel with the keys."""
+    for _ in range(len(screen.panel.choices) + 1):
+        if screen.panel.choices[screen.panel.focus].label == label:
+            press(screen, "RETURN")
+            return
+        press(screen, "DOWN")
+    raise AssertionError((label, labels(screen)))
+
+
+def letters(screen, text):
+    run(screen, 0.02, *(SimpleNamespace(type=pygame.KEYDOWN, key=0, unicode=letter) for letter in text))
+
+
+@pytest.fixture()
+def wifis(show):
+    """The list of Wi-Fis on the display."""
+    screen = show(net=Net())
+    screen.settings = screen.net.settings
+    screen.settings_panel()
+    go(screen, "Network")
+    go(screen, "Choose a Wi-Fi")
+    return screen
+
+
+def test_how_the_network_is(show):
+    net = Net()
+    screen = show(net=net)
+    screen.settings = net.settings
+    screen.settings_panel()
+    assert screen.panel.choices[3].value() == "Hotspot"
+    go(screen, "Network")
+    assert [(choice.label, choice.value()) for choice in screen.panel.choices[:3]] == [("Cable", "Not plugged in"), ("Wi-Fi", "Not connected"), ("Hotspot", "On, called Pi Home")]
+    assert screen.panel.choices[screen.panel.focus].label == "Choose a Wi-Fi", "the first row that does something"
+    go(screen, "Use the hotspot")
+    press(screen, "RETURN", "RETURN")
+    assert net.asked == [("choose", "always"), ("choose", "never"), ("choose", "automatic")]
+    press(screen, "DOWN", "DOWN", "DOWN")
+    assert screen.panel.choices[screen.panel.focus].act, "rows that only tell something are skipped"
+    net.change(cable="on", cable_address="192.168.1.9", wifi="Home", wifi_address="192.168.1.20", guests=1, busy="Joining Home")
+    run(screen, 0.05)
+    assert [choice.value() for choice in screen.panel.choices[:3]] == ["192.168.1.9", "Home, 192.168.1.20", "On, 1 phone in it"] and "Joining Home" in screen.panel.lines[0]
+    press(screen, "ESCAPE")
+    assert screen.panel.title == "Settings" and screen.panel.choices[3].value() == "Home"
+
+
+def test_without_its_part_of_the_installer_the_row_only_tells_the_address(show):
+    screen = show()
+    screen.settings_panel(focus=3)
+    press(screen, "RETURN")
+    assert screen.panel.title == "Settings"
+
+
+def test_joining_with_the_keyboard_on_the_display(wifis):
+    screen, net = wifis, wifis.net
+    assert labels(screen) == ["Old", "Home", "Caf\u00e9", "Work", "Another Wi-Fi", "Back"], "what it knows comes first"
+    go(screen, "Home")
+    assert screen.keys.title == "Password of Home"
+    press(screen, "RETURN", "RIGHT", "RIGHT", "RETURN")
+    assert screen.keys.text == "qe"
+    press(screen, "DOWN", "DOWN", "DOWN", "LEFT", "LEFT", "LEFT", "LEFT")
+    for word in "shift", "shift", "erase":
+        screen._obey(word)
+    assert screen.keys.text == "q" and not screen.keys.capitals
+    screen._obey("done")
+    assert "at least 8" in screen.keys.wrong and not net.asked
+    letters(screen, "wertzuI ")
+    assert screen.keys.text == "qwertzuI " and not screen.keys.wrong
+    press(screen, "RETURN")
+    assert net.asked == [("join", "Home", "qwertzuI ", False)] and screen.keys is None and screen.panel.title == "Network"
+
+
+def test_a_password_can_be_hidden_and_shown(wifis):
+    screen = wifis
+    go(screen, "Home")
+    letters(screen, "secret")
+    seen = look(screen)
+    run(screen, 1.2)
+    assert (look(screen) != seen)[150:210].any(), "the newest letter can be read for a moment"
+    hidden = look(screen)[150:210]
+    keys = screen.keys.rows()
+    x = next(middle for label, _, middle, _ in keys[-1] if label == "Show")
+    screen.keys.point(x, screen.keys._y(4), 1)
+    assert not screen.keys.secret and (look(screen)[150:210] != hidden).any()
+    press(screen, "ESCAPE")
+    assert screen.keys is None and screen.panel.title == "Choose a Wi-Fi" and not screen.net.asked
+
+
+def test_marks_and_capitals():
+    from pi_home.keys import Keyboard
+    typed = []
+    keys = Keyboard("Name", typed.append, print, most=5)
+    keys.obey("shift")
+    keys.obey("ok")
+    assert keys.text == "Q"
+    keys._press("marks")
+    offered = {act for row in keys.rows() for _, act, _, _ in row} | {act for act in "Q"}
+    keys._press("marks")
+    keys.capitals = True
+    offered |= {act for row in keys.rows() for _, act, _, _ in row}
+    keys.capitals = False
+    offered |= {act for row in keys.rows() for _, act, _, _ in row}
+    assert not {chr(number) for number in range(32, 127)} - offered, "every letter that a password may have"
+    for row in keys.rows():
+        assert all(200 - 60 < x - width / 2 and x + width / 2 < 1280 - 140 for _, _, x, width in row)
+    keys.type("abcdefg")
+    keys.obey("done")
+    assert typed == ["Qabcd"]
+
+
+def test_open_saved_and_impossible_ones(wifis):
+    screen, net = wifis, wifis.net
+    go(screen, "Caf\u00e9")
+    assert net.asked.pop() == ("join", "Caf\u00e9", "", False)
+    go(screen, "Choose a Wi-Fi")
+    go(screen, "Old")
+    assert labels(screen) == ["Join", "Type the password again", "Forget this Wi-Fi", "Back"]
+    press(screen, "RETURN")
+    assert net.asked.pop() == ("join", "Old", "", False)
+    go(screen, "Choose a Wi-Fi")
+    go(screen, "Old")
+    go(screen, "Forget this Wi-Fi")
+    assert net.asked.pop() == ("forget", "Old") and screen.panel.title == "Choose a Wi-Fi"
+    go(screen, "Work")
+    assert labels(screen) == ["Back"] and "cannot do that" in screen.panel.lines[0]
+
+
+def test_a_hidden_wifi(wifis):
+    screen = wifis
+    go(screen, "Another Wi-Fi")
+    press(screen, "TAB")
+    screen._obey("done")
+    assert "name" in screen.keys.wrong
+    letters(screen, "Secret")
+    press(screen, "RETURN")
+    assert screen.keys.title == "Password of Secret"
+    letters(screen, "12345678")
+    press(screen, "RETURN")
+    assert screen.net.asked == [("join", "Secret", "12345678", True)]
+
+
+def test_a_long_list_and_a_busy_radio(wifis):
+    screen, net = wifis, wifis.net
+    go(screen, "Another Wi-Fi")
+    press(screen, "ESCAPE")
+    net.change(places=tuple(Place(f"Wi-Fi {number}", 90 - number, "password") for number in range(20)), can_look=False, radios=1)
+    run(screen, 0.05)
+    assert labels(screen)[-2:] == ["Look around again", "Back"] and "before the hotspot" in screen.panel.lines[0]
+    press(screen, *["DOWN"] * 12)
+    seen = [number for number, _ in screen._rows(screen.panel)]
+    assert screen.panel.focus in seen and len(seen) == 6 and 0 not in seen
+    go(screen, "Look around again")
+    assert net.asked == [("pause",)]
+    net.change(places=())
+    run(screen, 0.05)
+    assert "pause" in screen.panel.lines[0]
+
+
+def test_the_codes_follow_the_network(show):
+    net = Net()
+    screen = show(net=net)
+    screen._phone()
+    assert len(screen.panel.codes) == 2 and not screen.panel.lines
+    net.change(wifi="Home", wifi_address="192.168.1.20")
+    run(screen, 0.05)
+    assert screen.panel.lines == ("Already in Home? Then open 192.168.1.20:8080",)
+    net.change(hotspot=False)
+    run(screen, 0.05)
+    assert len(screen.panel.codes) == len(screen.panel.images) == 1 and "same Wi-Fi: Home" in screen.panel.lines[0]
+    seen = look(screen)[262 - 100:262 + 140, 540:740]
+    assert (seen.max(2) < 5).mean() > 0.2, "one code in the middle"
+
+
+def test_the_display_tells_what_a_phone_has_done(show):
+    net = Net()
+    screen = show(net=net)
+    before = look(screen)[30:80, 400:880]
+    net.change(busy="Joining Home")
+    run(screen, 0.1)
+    assert np.abs(look(screen)[30:80, 400:880] - before).max() > 60
+    net.change(busy="", note="Connected to Home.", wifi="Home", wifi_address="192.168.1.20", hotspot=False)
+    run(screen, 1)
+    assert screen.news[0] == "Connected to Home." and screen.news[1] > 5
+    screen.news[1] = 0.01
+    run(screen, 0.1)
+    assert np.abs(look(screen)[30:80, 400:880] - before).max() < 10
+
+
+def test_the_code_for_a_phone(show):
+    from pi_home.seal import Door
+    door = Door()
+    screen = show(net=Net(), door=door)
+    before = look(screen)[20:120, 380:900]
+    door.show()
+    assert (look(screen)[20:120, 380:900] != before).any()
+    screen._phone()
+    press(screen, "ESCAPE")
+    assert not door.visible and screen.panel is not None, "the first press only hides the code"
+
+
+def test_what_a_password_can_be():
+    assert "8" in wrong_password("1234567") and "letters" in wrong_password("p\u00e4ssword")
+    assert not wrong_password("12345678") and not wrong_password("a b:c;d\\e\"'")

@@ -15,6 +15,7 @@ from pi_home import network, settings
 def own_world(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "FILE", tmp_path / "settings.json")
     monkeypatch.setattr(network, "HOTSPOT", tmp_path / "wifi.json")
+    monkeypatch.setattr(network, "REDIRECT", tmp_path / "network.nft")
     monkeypatch.setattr(network, "_ahead", None)
     monkeypatch.setenv("PI_HOME_APPS", str(tmp_path / "apps" / "*"))
     (tmp_path / "apps").mkdir()

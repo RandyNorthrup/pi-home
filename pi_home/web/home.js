@@ -51,6 +51,7 @@ async function look() {
   if (!answer.ok) { location.replace("/"); return; }  // an app has been started at the Raspberry Pi
   const state = await answer.json();
   if (state.starting) { follow(state.starting); return; }
+  document.getElementById("network").hidden = !state.network;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
 

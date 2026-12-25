@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Wi-Fi and hotspot</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body class="net">
+  <header><h1>Wi-Fi and hotspot</h1><p>of the Raspberry Pi</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="state" hidden>
+      <dl>
+        <dt id="cable-label">Cable</dt><dd id="cable"></dd>
+        <dt>Wi-Fi</dt><dd id="wifi"></dd>
+        <dt>Hotspot</dt><dd id="hotspot"></dd>
+      </dl>
+      <p id="say" role="status"></p>
+      <div id="limit" class="hint" hidden></div>
+
+      <h2>Choose a Wi-Fi</h2>
+      <p id="look-note"></p>
+      <div id="places"></div>
+      <button type="button" class="plain" id="another">Another Wi-Fi</button>
+      <button type="button" class="plain" id="pause" hidden>Look around again</button>
+
+      <h2>Use the hotspot</h2>
+      <fieldset id="how">
+        <label><input type="radio" name="how" value="automatic"><div>Automatically<span>It comes on when there is no other network.</span></div></label>
+        <label><input type="radio" name="how" value="always"><div>Always<span>Phones can always join it.</span></div></label>
+        <label><input type="radio" name="how" value="never"><div>Never<span>Phones have to be in the same network as the Raspberry Pi.</span></div></label>
+      </fieldset>
+    </section>
+
+    <section id="join" hidden>
+      <form id="join-form">
+        <h2 id="join-title"></h2>
+        <label id="name-label">Name of the Wi-Fi
+          <input type="text" id="name" maxlength="32" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </label>
+        <label id="password-label">Password
+          <input type="password" id="password" maxlength="63" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </label>
+        <label class="check" id="show-label"><input type="checkbox" id="show"> Show the password</label>
+        <p class="hint" id="join-hint" hidden></p>
+        <button class="go" id="join-go">Join</button>
+        <button type="button" class="plain" id="forget">Forget this Wi-Fi</button>
+        <button type="button" class="plain" id="cancel">Back</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="sure" hidden>
+      <h2 id="sure-title"></h2>
+      <p class="hint" id="sure-text"></p>
+      <button type="button" class="go" id="sure-go">Do it</button>
+      <button type="button" class="plain" id="sure-no">Back</button>
+    </section>
+  </main>
+  <footer><a href="/">Back to the apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/network.js"></script>
+</body>
+</html>

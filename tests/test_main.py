@@ -9,7 +9,7 @@ import time
 import pygame
 import pytest
 
-from pi_home import apps, main
+from pi_home import apps, main, network
 from pi_home.main import Home
 from pi_home.settings import Settings
 
@@ -181,3 +181,19 @@ def test_ending_is_a_signal(home):
         signal.signal(signal.SIGTERM, home.stop)
         os.kill(os.getpid(), signal.SIGTERM)
         assert home.over.wait(1)
+
+
+def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(main.Keeper, "start", lambda self: None)
+    network.REDIRECT.write_text("")
+    home = Home(Settings(), port=0, hidden=True)
+    test = app(install, "import os; open('said', 'w').write(os.environ['PI_HOME_NETWORK'])")
+    assert not home.play(test) and (test.folder / "said").read_text() == str(tmp_path / "pi_home_network.json")
+    assert home.door is not None
+    home.button.close()
+
+
+def test_without_networkmanager_apps_look_for_themselves(home, install):
+    test = app(install, "import os; assert 'PI_HOME_NETWORK' not in os.environ")
+    assert not home.play(test) and home.door is None and not home.net.now.ready

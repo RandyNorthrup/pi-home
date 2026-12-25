@@ -1,8 +1,9 @@
 """The page for phones: the same row of apps, to start one of them.
 
-Whoever is in the Wi-Fi of the Raspberry Pi may choose. Everything else, such as
-turning it off, is only possible at the Raspberry Pi itself. While an app is on,
-this page is gone and the app has the address for its own.
+Whoever is in the Wi-Fi of the Raspberry Pi may choose. A second page changes the
+network, for people who can read the code on the TV (see seal.py). Everything else,
+such as turning it off, is only possible at the Raspberry Pi itself. While an app
+is on, these pages are gone and the app has the address for its own.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,16 +16,20 @@ import threading
 
 from PIL import Image
 
-from . import network
+from . import network, nm
+from .connect import wrong_password
 from .screen import cover
+from .settings import OPTIONS
 
 log = logging.getLogger(__name__)
 
 WEB, ASSETS = Path(__file__).resolve().parent / "web", Path(__file__).resolve().parent / "assets"
-FILES = {
+FILES = {     # apps have the same address later, and phones keep files: so the names have to be of this program only
     "/": (WEB / "index.html", "text/html; charset=utf-8"), "/home.css": (WEB / "home.css", "text/css; charset=utf-8"),
     "/home.js": (WEB / "home.js", "text/javascript; charset=utf-8"),
-    "/medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
+    "/network": (WEB / "network.html", "text/html; charset=utf-8"), "/network.js": (WEB / "network.js", "text/javascript; charset=utf-8"),
+    "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
+    "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
 HEADERS = (
     ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
@@ -38,7 +43,7 @@ PROBES = {
 APPLE = {"/hotspot-detect.html", "/library/test/success.html"}
 SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
 OWN = re.compile(r"localhost|[\w-]+\.local|raspberrypi|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
-LARGEST = 1000
+LARGEST = 2000
 RETRY = 3.0             # seconds until the port is tried again
 
 
@@ -67,13 +72,15 @@ class Handler(BaseHTTPRequestHandler):
             if path in APPLE and self.client_address[0] in page.seen:
                 self.send(SUCCESS, "text/html")
             else:
-                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address()}/")])
+                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address(page.net.now)}/")])
         elif path in FILES:
             page.seen.add(self.client_address[0])
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change})
+        elif path == "/api/hello" and page.can_change:
+            self.json({"key": page.door.public, "shown": page.door.visible})
         elif match := re.fullmatch(r"/cover/(\d{1,3})\.jpg", path):
             picture = page.cover(int(match[1]))
             self.send(picture, "image/jpeg") if picture else self.json({"error": "There is no such picture"}, 404)
@@ -98,13 +105,35 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             data = None
         data = data if isinstance(data, dict) else {}
-        if self.path == "/api/start" and self.server.page.start(data.get("id")):
+        if self.path in ("/api/code", "/api/enter", "/api/do"):
+            self.change(self.server.page, data)
+        elif self.path == "/api/start" and self.server.page.start(data.get("id")):
             self.json({"ok": True})
         elif self.path == "/api/clock" and type(data.get("now")) is int and 1.7e12 < data["now"] < 9e12:
             network.set_clock(data["now"])
             self.json({"ok": True})
         else:
             self.json({"error": "That is not possible"}, 400)
+
+
+    def change(self, page, data):
+        """What the page about the network asks for."""
+        if not page.can_change:
+            self.json({"error": "That is not possible here"}, 404)
+        elif self.path == "/api/code":
+            page.door.show()
+            self.json({"ok": True})
+        else:
+            try:
+                if self.path == "/api/enter":
+                    self.json(page.door.enter(data))
+                    return
+                session, message = page.door.open(data)
+            except ValueError as error:
+                self.json({"error": str(error)}, 403)
+                return
+            words = message.get("with")
+            self.json(page.door.answer(session, message["count"], page.do(message.get("do"), words if isinstance(words, dict) else {}, self.client_address[0])))
 
 
 class Server(ThreadingHTTPServer):
@@ -114,13 +143,21 @@ class Server(ThreadingHTTPServer):
         log.debug("a request of %s went wrong", client, exc_info=True)
 
 
+def _is_name(ssid):
+    try:
+        return isinstance(ssid, str) and 0 < len(ssid.encode("utf-8", "surrogateescape")) <= 32
+    except UnicodeError:
+        return False
+
+
 class Page:
     """Serves until ``close``. ``want`` is called with the app that somebody has chosen."""
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host=""):
+    def __init__(self, apps, want, port, host="", *, net=None, door=None):
         self.apps, self.want, self.starting = apps, want, ""
+        self.net, self.door = net or network.Plain(), door
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -149,6 +186,41 @@ class Page:
             self.starting = app.name
             self.want(app)
         return app is not None
+
+    # -- the network -----------------------------------------------------------------------
+    @property
+    def can_change(self):
+        return self.door is not None and self.net.now.ready
+
+    def do(self, what, words, client):
+        """{"value"} or {"error"} for a page that knows the code."""
+        ssid = words.get("ssid")
+        if what == "look":
+            self.net.look(pause=words.get("pause") is True)
+        elif what == "join" and _is_name(ssid) and isinstance(words.get("password", ""), str):
+            password = words.get("password", "")
+            wrong = wrong_password(password) if password else ""
+            if wrong:
+                return {"error": wrong}
+            self.net.join(ssid, password, hidden=words.get("hidden") is True)
+        elif what == "forget" and _is_name(ssid):
+            self.net.forget(ssid)
+        elif what == "hotspot" and words.get("how") in OPTIONS["hotspot"]:
+            self.net.choose(words["how"])
+        elif what != "state":
+            return {"error": "That is not possible."}
+        return {"value": self._state(client)}
+
+    def _state(self, client):
+        now = self.net.now
+        return {
+            "busy": now.busy, "note": now.note, "good": now.good, "limit": now.limit, "radios": now.radios, "canLook": now.can_look,
+            "cable": now.cable, "cableAddress": now.cable_address, "wifi": now.wifi, "wifiAddress": now.wifi_address,
+            "hotspot": now.hotspot, "guests": now.guests, "name": nm.readable(now.ssid), "how": self.net.settings.hotspot,
+            "here": "hotspot" if client.rpartition(".")[0] == now.portal.rpartition(".")[0] else "network",
+            "places": [{"ssid": place.ssid, "name": nm.readable(place.ssid), "signal": place.signal, "lock": place.lock, "saved": place.ssid in now.known,
+                        "joined": nm.readable(place.ssid) == now.wifi} for place in now.places[:40]],
+        }
 
     def cover(self, number):
         if number >= len(self.apps):
