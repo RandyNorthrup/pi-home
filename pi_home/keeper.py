@@ -34,6 +34,7 @@ HOPE = 60.0             # seconds after which nobody waits eagerly any more
 AGAIN = 20.0            # seconds until a hotspot that does not start is tried again. Doubles up to
 AT_MOST = 300.0
 SEARCHES = 120, 240, 480, 900   # seconds until a hotspot on the only radio pauses to look for a known Wi-Fi
+APART = 4.0             # seconds that hotspot and Wi-Fi may be on two channels of the same radio
 FRESH = 10.0            # seconds between two looks for Wi-Fis while somebody reads the list
 PROC = Path("/proc/net/route")
 SAY = {
@@ -62,6 +63,7 @@ class Keeper(threading.Thread):
         self._next, self._wait = 0.0, AGAIN                             # when a hotspot that has failed is tried again
         self._missing = False                                           # whether there is no radio for it
         self._search, self._searches = None, 0
+        self._apart, self._compared = None, -1e9                        # since when they are, and when that has been checked
         self._both, self._limit = None, ""                              # whether one radio can do both. None: nobody knows yet
         self._guests, self._counted = 0, -1e9                           # phones in the hotspot, and when they have been counted
         self._hoping = None                                             # since when something is connecting
@@ -206,8 +208,9 @@ class Keeper(threading.Thread):
                 return
             self._idle = None
             self._look_again(hot)
+            self._keep_together()
             return
-        self._idle = self._search = None
+        self._idle = self._search = self._apart = None
         if hot is not None or how == "never" or now < self._next:
             return
         waiting = bool(self._saved) or any(device.kind == "ethernet" and device.plugged and not device.on for device in self._devices)
@@ -282,6 +285,8 @@ class Keeper(threading.Thread):
             nm.add_twin(radio.name)
             self._wait_for_twin()
             nm.open_hotspot(nm.TWIN, channel=channel or 6, mac=nm.twin_address(radio.mac))
+            if not nm.is_linked(radio.name):    # the chip of a Raspberry Pi drops the Wi-Fi when the hotspot starts
+                nm.join(radio.uuid, radio.name)
             log.info("the hotspot is on, beside the Wi-Fi on channel %d", channel)
             self._both, self._limit = True, ""
         except nm.Trouble as error:
@@ -290,6 +295,30 @@ class Keeper(threading.Thread):
             self._drop_twin()
         self._refresh()
         return self._both
+
+    def _keep_together(self):
+        """A radio has one channel. If the router has moved to another one, the Wi-Fi gets no data beside the hotspot, so both start again there."""
+        hot = self._hot
+        if hot is None or hot.name != nm.TWIN or self._compared == self._looked:
+            return
+        self._compared, now, client = self._looked, self._clock(), self._client
+        channels = {nm.channel_now(client.name), nm.channel_now(hot.name)} - {0} if client is not None else ()
+        if len(channels) < 2:
+            self._apart = None
+            return
+        self._apart = now if self._apart is None else self._apart
+        if now - self._apart < APART:
+            self._looked = min(self._looked, now - CALM + EAGER)    # it may be a look for other Wi-Fis, so look again soon
+            return
+        log.info("%s has another channel now, and the hotspot follows", self._called(client.uuid))
+        self._apart = None
+        self._close()
+        try:
+            nm.join(client.uuid, client.name)
+        except nm.Trouble as error:     # then the hotspot has the radio for itself, and _look_again tries it later
+            log.warning("%s: %s", self._called(client.uuid), error)
+        self._refresh()
+        self._open()
 
     def _wait_for_twin(self):
         for _ in range(20):
@@ -316,9 +345,11 @@ class Keeper(threading.Thread):
         self._refresh()
 
     def _look_again(self, hot):
-        """On the only radio, the hotspot hides that the usual Wi-Fi is back. So it pauses now and then, if nobody is in it."""
+        """On the only radio, the hotspot hides that the usual Wi-Fi is back. So it pauses now and then, if nobody is in it.
+
+        Beside it, NetworkManager joins the Wi-Fi by itself, but gives up after a few failures. So this helps there as well."""
         now = self._clock()
-        if len(self._radios) > 1 or hot.name == nm.TWIN or not self._saved or self._linked or self.settings.hotspot == "always" and self._both is False:
+        if len(self._radios) > 1 or not self._saved or self._linked or self._client is not None or self.settings.hotspot == "always" and self._both is False:
             return
         if self._search is None:
             self._search = now + SEARCHES[min(self._searches, len(SEARCHES) - 1)]
@@ -327,23 +358,33 @@ class Keeper(threading.Thread):
         self._searches, self._search = self._searches + 1, None
         self._search_now(back=True)
 
+    def _usual(self, places=None):
+        """The known Wi-Fis that are in the air."""
+        names = {nm.readable(place.ssid) for place in (self._places if places is None else places)}
+        return [known for known in self._saved if known.name in names]
+
     def _search_now(self, back=False):
         """Pause the hotspot, look around, and go on. ``back``: join a known Wi-Fi if there is one."""
-        hot = self._hot
-        if hot is None or hot.name == nm.TWIN or len(self._radios) > 1:
+        hot, there = self._hot, []
+        beside = hot is not None and hot.name == nm.TWIN
+        if hot is None or beside or len(self._radios) > 1:
             self._list()
-            return
+            there = self._usual() if beside and back else []
+            if not there:
+                return              # the hotspot does not have to pause for this
+        radio = self._radios[0].name if beside else hot.name
         self._close()
-        for _ in range(3):
-            found = nm.look(hot.name)
-            there = [known for known in self._saved if any(nm.readable(place.ssid) == known.name for place in found)]
+        found = self._places if there else ()
+        for _ in range(0 if there else 3):
+            found = nm.look(radio)
+            there = self._usual(found)
             if there or not back:
                 break
             time.sleep(1)           # the first look after a hotspot may miss some
         self._places, self._seen = found or self._places, self._clock()
         for known in there if back else ():
             try:
-                nm.join(known.uuid, hot.name)
+                nm.join(known.uuid, radio)
                 self._searches = 0
                 self._refresh()
                 return

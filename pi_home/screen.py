@@ -402,7 +402,7 @@ class Screen:
         if not self.apps:
             pen.text("No apps yet", W / 2, ROW - 18, 34, look.text, bold=True)
             pen.text("Put a folder with a pi-home.json into your home folder.", W / 2, ROW + 28, 24, look.soft)
-        elif self.row == 0:
+        elif self.row == 0 and not (self.door is not None and self.door.visible):   # the code is there
             app, x = self.apps[self.at], self._tile_x(self.at)
             half = pen.width(app.name, 30, bold=True) / 2
             x = min(W - EDGE + 20 - half, max(EDGE - 20 + half, x))

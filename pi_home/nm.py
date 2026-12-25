@@ -246,6 +246,23 @@ def channel_of(radio):
     return 0
 
 
+def channel_now(radio):
+    """The channel that the kernel tells, or 0. It is right even while the radio is only trying to join."""
+    try:
+        answer = subprocess.run([IW, "dev", radio, "info"], capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    return next((int(line.split()[1]) for line in answer.stdout.splitlines() if line.strip().startswith("channel ")), 0)
+
+
+def is_linked(radio):
+    """Whether the kernel has a link there. NetworkManager still hopes for some seconds after it has gone."""
+    try:
+        return (SYSTEM / radio / "operstate").read_text(encoding="ascii").strip() == "up"
+    except OSError:
+        return False
+
+
 def open_hotspot(radio, *, channel=6, mac=""):
     """Start it. ``mac``: an address of its own, for a second interface."""
     ask("connection", "modify", "--temporary", HOTSPOT, "802-11-wireless.band", "bg" if channel <= 14 else "a", "802-11-wireless.channel", str(channel), "802-11-wireless.cloned-mac-address", mac)

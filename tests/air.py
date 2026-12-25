@@ -50,6 +50,9 @@ class Air:
 
     def _by_itself(self):
         """NetworkManager joins what it knows, as soon as it hears it."""
+        for number, since in list(self.lost.items()):
+            if self.cons[number]["ssid"] in self.nets and self.now - since > 15:    # a link that the chip has dropped
+                del self.lost[number]
         for radio in self.radios.values():
             if radio.con in self.cons and self.cons[radio.con]["mode"] != "ap" and self.cons[radio.con]["ssid"] not in self.nets:
                 self.lost.setdefault(radio.con, self.now)
@@ -62,6 +65,9 @@ class Air:
                 free = next((radio for name, radio in sorted(self.radios.items()) if radio.state == 30 and name != "ap0"), None)
                 if free:
                     free.state, free.con = 100, number
+        for radio in self.radios.values():      # beside a hotspot on another channel it joins, but gets no address
+            if radio.con in self.cons and radio.con != "hot-1" and self.cons[radio.con]["ssid"] in self.nets:
+                radio.state = 70 if "ap0" in self.radios and self.hotspot == "ap0" and str(self.nets[self.cons[radio.con]["ssid"]].channel) != self.cons["hot-1"]["channel"] else 100
         self._kernel()
 
     def _kernel(self):
@@ -95,6 +101,10 @@ class Air:
         what = " ".join(words[words.index("dev") + 1:])
         if what.endswith("station dump"):
             return 0, "".join(f"Station 52:dc:ad:a7:6b:{n:02x} (on {words[2]})\n\tinactive time:\t16 ms\n" for n in range(self.guests)), ""
+        if what.endswith(" info"):
+            con = self.cons.get(self.radios[words[2]].con)
+            channel = "" if con is None else con["channel"] if con["mode"] == "ap" else self.nets[con["ssid"]].channel if con["ssid"] in self.nets else ""
+            return 0, f"Interface {words[2]}\n\ttype managed\n" + (f"\tchannel {channel} (2412 MHz), width: 20 MHz, center1: 2412 MHz\n" if channel else ""), ""
         assert words[:2] == ["/usr/bin/sudo", "-n"], "nothing else needs root"
         if what.endswith("interface add ap0 type __ap"):
             if not self.twins:
@@ -227,6 +237,7 @@ class Air:
             if radio.con == words[0]:
                 radio.state, radio.con = 30, ""
         del self.cons[words[0]]
+        self.lost.pop(words[0], None)
         return 0, "", ""
 
     def _connection_down(self, words, *_):
@@ -254,6 +265,8 @@ class Air:
             channel = self.nets[self.cons[twin.con]["ssid"]].channel if twin and twin.con else None
             if not self.hotspots or channel is not None and str(channel) != con["channel"]:
                 return 4, "", FAILED + "The device could not be readied for configuration" + hint
+            if twin and twin.con:
+                self.lost[twin.con] = self.now      # what the chip of a Raspberry Pi 3 does
             self.sleep(1)
         else:
             radio.state, radio.con = 50, number
@@ -270,5 +283,6 @@ class Air:
                 radio.state, radio.con = 30, ""
                 return 4, "", FAILED + "IP configuration could not be reserved (no available address, timeout, etc.)" + hint
             self.now += 3
+            self.lost.pop(number, None)
         radio.state, radio.con = 100, number
         return 0, "Connection successfully activated (D-Bus active path: /org/freedesktop/NetworkManager/ActiveConnection/6)\n", ""

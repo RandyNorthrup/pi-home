@@ -69,7 +69,7 @@ The Raspberry Pi can be in your network and have a hotspot of its own at the sam
 
 **With a phone:** the page has a link *Wi-Fi and hotspot*. It asks for a code that the TV shows, so only people in the room can change the network.
 
-**Hotspot and Wi-Fi together:** with a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. That always works. With the built-in one alone, both have to share a channel. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
+**Hotspot and Wi-Fi together:** with a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. That always works. With the built-in one alone, both have to share a channel. A Raspberry Pi 3 Model B+ can do that. If the router moves to another channel, the hotspot goes there as well: it is off for some 15 seconds, and phones come back by themselves. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
 
 **Channels** depend on the country: `sudo raspi-config nonint do_wifi_country US`
 

@@ -428,6 +428,7 @@ def test_one_radio_does_both_on_the_same_channel(start):
     assert now.hotspot and now.wifi and air.hotspot == "ap0" and not now.limit and now.radios == 1 and now.can_look
     hot = air.cons["hot-1"]
     assert (hot["band"], hot["channel"], hot["mac"]) == ("a", "36", "BE:27:EB:00:00:00"), "not the address of the first interface"
+    assert not air.lost and air.kernel["wlan0"] == "up", "the chip has dropped the Wi-Fi, and it is back at once"
     keep.choose("never")
     run(3)
     assert "ap0" not in air.radios and air.joined
@@ -435,6 +436,46 @@ def test_one_radio_does_both_on_the_same_channel(start):
     keep.choose("always")
     run(6)
     assert air.hotspot == "wlan0" and (hot["band"], hot["channel"], hot["mac"]) == ("bg", "6", "")
+
+
+def test_the_hotspot_follows_a_router_to_another_channel(start):
+    air, keep, run = start(lambda air: air.net("Home", "12345678", channel=1), how="always", **ONE)
+    run(6)
+    keep.join("Home", "12345678")
+    assert run(10).wifi and air.cons["hot-1"]["channel"] == "1"
+    air.nets["Home"].channel = 11
+    now = run(20)
+    assert now.wifi and now.hotspot and air.hotspot == "ap0" and air.cons["hot-1"]["channel"] == "11"
+    before = len([said for said in air.said if "connection up" in said])
+    assert run(300).wifi and len([said for said in air.said if "connection up" in said]) == before, "and then it stays"
+
+
+def test_a_wifi_that_networkmanager_has_given_up_comes_back_beside_the_hotspot(start):
+    air, keep, run = start(lambda air: air.net("Home", "12345678", channel=1), how="always", **ONE)
+    run(6)
+    keep.join("Home", "12345678")
+    assert run(10).wifi
+    home = air.nets.pop("Home")
+    next(con for con in air.cons.values() if con["ssid"] == "Home")["auto"] = False
+    pauses = sum("connection down" in said for said in air.said)
+    now = run(400)
+    assert now.hotspot and not now.wifi and air.hotspot == "ap0"
+    assert sum("connection down" in said for said in air.said) == pauses, "it can look without a pause"
+    home.channel, air.nets["Home"], air.guests = 11, home, 1
+    assert not run(1000).wifi, "somebody is in the hotspot"
+    air.guests = 0
+    now = run(1000)
+    assert now.wifi and now.hotspot and air.hotspot == "ap0" and air.cons["hot-1"]["channel"] == "11"
+
+
+def test_a_wifi_that_does_not_come_back_leaves_the_hotspot_on(start):
+    air, keep, run = start(lambda air: air.net("Home", "12345678", channel=1), how="always", **ONE)
+    run(6)
+    keep.join("Home", "12345678")
+    assert run(10).wifi
+    air.nets["Home"].channel, air.nets["Home"].password = 11, "a new password"
+    now = run(60)
+    assert now.hotspot and not now.wifi and air.hotspot == "wlan0"
 
 
 @pytest.mark.parametrize("prepare, words", [
