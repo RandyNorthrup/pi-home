@@ -32,6 +32,10 @@ def hotspot(now):
     return "Off" if not now.hotspot else f"On, {now.guests} phone{'s' if now.guests != 1 else ''} in it" if now.guests else f"On, called {readable(now.ssid)}"
 
 
+def bluetooth(now):
+    return f"{now.bluetooth}, for paired devices"
+
+
 class Connect:
     def __init__(self, screen, panel, choice):
         self.screen, self.panel, self.choice = screen, panel, choice
@@ -53,7 +57,7 @@ class Connect:
         return True
 
     # -- the first panel ---------------------------------------------------------------------
-    def show(self, focus=3):
+    def show(self):
         now, settings = self.now, self.screen.settings
         if not now.ready:
             return True
@@ -67,13 +71,14 @@ class Connect:
             now = self.now
             panel.lines = (now.busy + "." * (1 + int(self.screen.time * 2) % 3) if now.busy else now.note or now.limit or HOW[settings.hotspot][1],)
 
-        rows = [self.choice(name, None, lambda what=what: what(self.now)) for name, what in (("Cable", cable), ("Wi-Fi", wifi), ("Hotspot", hotspot)) if name != "Cable" or now.cable]
+        rows = [self.choice(name, None, lambda what=what: what(self.now)) for name, what in (("Cable", cable), ("Wi-Fi", wifi), ("Hotspot", hotspot), ("Bluetooth", bluetooth))
+                if name == "Cable" and now.cable or name == "Bluetooth" and now.bluetooth or name in ("Wi-Fi", "Hotspot")]
         return self._open("Network", [
             *rows,
             self.choice("Choose a Wi-Fi", self.places),
             self.choice("Use the hotspot", turn, lambda: HOW[settings.hotspot][0]),
             self.choice("Back", self._to_settings),
-        ], back=self._to_settings, update=update, width=800, focus=focus, tells=True)
+        ], back=self._to_settings, update=update, width=800, focus=len(rows), tells=True)
 
     def _to_settings(self):
         self.screen.settings_panel(focus=3)

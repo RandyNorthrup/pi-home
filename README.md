@@ -87,7 +87,9 @@ The Raspberry Pi can be in your network and have a hotspot of its own at the sam
 
 **With a phone:** the page has a link *Wi-Fi and hotspot*. It asks for a code that the TV shows, so only people in the room can change the network.
 
-**Hotspot and Wi-Fi together:** with a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. That always works. With the built-in one alone, both have to share a channel. A Raspberry Pi 3 Model B+ can do that. If the router moves to another channel, the hotspot goes there as well: it is off for some 15 seconds, and phones come back by themselves. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
+**Hotspot and Wi-Fi together:** the Wi-Fi that is built into a Raspberry Pi 3 Model B+ does both at once, so it needs no adapter. Both share a channel then. With a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. If you pull the adapter out, the built-in one does both again within about 20 seconds. If the router moves to another channel, the hotspot goes there as well: it is off for some 15 seconds, and phones come back by themselves. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
+
+**Over Bluetooth, without any Wi-Fi:** a phone or a tablet that is paired with the Raspberry Pi can join a small network over Bluetooth. The page is then at `http://192.168.5.1`, and apps such as TouchOSC reach the Raspberry Pi at the same address. Pair it in an app that allows that: in Motion Studio, that is **Connect a phone**. It leads to the Raspberry Pi and nowhere else, so the phone keeps its own way into the internet. It needs a phone that can use the internet of another device over Bluetooth.
 
 **Channels** depend on the country: `sudo raspi-config nonint do_wifi_country US`
 
@@ -142,11 +144,11 @@ def take_display():
 ```json
 {
   "ssid": "Pi Home", "password": "...", "portal_url": "http://192.168.4.1", "ap_enabled": true,
-  "addresses": ["http://192.168.1.20"], "wifi": "Name of the Wi-Fi"
+  "addresses": ["http://192.168.1.20"], "wifi": "Name of the Wi-Fi", "bluetooth": "http://192.168.5.1"
 }
 ```
 
-`ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
+`ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. `bluetooth` is the address for paired devices, or empty. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
 
 ## Working on it
 

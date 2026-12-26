@@ -36,6 +36,7 @@ class Now:
     busy: str = ""              # what happens right now
     note: str = ""              # how the last change went
     good: bool = True           # whether that is good news
+    bluetooth: str = ""         # the address for paired devices without any Wi-Fi
     limit: str = ""             # a sentence, if the hotspot and the Wi-Fi do not go together here
 
     @property

@@ -521,6 +521,30 @@ def test_the_only_radio_looks_for_the_usual_wifi_now_and_then(start):
     assert now.wifi == "Home" and not now.hotspot
 
 
+def test_when_the_radio_of_the_wifi_is_pulled_out_the_built_in_one_does_both_at_once(start):
+    def prepare(air):
+        air.net("Home", "12345678", channel=36)
+        air.cons["h"] = {"id": "Home", "ssid": "Home", "mode": "sta", "psk": "12345678", "auto": True, "hidden": False}
+
+    air, _, run = start(prepare, how="always")
+    now = run(60)
+    assert air.joined == {"wlan1": "Home"} and air.hotspot == "wlan0" and now.hotspot
+    del air.radios["wlan1"]
+    (nm.SYSTEM / "wlan1" / "operstate").unlink()
+    air.guests = 2          # they come back by themselves
+    now = run(30)
+    assert air.joined == {"wlan0": "Home"} and air.hotspot == "ap0" and now.wifi == "Home" and now.hotspot
+
+
+def test_paired_devices_find_the_way_over_bluetooth(start):
+    air, keep, run = start()
+    assert run(5).bluetooth == ""
+    (nm.SYSTEM / nm.BRIDGE).mkdir()
+    keep._looked = -1e9
+    assert run(3).bluetooth == "192.168.5.1"
+    assert json.loads(keep.file.read_text())["bluetooth"] == "http://192.168.5.1"
+
+
 def test_what_is_known_already_comes_at_once(start):
     air, keep, run = start(home)
     run(4)
@@ -550,7 +574,7 @@ def test_somebody_wants_to_look_around(start):
 def test_the_file_for_apps(start):
     air, keep, run = start(home)
     run(5)
-    assert json.loads(keep.file.read_text()) == {"ssid": "Pi; Home", "password": "hot: pass", "portal_url": "http://192.168.4.1", "ap_enabled": True, "addresses": [], "wifi": ""}
+    assert json.loads(keep.file.read_text()) == {"ssid": "Pi; Home", "password": "hot: pass", "portal_url": "http://192.168.4.1", "ap_enabled": True, "addresses": [], "wifi": "", "bluetooth": ""}
     if os.name == "posix":
         assert keep.file.stat().st_mode & 0o777 == 0o600
     network.REDIRECT.write_text("")

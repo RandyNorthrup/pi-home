@@ -18,6 +18,7 @@ HOTSPOT = "pi-hotspot"                  # the connection that network.sh has mad
 NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
 TWIN = "ap0"
+BRIDGE, BLUETOOTH = "btnet", "192.168.5.1"      # where devices that come over Bluetooth meet, and the address there. network.sh has made it
 PATIENCE = 40                           # seconds that a connection may take
 AWAY, SEARCHING, ADDRESSED, CONNECTED = 20, 30, 70, 100  # states of NetworkManager: unavailable, disconnected, getting an address, connected. Above, it is ending
 RADAR = range(52, 145)                  # channels on which a hotspot has to listen for radar first, for a minute or more
@@ -304,6 +305,11 @@ def twin_address(mac):
     """An address for the second interface, made from that of the first one."""
     first, *rest = (int(part, 16) for part in mac.split(":"))
     return ":".join(f"{part:02X}" for part in ((first | 2) ^ 4, *rest))
+
+
+def bluetooth():
+    """The address for devices that are connected over Bluetooth, or "" without that way."""
+    return BLUETOOTH if (SYSTEM / BRIDGE).exists() else ""
 
 
 def guests(radio):
