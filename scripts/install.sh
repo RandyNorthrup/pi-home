@@ -31,6 +31,7 @@ if [[ "${1:-}" == --remove ]]; then
   "$FOLDER/scripts/bluetooth.sh" --remove
   "$FOLDER/scripts/share.sh" --remove
   "$FOLDER/scripts/eye.sh" --remove
+  "$FOLDER/scripts/sound.sh" --remove
   rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   for file in cmdline.txt config.txt; do
     if [[ -f "$BOOT/$file.before-pi-home" ]]; then mv "$BOOT/$file.before-pi-home" "$BOOT/$file"; fi
@@ -92,7 +93,7 @@ visudo -cqf "$DRAFT"
 install -m 440 -o root -g root "$DRAFT" "$RIGHTS"
 rm -f "$DRAFT"
 
-echo "[4/7] The network, Bluetooth, files, and seeing the display from elsewhere..."
+echo "[4/7] The network, Bluetooth, files, sound, and seeing the display from elsewhere..."
 install -d -m 755 "$STATE"
 if [[ "${KEEP_NETWORK:-}" == 0 ]]; then
   rm -f "$STATE/keep-network"
@@ -107,9 +108,10 @@ fi
 "$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/share.sh" || echo "  Files cannot be shared in the network. To try it again: sudo $FOLDER/scripts/share.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/eye.sh" || echo "  The display can only be seen in front of it. To try it again: sudo $FOLDER/scripts/eye.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/sound.sh" || echo "  The sound stays as it was. To try it again: sudo $FOLDER/scripts/sound.sh"
 
 echo "[5/7] The service..."
-sed "s|@USER@|${WHO}|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"
+sed "s|@USER@|${WHO}|g; s|@UID@|$(id -u "$WHO")|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"
 systemctl daemon-reload
 # From now on the home screen starts these. The login on the display goes, the one over SSH stays as it is.
 for other in getty@tty1 motion-studio motion-games camera-wall; do

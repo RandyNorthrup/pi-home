@@ -133,7 +133,7 @@ class Sound(threading.Thread):
         self._worker.start()
         while not self._over.is_set():
             try:
-                with subprocess.Popen(["pw-dump", "--monitor", "--no-colors"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace") as self._listener:
+                with subprocess.Popen(["pw-dump", "--monitor", "--no-colors"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace") as self._listener:  # noqa: S607
                     self._listen(self._listener.stdout)
             except OSError as error:
                 log.warning("cannot listen to PipeWire: %s", error)
@@ -265,4 +265,4 @@ class Sound(threading.Thread):
 
 def capture():
     """What comes out at the moment, as raw sound, whatever the volume is. The caller ends the process."""
-    return subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    return subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607

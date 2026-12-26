@@ -32,7 +32,7 @@ HOLD, LOOK = 1.0, 2.0                   # seconds
 WHICH = 0x80604521                      # EVIOCGBIT for the keys of a device: a bit for each of the 768 that there are
 
 
-def has_home(device):
+def is_useful(device):
     """Whether an open input device has one of these buttons. The kernel passes on no button that it does not list."""
     import fcntl
     try:
@@ -40,7 +40,7 @@ def has_home(device):
     except OSError as error:
         log.debug("cannot tell which buttons it has: %s", error)
         return True
-    return any(keys[code // 8] >> code % 8 & 1 for code in HOME)
+    return any(keys[code // 8] >> code % 8 & 1 for code in HOME | VOLUME.keys())
 
 
 def _made(about):
@@ -57,7 +57,7 @@ class HomeButton(threading.Thread):
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
         self._remotes = set()               # the paths that belong to a TV
-        self._others = {}                   # path: see _made. These have no such button. The motion sensors of a controller tell something hundreds of times a second
+        self._others = {}                   # path: see _made. These have no button for this. The motion sensors of a controller tell something hundreds of times a second
 
     def run(self):
         with selectors.DefaultSelector() as selector:
@@ -89,7 +89,7 @@ class HomeButton(threading.Thread):
                 log.debug("cannot listen to %s: %s", path, error)
                 continue
             from_tv = remote.is_remote(file)
-            if not from_tv and not has_home(file):
+            if not from_tv and not is_useful(file):
                 self._others[path] = _made(os.fstat(file))
                 os.close(file)
                 continue
