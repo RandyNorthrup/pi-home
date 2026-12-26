@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>The display</title>
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/watch.css">
+</head>
+<body class="net watch">
+  <header><h1>The display</h1><p>What the Raspberry Pi shows at the moment</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you may see it.</p>
+        <p id="busy" hidden></p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <label class="check"><input type="checkbox" id="again" checked> Remember this phone or computer</label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <details>
+        <summary>There is no display</summary>
+        <p>Choose <b>Show the code there</b>. Then read the code over SSH:</p>
+        <pre>cat /run/pi-home/code</pre>
+      </details>
+    </section>
+
+    <section id="look" hidden>
+      <div id="stage">
+        <video id="screen" muted playsinline autoplay disablepictureinpicture></video>
+        <p id="say" role="status"></p>
+        <div id="pad" hidden>
+          <div class="side left">
+            <div class="top"><button type="button" data-key="lt" aria-label="Left trigger">LT</button><button type="button" data-key="lb" aria-label="Left button">LB</button></div>
+            <div class="cross" id="cross" aria-label="Directions"><i data-way="up"></i><i data-way="left"></i><i data-way="right"></i><i data-way="down"></i></div>
+          </div>
+          <div class="middle"><button type="button" data-key="select" aria-label="Select">⧉</button><button type="button" data-key="home" aria-label="Home, hold it to leave an app">⌂</button><button type="button" data-key="start" aria-label="Start">☰</button></div>
+          <div class="side right">
+            <div class="top"><button type="button" data-key="rb" aria-label="Right button">RB</button><button type="button" data-key="rt" aria-label="Right trigger">RT</button></div>
+            <div class="four"><button type="button" data-key="y">Y</button><button type="button" data-key="x">X</button><button type="button" data-key="b">B</button><button type="button" data-key="a">A</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="tools">
+        <button type="button" class="plain" id="full">Full screen</button>
+        <button type="button" class="plain" id="buttons">Hide the buttons</button>
+      </div>
+      <p id="keys">With a keyboard: arrows, Enter for A, Escape for B, X, Y, and H for the home button. Hold it to leave an app.</p>
+      <details>
+        <summary>For OBS, VLC and other programs</summary>
+        <p>This address shows the video without a code. Give it only to people who may see everything on the display.</p>
+        <button type="button" class="plain" id="link">Show the address</button>
+        <pre id="address" hidden></pre>
+      </details>
+      <button type="button" class="plain" id="forget" hidden>Forget this phone or computer</button>
+    </section>
+
+    <section id="off" hidden>
+      <p class="hint" id="why"></p>
+      <button type="button" class="go" id="retry">Try again</button>
+    </section>
+  </main>
+  <footer><a id="apps" href="/">All apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/watch.js"></script>
+</body>
+</html>

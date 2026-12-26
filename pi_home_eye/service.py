@@ -1,0 +1,255 @@
+"""Shows the video to everybody who is connected, and ends when nobody is.
+
+systemd listens at the socket, and starts this with the first who connects. Everybody
+gets a line with facts about the video, then the beginning of an MP4 file, and then one
+piece after the other (see film.py). Whoever cannot keep up misses something instead of
+seeing everything later and later, and the video gets smaller for a while.
+"""
+
+from collections import deque
+import json
+import logging
+import os
+import select
+import socket
+import time
+
+from .display import Display
+from .encoder import Encoder
+from .film import Film
+from .kernel import Trouble
+from .painter import Painter
+
+log = logging.getLogger(__name__)
+
+SIZE = 1280, 720
+RATE = 30                   # pictures a second, or half as many as the display shows if that is less
+BEST, LEAST = 5_000_000, 700_000        # bits a second
+BEHIND = 0.4                # seconds of video that wait for somebody: then the video gets smaller
+LOST = 1.5                  # seconds of video that wait for somebody: they go, and it goes on with the newest picture
+CALM = 8.0                  # seconds without trouble until the video gets better again
+PATIENCE = 10.0             # seconds without anybody until the program ends
+BUFFERS = 4
+MOST = 8                    # people at the same time
+
+
+class Viewer:
+    """Somebody who looks. Nobody waits for them."""
+
+    def __init__(self, line):
+        self.line, self._waiting, self.size, self.ready = line, deque(), 0, False       # ready: has got the beginning
+        line.setblocking(False)
+        line.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+
+    def give(self, piece):
+        self._waiting.append(memoryview(piece))
+        self.size += len(piece)
+
+    def drop(self):
+        """Forget what waits, except for a piece that is on its way."""
+        first = self._waiting[0] if self._waiting and self._waiting[0].obj is not None and len(self._waiting[0]) != len(self._waiting[0].obj) else None
+        self._waiting.clear()
+        self.size = 0
+        if first is not None:
+            self._waiting.append(first)
+            self.size = len(first)
+
+    def push(self):
+        """Send what goes at the moment. Returns whether they are still there."""
+        try:
+            while self._waiting:
+                sent = self.line.send(self._waiting[0])
+                self.size -= sent
+                if sent < len(self._waiting[0]):
+                    self._waiting[0] = self._waiting[0][sent:]
+                    break
+                self._waiting.popleft()
+        except BlockingIOError:
+            pass
+        except OSError:
+            return False
+        return True
+
+    @property
+    def waits(self):
+        return bool(self._waiting)
+
+    def is_gone(self):
+        """They never say anything. So if there is something to read, it is the end."""
+        try:
+            return not self.line.recv(64)
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+
+class Quality:
+    """How many bits a second the video may have. The slowest who looks decides."""
+
+    def __init__(self, best=BEST):
+        self.best = self.now = best
+        self._changed = self._trouble = -1e9
+
+    def ask(self, waiting, now):
+        """``waiting`` is what waits for the slowest, in seconds of video. Returns a new number, or None if it stays."""
+        if waiting > BEHIND:
+            self._trouble = now
+            if self.now > LEAST and now - self._changed > 1:
+                return self._set(max(LEAST, self.now * 0.7), now)
+        elif self.now < self.best and now - max(self._trouble, self._changed) > CALM:
+            return self._set(min(self.best, self.now * 1.25), now)
+        return None
+
+    def _set(self, value, now):
+        self.now, self._changed = int(value // 25_000 * 25_000), now
+        return self.now
+
+
+class Service:
+    def __init__(self, listener, display=None, *, painter=Painter, encoder=Encoder):
+        self.listener, self.display = listener, display or Display()
+        listener.setblocking(False)
+        self.painter = painter(*SIZE, BUFFERS)
+        self.encoder = encoder(*SIZE, self.painter.targets, rate=RATE, bitrate=BEST)
+        self.film, self.quality, self.viewers = Film(*SIZE), Quality(), []
+        self._shown, self._last, self._crtc, self._goal = None, None, 0, 0     # what the last picture was made of, and in which buffer it is
+
+    def run(self):
+        """Until nobody has looked for a while."""
+        alone = time.monotonic()
+        while time.monotonic() - alone < PATIENCE:
+            when, length = self._wait()
+            self._deliver(length)
+            self._picture(when)
+            self._serve(when, length)
+            if self.viewers:
+                alone = time.monotonic()
+
+    # -- pictures -------------------------------------------------------------------------
+    def _wait(self):
+        """Until the display shows the next picture that is wanted. Returns when that was, and how long a picture lasts."""
+        try:
+            if not self._crtc:
+                _, self._crtc = self.display.layers()
+            if not self._crtc:
+                raise OSError
+            hertz = self.display.size(self._crtc)[2]
+            step = max(1, round(hertz / RATE))
+            shown = self.display.count(self._crtc)
+            self._goal = self._goal + step if -step <= shown - self._goal - step <= 1 else shown + 1     # one too late is no reason to lose the rhythm
+            when, _ = self.display.wait(self._crtc, self._goal)
+            return when, step / hertz
+        except OSError:                     # nobody has the display: one app has ended, and the next has not begun
+            self._crtc = self._goal = 0
+            time.sleep(1 / RATE)
+            return time.monotonic(), 1 / RATE
+
+    def _picture(self, when):
+        self.encoder.back()
+        free = [number for number in self.encoder.free if number != self._last]
+        if not free or not self.viewers:
+            return
+        try:
+            layers, self._crtc = self.display.layers()
+            size = self.display.size(self._crtc)[:2] if self._crtc else SIZE
+        except OSError:
+            layers, size = [], SIZE
+        if (layers, size) == self._shown and self._last in self.encoder.free:
+            self.encoder.put(self._last, when)      # nothing has changed. That costs next to nothing
+            return
+        pictures = []
+        try:
+            for layer in layers:
+                pictures.append((layer, self.display.picture(layer.fb)))
+            self.painter.paint(free[0], pictures, size)
+        except PermissionError:
+            raise
+        except (OSError, Trouble) as error:         # the app has just thrown this buffer away
+            log.debug("one picture is missing: %s", error)
+            return
+        finally:
+            for _, picture in pictures:
+                for fd in picture.fds:
+                    os.close(fd)
+        self._shown, self._last = (layers, size), free[0]
+        self.encoder.put(free[0], when)
+
+    # -- people ---------------------------------------------------------------------------
+    def _serve(self, when, length):
+        """Hand on what comes out of the encoder, until it is time for the next picture."""
+        until = when + length - 0.002
+        while True:
+            left = until - time.monotonic()
+            readable, writable, _ = select.select([self.listener, self.encoder.fd, *(one.line for one in self.viewers)], [one.line for one in self.viewers if one.waits], [], max(0, left))
+            if self.listener in readable:
+                self._welcome()
+            if self.encoder.fd in readable:
+                self._deliver(length)
+            for one in list(self.viewers):
+                if one.line in readable and one.is_gone() or one.line in writable and not one.push():
+                    self._leave(one)
+            if left <= 0:
+                break
+        waiting = max((one.size for one in self.viewers), default=0) * 8 / self.quality.now
+        change = self.quality.ask(waiting, when)
+        if change:
+            log.info("the video now has %.1f Mbit/s", change / 1e6)
+            self.encoder.quality(change)
+
+    def _deliver(self, length):
+        """What has come out of the encoder goes on its way at once."""
+        for data, key, at in self.encoder.take():
+            self._hand_on(self.film.add(data, key, at, length), key)
+        for one in list(self.viewers):
+            if not one.push():
+                self._leave(one)
+
+    def _welcome(self):
+        try:
+            line, _ = self.listener.accept()
+        except OSError:
+            return
+        if len(self.viewers) >= MOST:
+            line.close()
+            return
+        self.viewers.append(Viewer(line))
+        self.encoder.begin_again()
+        log.info("%d looking", len(self.viewers))
+
+    def _leave(self, one):
+        one.line.close()
+        self.viewers.remove(one)
+        log.info("%d looking", len(self.viewers))
+
+    def _hand_on(self, piece, key):
+        for one in self.viewers:
+            if one.size * 8 / self.quality.now > LOST:
+                one.drop()
+                one.lost = True
+                self.encoder.begin_again()
+            if not one.ready or getattr(one, "lost", False):
+                if not key or not self.film.begin:
+                    continue
+                if not one.ready:
+                    one.give(json.dumps({"codecs": self.film.codecs, "width": self.film.width, "height": self.film.height}).encode() + b"\n" + self.film.begin)
+                one.ready, one.lost = True, False
+            one.give(piece)
+
+    def close(self):
+        for one in self.viewers:
+            one.line.close()
+        self.encoder.close()
+        self.display.close()
+
+
+def listener(path=None):
+    """The socket that systemd has opened, or one of its own at ``path``, to try this."""
+    if path is None:
+        if os.environ.get("LISTEN_FDS") != "1":
+            raise SystemExit("systemd starts this. To try it: python3 -m pi_home_eye SOCKET")
+        return socket.socket(fileno=3)
+    line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    line.bind(path)
+    line.listen(MOST)
+    return line

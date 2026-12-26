@@ -1,0 +1,47 @@
+# Installed by eye.sh. It runs only while somebody looks at the display from elsewhere.
+[Unit]
+Description=Makes a video of what is on the display
+Requires=pi-home-eye.socket
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/local/lib/pi-home
+ExecStart=/usr/bin/python3 -s -B -m pi_home_eye
+Environment=MESA_SHADER_CACHE_DISABLE=true
+Restart=no
+# The kernel lets only a program with this right see what another one shows. Everything
+# else is taken away from it: it has no network, no files of anybody, and three devices.
+DynamicUser=yes
+SupplementaryGroups=video render
+AmbientCapabilities=CAP_SYS_ADMIN
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=/dev/dri/card0 rw
+DeviceAllow=/dev/dri/card1 rw
+DeviceAllow=/dev/dri/renderD128 rw
+DeviceAllow=/dev/video11 rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @swap @reboot @module @raw-io @debug @keyring
+MemoryMax=200M
+TasksMax=16
+# The app on the display comes first.
+Nice=5

@@ -1,0 +1,11 @@
+# Installed by eye.sh, which fills in the user. Pi Home connects here, and nobody else can.
+[Unit]
+Description=The picture on the display, for Pi Home
+
+[Socket]
+ListenStream=/run/pi-home-eye.sock
+SocketUser=@USER@
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

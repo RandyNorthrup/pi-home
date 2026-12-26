@@ -1,0 +1,227 @@
+"""The page that shows the display of the Raspberry Pi, for when there is none, or for somebody who is not in front of it.
+
+It has a server of its own at port 8082, and that one stays when an app gets the display
+and port 8080. The video comes from a small service of the system that does nothing else
+(see pi_home_eye). Pi Home only lets people in and hands the video on, as it comes.
+
+Whoever wants to look needs the code from the display once. A phone may then be
+remembered (see phones.py). The page can also press the buttons of a controller (hands.py).
+What the page asks for is sealed like on the other pages. The video itself is not.
+"""
+
+import json
+import logging
+from pathlib import Path
+import secrets
+import socket
+import threading
+import time
+
+from .hands import Hands
+from .phones import Phones
+from .server import ASSETS, WEB, Handler, Server
+
+log = logging.getLogger(__name__)
+
+PORT = 8082
+EYE = Path("/run/pi-home-eye.sock")     # where the video comes from, see scripts/eye.sh
+RETRY = 3.0             # seconds until the port is tried again
+TICKET = 20.0           # seconds that an address for the video is good for, and only once
+START = 15.0            # seconds that the video may take to begin
+CHUNK = 65_536
+KEPT = 96 * 1024        # bytes that the system may hold back for a slow phone. More would only make the video late
+PAGES = {
+    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
+    "/home.css": (WEB / "home.css", "text/css; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
+    "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
+}
+
+
+class Viewing(Handler):
+    def do_GET(self):
+        watch, (path, _, words) = self.server.page, self.path.partition("?")
+        if not self._host:
+            self.send(b"", "text/plain", 302, [("Location", f"http://{self.connection.getsockname()[0]}:{watch.port}/")])
+        elif path in PAGES:
+            file, kind = PAGES[path]
+            self.send(file.read_bytes(), kind)
+        elif path == "/api/hello":
+            self.json({"key": watch.door.public, "shown": watch.door.visible, "on": watch.on, "app": watch.playing, "hands": watch.hands.there})
+        elif path == "/live.mp4" and self.command == "GET":
+            self._show(watch, dict(word.partition("=")[::2] for word in words.split("&")))
+        else:
+            self.json({"error": "There is no such page"}, 404)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        if not self._host or self.path not in ("/api/code", "/api/enter", "/api/return", "/api/do"):
+            self.json({"error": "Use the page"}, 403)
+        else:
+            super().do_POST()
+
+    def change(self, watch, data):
+        door = watch.door
+        if self.path == "/api/code":
+            door.show()
+            self.json({"ok": True})
+            return
+        try:
+            if self.path == "/api/enter":
+                self.json(door.enter(data))
+            elif self.path == "/api/return":
+                self.json(door.back(data, watch.phones))
+            else:
+                session, message = door.open(data, known=True)
+                words = message.get("with")
+                self.json(door.answer(session, message["count"], watch.do(message.get("do"), words if isinstance(words, dict) else {}, session)))
+        except ValueError as error:
+            self.json({"error": str(error)}, 403)
+
+    # -- the video ------------------------------------------------------------------------
+    def _show(self, watch, words):
+        if not watch.on:
+            self.json({"error": "That is turned off at the display"}, 403)
+        elif not (watch.admits(words.get("ticket", "")) or watch.phones.opens(words.get("key", ""))):
+            self.json({"error": "Use the page"}, 403)
+        else:
+            try:
+                with watch.eye() as eye:
+                    eye.settimeout(START)
+                    facts = self._facts(eye)
+                    with watch.looking():
+                        self._pass_on(watch, eye, *facts)
+            except (OSError, ValueError) as error:
+                log.info("the video has ended: %s", error)
+
+    def _facts(self, eye):
+        """The line before the video, and what has come with it."""
+        head = b""
+        try:
+            while b"\n" not in head:
+                piece = eye.recv(CHUNK)
+                if not piece or len(head) > CHUNK:
+                    raise ValueError("there is no video")
+                head += piece
+        except (OSError, ValueError):
+            self.json({"error": "There is no video at the moment"}, 503)
+            raise
+        line, _, rest = head.partition(b"\n")
+        return json.loads(line), rest
+
+    def _pass_on(self, watch, eye, facts, rest):
+        self.send_response(200)
+        for name, value in ("Content-Type", f'video/mp4; codecs="{facts["codecs"]}"'), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"):
+            self.send_header(name, value)
+        self.end_headers()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
+        while rest and watch.on and not watch.over:
+            self.connection.sendall(rest)
+            rest = eye.recv(CHUNK)
+
+
+class Watch:
+    """Serves until ``close``."""
+
+    def __init__(self, settings, door, *, phones=None, hands=None, eye=EYE, port=PORT, host=""):
+        self.settings, self.door, self.playing = settings, door, ""       # playing: the app that is on. The display then cannot show a code
+        self.phones, self.hands, self._eye = phones or Phones(), hands or Hands(), eye
+        self.address, self._server, self.watching = (host, port), None, 0
+        self._tickets, self._lock, self._over = {}, threading.Lock(), threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True, name="watch")
+        self._thread.start()
+
+    def _serve(self):
+        while not self._over.is_set():
+            try:
+                self._server = Server(self.address, Viewing)
+            except OSError as error:
+                log.warning("port %d is taken: %s", self.address[1], error)
+                self._over.wait(RETRY)
+                continue
+            self._server.page = self
+            with self._server:
+                self._server.serve_forever(1.0)
+            return
+
+    @property
+    def port(self):
+        return self._server.server_port if self._server else self.address[1]
+
+    @property
+    def there(self):
+        """Whether this Raspberry Pi can make a video at all."""
+        return self.door is not None and self._eye.exists()
+
+    @property
+    def on(self):
+        return self.there and self.settings.watch == "on"
+
+    @property
+    def over(self):
+        return self._over.is_set()
+
+    def eye(self):
+        line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            line.connect(str(self._eye))
+        except OSError:
+            line.close()
+            raise
+        return line
+
+    def looking(self):
+        """Counts who looks, for the display: people there want to know."""
+        return _Count(self)
+
+    # -- letting people in ------------------------------------------------------------------
+    def _ticket(self):
+        now, ticket = time.monotonic(), secrets.token_urlsafe(18)
+        with self._lock:
+            self._tickets = {one: until for one, until in self._tickets.items() if until > now}
+            self._tickets[ticket] = now + TICKET
+        return ticket
+
+    def admits(self, ticket):
+        with self._lock:
+            return self._tickets.pop(ticket, 0) > time.monotonic()
+
+    def do(self, what, words, session):
+        """{"value"} or {"error"}."""
+        if what == "forget":
+            self.phones.forget(session.key)
+            return {"value": True}
+        if not self.on:
+            return {"error": "Somebody has turned this off at the display."}
+        if what == "look":
+            return {"value": {"ticket": self._ticket(), "known": session.key in self.phones}}
+        if what == "keep":
+            name = words.get("name")
+            self.phones.keep(session.key, "".join(c for c in name if c.isprintable())[:40] if isinstance(name, str) else "")
+            return {"value": True}
+        if what == "hold" and isinstance(words.get("down"), list) and all(isinstance(word, str) for word in words["down"]):
+            return {"value": self.hands.hold(words["down"])}
+        if what == "link":
+            return {"value": self.phones.link()}
+        return {"error": "That is not possible."}
+
+    def close(self):
+        self._over.set()
+        if self._server:
+            self._server.shutdown()
+        self.hands.close()
+        self._thread.join(5)
+
+
+class _Count:
+    def __init__(self, watch):
+        self.watch = watch
+
+    def __enter__(self):
+        with self.watch._lock:
+            self.watch.watching += 1
+
+    def __exit__(self, *_):
+        with self.watch._lock:
+            self.watch.watching -= 1
