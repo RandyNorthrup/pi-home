@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import logging
 import os
+from pathlib import Path
 import signal
 import socket
 import subprocess
@@ -20,11 +21,15 @@ import pygame
 from . import apps as shelf, console, network, remote, system
 from .bluetooth import Bluetooth
 from .button import HomeButton
+from .files import Files
 from .keeper import Keeper
 from .screen import Screen, run
 from .server import Page
 from .settings import Settings
+from .share import Share
 from .store import Store
+from .upload import PORT as FILES_PORT, Desk
+from .watch import PORT as WATCH_PORT, Watch
 
 log = logging.getLogger("pi_home")
 
@@ -49,6 +54,9 @@ class Home:
         self.door = open_door()
         self.store = Store()
         self.store.start()
+        self.files, self.share = Files(), Share()
+        self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
+        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0)     # so does this one
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
         if system.is_old():
             system.renew(self._renewed)
@@ -89,9 +97,10 @@ class Home:
     def show(self, apps, focus, message):
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
-        changes = self.store.now.changes
-        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
+        self.files.prepare(apps)
+        changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
@@ -100,6 +109,7 @@ class Home:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
                 page.renew(found)
+                self.files.prepare(found)
             if self.notice and screen.panel is None and screen.shop is None and screen.leaving is None:
                 screen.say("Almost done", self.notice)
                 self.notice = ""
@@ -108,7 +118,7 @@ class Home:
                 if screen.leaving is None:  # the store is busy with it
                     self.wanted = None
                     page.starting = ""
-            if (now.restart or self.stale) and not now.waiting and screen.leaving is None:
+            if (now.restart or self.stale) and not now.waiting and not self.files.coming() and screen.leaving is None:
                 screen.result = "renew", None
             if self.over.is_set():
                 screen.result = "end", None
@@ -141,13 +151,17 @@ class Home:
             log.info("starting %s", app.name)
             self.settings.change(running=app.id)
             self.button.pressed.clear()
+            self.files.playing = self.watch.playing = app.name
             return self._play(app)
         finally:
+            self.files.playing = self.watch.playing = ""
             self.store.rest()
 
     def _play(self, app):
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
-        environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1"}, None, None
+        environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(self.files.place)}, None, None
+        if self.desk.has_door:
+            environment["PI_HOME_FILES_PAGE"] = self.desk.ending()
         if isinstance(self.net, Keeper):
             environment["PI_HOME_NETWORK"] = str(self.net.file)
         if app.handover and os.name == "posix":
@@ -169,6 +183,7 @@ class Home:
             with line:
                 self.hand_over(line)
         while self.child.poll() is None:
+            self.desk.ending()  # what the app has got for its codes stays good
             if self.button.pressed.wait(0.1) or self.over.is_set():
                 ended = True
                 self.end(self.child)
@@ -242,7 +257,8 @@ def open_door():
     except ImportError as error:
         log.warning("phones can only start apps: %s", error)
         return None
-    return Door()
+    place = os.environ.get("RUNTIME_DIRECTORY")     # systemd makes this folder, and only this user can read what is in it
+    return Door(Path(place) / "code" if place else None)
 
 
 def main(arguments=None):

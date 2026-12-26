@@ -25,7 +25,7 @@ def between(asked, start, end):
     return [one for one in asked if start < one["at"] <= end]
 
 
-@pytest.mark.parametrize("page", ["index", "network", "store"])
+@pytest.mark.parametrize("page", ["index", "network", "store", "files"])
 def test_a_page_that_nobody_sees_asks_for_nothing(page):
     asked, _ = visit(page)
     assert len(between(asked, 0.1, 10)) >= 2, "it looks again and again while somebody sees it"

@@ -1,6 +1,7 @@
 """Running apps, and coming back."""
 
 import os
+from pathlib import Path
 import signal
 import sys
 import threading
@@ -23,6 +24,7 @@ def home():
     home.over.set()
     home.button.close()
     home.store.close()
+    home.desk.close()
 
 
 def app(install, code, **facts):
@@ -193,6 +195,21 @@ def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
     assert not home.play(test) and (test.folder / "said").read_text() == str(tmp_path / "pi_home_network.json")
     assert home.door is not None
     home.button.close()
+
+
+def test_apps_are_told_where_the_files_are_and_how_a_phone_brings_more(home, install):
+    code = """import os, urllib.request
+page = os.environ["PI_HOME_FILES_PAGE"]
+urllib.request.urlopen("http://127.0.0.1" + page.partition("#")[0]).read(10)
+open(os.path.join(os.environ["PI_HOME_FILES"], "Games", "seen"), "w").write(page)"""
+    test = app(install, code, folders=[{"path": "Games/NES", "title": "Nintendo (NES)", "types": [".nes"]}])
+    home.files.prepare([test])
+    while not home.desk.port:
+        time.sleep(0.01)
+    assert home.play(test) == "" and not home.files.playing
+    page = (home.files.place / "Games" / "seen").read_text()
+    assert page.startswith(f":{home.desk.port}/#") and len(page.partition("#")[2]) == 16, "the page for files answers while the app is on"
+    assert home.files.place == Path.home() / "Files" and (home.files.place / "Games" / "NES").is_dir()
 
 
 def test_without_networkmanager_apps_look_for_themselves(home, install):

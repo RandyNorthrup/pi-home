@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
       - run: pip install ruff bandit
       - run: ruff check .
-      - run: bandit -q -r pi_home -c pyproject.toml -ll
+      - run: bandit -q -r pi_home pi_home_eye -c pyproject.toml -ll
       - run: shellcheck scripts/*.sh
 
   tests:

@@ -13,11 +13,12 @@ import json
 import logging
 from pathlib import Path
 import re
+from socketserver import TCPServer
 import threading
 
 from PIL import Image
 
-from . import network, nm
+from . import guard, network, nm
 from .bluetooth import Plain
 from .connect import wrong_password
 from .devices import WHAT
@@ -37,10 +38,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
-HEADERS = (
-    ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
-    ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
-)
+HEADERS = ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer")
 # Addresses that phones and computers open to find out whether a network has a page of its own.
 PROBES = {
     "/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html", "/connecttest.txt", "/ncsi.txt",
@@ -55,7 +53,10 @@ MOST = 40               # Wi-Fis or devices in a list
 RETRY = 3.0             # seconds until the port is tried again
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(guard.Patient, BaseHTTPRequestHandler):
+    largest = LARGEST
+    policy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"      # what a browser lets the page do
+    sealed = "/api/code", "/api/enter", "/api/do"
     protocol_version, timeout = "HTTP/1.0", 20  # a new connection for each request, so that none leads here once an app is on
 
     def log_message(self, *_):
@@ -63,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, content, kind, code=200, headers=()):
         self.send_response(code)
-        for name, value in (("Content-Type", kind), ("Content-Length", str(len(content))), ("Cache-Control", "no-store"), *HEADERS, *headers):
+        for name, value in (("Content-Type", kind), ("Content-Length", str(len(content))), ("Cache-Control", "no-store"), ("Content-Security-Policy", self.policy), *HEADERS, *headers):
             self.send_header(name, value)
         self.end_headers()
         if self.command != "HEAD":
@@ -71,6 +72,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def json(self, value, code=200):
         self.send(json.dumps(value).encode(), "application/json; charset=utf-8", code)
+
+    @property
+    def _host(self):
+        """How somebody has called this Raspberry Pi. "" if that is no name of it: then another website may be behind it."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+        return host if OWN.fullmatch(host) else ""
 
     def do_GET(self):
         page, path = self.server.page, self.path.split("?")[0]
@@ -86,7 +93,11 @@ class Handler(BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on})
+        elif path == "/files" and page.desk is not None:
+            self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
+        elif path == "/watch" and page.watch is not None:
+            self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.watch.port}/")])
         elif path == "/api/hello" and page.has_door:
             self.json({"key": page.door.public, "shown": page.door.visible})
         elif match := re.fullmatch(r"/cover/(\d{1,3})\.jpg", path):
@@ -102,10 +113,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = self.headers.get("Content-Length", "0")
-        if not length.isdecimal() or int(length) > LARGEST:
+        if not length.isdecimal() or int(length) > self.largest:
             self.close_connection = True
             self.json({"error": "Too much"}, 413)
             return
+        self.expect(int(length))
         body = self.rfile.read(int(length))
         # Another website cannot send this header without asking first, and nobody answers that.
         if self.headers.get("X-Pi-Home") != "1":
@@ -116,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             data = None
         data = data if isinstance(data, dict) else {}
-        if self.path in ("/api/code", "/api/enter", "/api/do"):
+        if self.path in self.sealed:
             self.change(self.server.page, data)
         elif self.path == "/api/start" and self.server.page.start(data.get("id")):
             self.json({"ok": True})
@@ -147,8 +159,13 @@ class Handler(BaseHTTPRequestHandler):
             self.json(page.door.answer(session, message["count"], page.do(message.get("do"), words if isinstance(words, dict) else {}, self.client_address[0])))
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads, block_on_close = True, False
+class Server(guard.Calm, ThreadingHTTPServer):
+    daemon_threads, block_on_close, request_queue_size = True, False, 32
+
+    def server_bind(self):
+        """The one of HTTPServer also asks the network for the name of this computer. Nobody needs it, and without a network that takes seconds."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, _request, client):
         log.debug("a request of %s went wrong", client, exc_info=True)
@@ -166,9 +183,10 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None):
+    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None):
         self.apps, self.want, self.starting = apps, want, ""
         self.net, self.radio, self.door, self.store = net or network.Plain(), radio or Plain(), door, store     # radio: Bluetooth
+        self.desk, self.watch = desk, watch     # the pages for files and for the display, which have servers of their own
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")

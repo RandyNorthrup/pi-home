@@ -11,7 +11,7 @@ let stop = null, ending = 0;
 /* ---------- who this is ---------- */
 /** The pair of keys of this phone. Pi Home remembers one half, if somebody wants that. */
 let pair = null;
-function keys() {
+function ownKeys() {
   if (pair) return pair;
   try {
     pair = nacl.box.keyPair.fromSecretKey(toBytes(localStorage.getItem("phone")));
@@ -29,8 +29,8 @@ function whoAmI() {
 /** Whether Pi Home knows this phone and lets it in without a code. */
 async function comeBack(hello) {
   if (!localStorage.getItem("phone")) return false;
-  const shared = nacl.box.before(toBytes(hello.key), keys().secretKey);
-  const answer = await send("/api/return", { key: toText(keys().publicKey), sealed: seal(shared, { again: true }) }).catch(() => { throw new Away(); });
+  const shared = nacl.box.before(toBytes(hello.key), ownKeys().secretKey);
+  const answer = await send("/api/return", { key: toText(ownKeys().publicKey), sealed: seal(shared, { again: true }) }).catch(() => { throw new Away(); });
   if (!answer.ok) return false;
   const reply = await answer.json();
   if (!unseal(shared, reply.sealed).ok) return false;
@@ -241,15 +241,29 @@ async function enterHere() {
   $("busy").textContent = app ? `${app} is on, and has the display. The home screen can show the code: hold the home button of the controller to get there.` : "";
 }
 
+/** Pi Home remembers this phone, so that it needs no code the next time. */
+async function keepMe() {
+  await ask("keep", { name: whoAmI() });
+  localStorage.setItem("phone", toText(ownKeys().secretKey));
+}
+
+/** Somebody has scanned the picture on the display. The code is in the address, and that is nobody's business later. */
+async function scanned(code) {
+  history.replaceState(null, "", location.pathname);
+  try {
+    await comeIn(code);
+    await keepMe();
+  } catch (reason) {
+    if (!(reason instanceof No)) throw reason;      // the picture is an old one. Perhaps this phone is known already
+  }
+}
+
 /** The code was right, or this phone is known already. */
 async function refresh() {
   try {
     const hello = await stillHere();
     if (!line && !(await comeBack(hello))) { await enterHere(); return; }
-    if (line && !localStorage.getItem("phone") && $("again").checked && !$("enter").hidden) {
-      await ask("keep", { name: whoAmI() });
-      localStorage.setItem("phone", toText(keys().secretKey));
-    }
+    if ($("again").checked && !$("enter").hidden) await keepMe();
     await start();
   } catch (reason) {
     if (reason instanceof Outside) await enterHere();
@@ -259,4 +273,4 @@ async function refresh() {
 
 /* A page that nobody sees needs no video. */
 document.addEventListener("visibilitychange", () => { if (document.hidden) close(); else if (!$("look").hidden) refresh(); });
-refresh();
+(location.hash.length > 1 ? scanned(location.hash.slice(1)) : Promise.resolve()).catch(() => {}).then(refresh);

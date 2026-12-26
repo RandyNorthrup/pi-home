@@ -10,11 +10,13 @@ from PIL import Image as Picture
 import pygame
 
 from . import network
+from .adding import Adding
 from .bluetooth import Plain
 from .connect import Connect
 from .corner import Corner, arcs
 from .devices import Devices
 from .draw import ASSETS, H, W, Pen, far, rounded
+from .looking import ROW as LOOKING, Looking
 from .pads import Pads
 from .saver import Saver
 from .settings import OPTIONS
@@ -30,7 +32,7 @@ GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
-         "keyboard", "mouse", "sound", "computer")
+         "keyboard", "mouse", "sound", "computer", "eye")
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
 CORNER_ROW, TILES, BUTTONS = -1, 0, 1       # what somebody goes through with "up" and "down"
 
@@ -126,11 +128,11 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
-        self.store = store      # the Pi Store, if there is one
+        self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -149,6 +151,7 @@ class Screen:
         if store is not None:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
+        self.adding, self.looking = Adding(self, Panel, Choice), Looking(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -181,7 +184,9 @@ class Screen:
             if codes != panel.codes:  # the hotspot has come or gone
                 panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
-        self.panel = Panel("Choose with a phone", [Choice("Close", lambda: False)], update=update)
+        self.panel = Panel("Choose with a phone", [*([Choice("Add files", self.adding.from_phone)] if self.desk is not None else []),
+                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None else []), Choice("Close", lambda: False)], update=update)
+        self.panel.focus = len(self.panel.choices) - 1
         update(self.panel)
 
     def _code(self, text):
@@ -203,8 +208,10 @@ class Screen:
             Choice("Theme", turn("theme"), lambda: settings.theme.capitalize()),
             Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
             Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
+            *([Choice("Files", self.adding.from_settings, self.adding.short)] if self.desk is not None else []),
             Choice("Network", self.connect.show, self.connect.short),
             *([Choice("Bluetooth", self.devices.from_settings, self.devices.short)] if self.radio.now.there else []),
+            *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             Choice("Close", lambda: False),
         ]

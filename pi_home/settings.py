@@ -9,16 +9,17 @@ import threading
 log = logging.getLogger(__name__)
 
 FILE = Path.home() / ".pi_home.json"
-OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never")}
+OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never"), "watch": ("on", "off")}
 # The first one counts until somebody chooses.
 # saver: minutes without a touch until the screen saver comes
 # hotspot: "automatic" means that it is on while there is no other network
+# watch: whether phones and computers may show the display
 
 
 class Settings:
     def __init__(self, path=None):
         self.path = path or FILE
-        self.theme, self.start, self.saver, self.hotspot = (options[0] for options in OPTIONS.values())
+        self.theme, self.start, self.saver, self.hotspot, self.watch = (options[0] for options in OPTIONS.values())
         self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
         try:

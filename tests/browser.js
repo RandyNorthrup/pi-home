@@ -35,6 +35,7 @@ function part(id = "") {
   its.querySelectorAll = () => [];
   its.classList = { add() {}, toggle() {} };
   its.focus = () => {};
+  its.previousElementSibling = {};
   return its;
 }
 const html = fs.readFileSync(path.join(web, `${page}.html`), "utf8");
@@ -70,7 +71,7 @@ class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
   document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
-  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {} }, scrollTo() {},
+  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/" }, history: { replaceState() {} }, scrollTo() {}, addEventListener() {},
 });
 world.self = world;
 
@@ -82,6 +83,7 @@ const scenes = {
   async index() { await pass(10); await see(false); await pass(600); await see(true); },
   async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async store() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async files() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async bluetooth() {
     await pass(9);
     await click("find");
@@ -109,7 +111,7 @@ const scenes = {
 };
 const said = [];
 pi.state = {
-  bluetooth: calm, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
+  bluetooth: calm, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
   network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
 }[page];
 (async () => {

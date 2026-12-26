@@ -14,7 +14,7 @@ import threading
 
 log = logging.getLogger(__name__)
 
-LEVEL = 3
+LEVEL = 5
 DONE, UNIT = Path("/etc/pi-home/level"), Path("/etc/systemd/system/pi-home.service")
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "install.sh"
 BY_HAND = "Pi Home has a new version of itself. Please run this once: sudo pi-home/scripts/install.sh"

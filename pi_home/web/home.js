@@ -58,6 +58,8 @@ async function look() {
   document.getElementById("network").hidden = !state.network;
   document.getElementById("bluetooth").hidden = !state.bluetooth;
   document.getElementById("store").hidden = !state.store;
+  document.getElementById("files").hidden = !state.files;
+  document.getElementById("watch").hidden = !state.watch;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
 

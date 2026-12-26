@@ -31,6 +31,9 @@ class Corner:
         """(name, what to say about it, what it opens), from the left to the right."""
         screen, now, near = self.screen, self.screen.net.now, self.screen.radio.now
         found = []
+        if screen.watch is not None and screen.watch.watching:
+            others = screen.watch.watching
+            found.append(("eye", f"{others} other device{'s show' if others > 1 else ' shows'} this display", screen.looking.from_corner))
         if now.hotspot:
             guests = f"{now.guests} phone{'s' if now.guests != 1 else ''} connected" if now.guests else "ready, no phone connected"
             found.append(("hotspot", f"Hotspot {readable(now.ssid)}: {guests}", screen.connect.show if now.ready else screen.connect.explain))
@@ -90,6 +93,8 @@ class Corner:
                 self._draw_network(look, x, look.panel if focus and name == chosen else look.ground)
             elif name == "hotspot":
                 self._draw_hotspot(look, x)
+            elif name == "eye":
+                pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent)
             else:
                 on = any(device.connected for device in self.screen.radio.now.devices)
                 pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.text, alpha=1.0 if on else 0.45)

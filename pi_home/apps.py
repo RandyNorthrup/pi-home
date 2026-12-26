@@ -8,7 +8,8 @@
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "handover": true,
   "packages": ["python3-opencv"],
-  "data": [".motion_studio_config.json", ".local/share/motion_studio"]
+  "data": [".motion_studio_config.json", ".local/share/motion_studio"],
+  "folders": [{"path": "Music", "title": "Music", "types": [".mp3"]}]
 }
 
 Only ``name`` and ``command`` are needed. The command runs in the folder of the
@@ -18,7 +19,8 @@ says how. ``packages`` are those of Raspberry Pi OS that the app needs. The
 installer and the store look after them. ``data`` are the files and folders in the
 home folder in which the app remembers something. They stay when it is uninstalled,
 unless somebody wants them to go as well. So that no app can claim what belongs to
-others, every word of the name of the app has to be in their names.
+others, every word of the name of the app has to be in their names. ``folders`` are
+those that people fill with films, games and so on. See files.py.
 """
 
 from dataclasses import dataclass, field
@@ -27,6 +29,8 @@ import logging
 import os
 from pathlib import Path
 import re
+
+from .files import read_folders
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +53,7 @@ class App:
     handover: bool = False
     packages: tuple = ()
     data: tuple = ()
+    folders: tuple = ()
 
 
 def text(value, most):
@@ -98,7 +103,7 @@ def read(file):
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept))
+    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])))
 
 
 def find(places=None):

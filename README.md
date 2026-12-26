@@ -124,6 +124,26 @@ The store asks GitHub for the list after a start and then every six hours, and n
 
 If a new version of Pi Home needs a change in the system, it runs its installer again by itself. That needs a user who may use `sudo` without a password, as the first user of many Raspberry Pis does. Otherwise it asks you to run `sudo pi-home/scripts/install.sh` once.
 
+## Your films, music, pictures and games
+
+![The page for files](docs/screenshots/files.jpg)
+
+Everything goes into the folder `Files` in the home folder, with *Movies*, *Music*, *Pictures* and the folders that your apps ask for. There are two ways to fill it.
+
+**With a phone, or with any browser:** choose *Settings → Files* on the display and scan the code. It opens the page and lets you in. Pick a folder, touch **Choose files**, and take as many as you like. On a computer, open the address below the code, choose *Files*, and drop files and whole folders on the page.
+
+- A film may be as large as you want. If the connection is lost, it goes on by itself where it stopped. If you close the page, choose the same file again within three days, and only the rest is sent.
+- You can start an app meanwhile. The files go on arriving. Only keep the page open and the phone awake.
+- Nothing is overwritten or deleted without a question.
+- 1 GB always stays free, because a Raspberry Pi with a full SD card does not work well.
+- The speed depends on the network. 1 GB takes about a minute with a cable, two to five minutes with Wi-Fi and well over an hour over Bluetooth. That one is good for songs, and not for films.
+
+**As a network drive, for a computer:** turn on *Share files in the network* in *Settings → Files* or on the page. The first time, this gets Samba from Raspberry Pi OS and takes some minutes. The display then shows what to type, for example `\\raspberrypi\Files` in the File Explorer of Windows or `smb://raspberrypi.local/Files` in the Finder of a Mac (press Command and K), with a name and a password that Pi Home has made up. *Help and a new password* tells how it works on a phone. The switch is off until you turn it on, and nothing of it runs while it is off.
+
+**On a USB disk:** if the system mounts one in a place where your user may write, such as `/media/disk`, the folder can move there: `mv ~/Files /media/disk/Files && ln -s /media/disk/Files ~/Files`.
+
+Uninstalling an app or Pi Home never touches these folders.
+
 ## The network
 
 The Raspberry Pi can be in your Wi-Fi and have a hotspot of its own at the same time, with nothing but its built-in radio. *Settings → Network* shows how things are, and changes them.
@@ -168,6 +188,7 @@ An app is a folder in your home folder, in `~/apps` or in `/opt`, with a file `p
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "packages": ["python3-pygame"],
   "data": [".my_app.json", ".local/share/my_app"],
+  "folders": [{"path": "Games/NES", "title": "Nintendo (NES)", "types": [".nes", ".zip"], "about": "Games for the NES"}],
   "handover": true
 }
 ```
@@ -201,6 +222,10 @@ def take_display():
 
 `ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. `bluetooth` is the address for paired devices, or empty. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
 
+**Files of people.** `PI_HOME_FILES` is the folder that people fill with a phone or a computer. `folders` in `pi-home.json` names the ones that your app reads. Pi Home makes them, shows them on its page, and only takes files there whose names end like one of the `types`. A `path` has up to three parts with plain letters, digits and spaces, `title` has up to 40 letters and `about` up to 80. Without `types`, everything is welcome. `Movies`, `Music` and `Pictures` are always there. If two apps name the same folder, it takes what both of them want. An `about` of yours for `Movies`, `Music` or `Pictures` takes the place of the text of Pi Home, so tell there what your app can play. Names that begin with a dot are files that are still arriving, so skip those. The folder may change at any time.
+
+`PI_HOME_FILES_PAGE` is what comes behind an address of the Raspberry Pi to get to that page, such as `:8081/#...`. It works while your app is on, when port 8080 is yours. If there is nothing to play yet, show a code for `http://192.168.1.20` + `PI_HOME_FILES_PAGE`, with an address from `PI_HOME_NETWORK`. Whoever scans it is let in, so do not write it into a log.
+
 ## Working on it
 
 ```bash
@@ -211,4 +236,6 @@ ruff check .
 python scripts/bench_home.py
 ```
 
-It runs in a window on a workstation. The last line measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).
+`python scripts/bench_upload.py` measures how quickly the page for files takes a large file, and how much of the processor that needs.
+
+It runs in a window on a workstation. `bench_home.py` measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).

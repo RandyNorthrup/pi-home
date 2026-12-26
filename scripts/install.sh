@@ -27,9 +27,11 @@ as_user() { sudo -u "$WHO" -H "$@"; }
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home 2>/dev/null || true
   rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
-  rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
   "$FOLDER/scripts/bluetooth.sh" --remove
+  "$FOLDER/scripts/share.sh" --remove
+  "$FOLDER/scripts/eye.sh" --remove
+  rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   for file in cmdline.txt config.txt; do
     if [[ -f "$BOOT/$file.before-pi-home" ]]; then mv "$BOOT/$file.before-pi-home" "$BOOT/$file"; fi
   done
@@ -90,7 +92,7 @@ visudo -cqf "$DRAFT"
 install -m 440 -o root -g root "$DRAFT" "$RIGHTS"
 rm -f "$DRAFT"
 
-echo "[4/7] The network and Bluetooth..."
+echo "[4/7] The network, Bluetooth, files, and seeing the display from elsewhere..."
 install -d -m 755 "$STATE"
 if [[ "${KEEP_NETWORK:-}" == 0 ]]; then
   rm -f "$STATE/keep-network"
@@ -103,6 +105,8 @@ elif ! HOME_USER="$WHO" "$FOLDER/scripts/network.sh"; then
   echo "  The network stays as it was. Everything else works. To try it again: sudo $FOLDER/scripts/network.sh"
 fi
 "$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/share.sh" || echo "  Files cannot be shared in the network. To try it again: sudo $FOLDER/scripts/share.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/eye.sh" || echo "  The display can only be seen in front of it. To try it again: sudo $FOLDER/scripts/eye.sh"
 
 echo "[5/7] The service..."
 sed "s|@USER@|${WHO}|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"

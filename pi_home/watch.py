@@ -38,6 +38,9 @@ PAGES = {
 
 
 class Viewing(Handler):
+    policy = Handler.policy + "; media-src blob:"       # that is how a page gives a video to the player
+    sealed = *Handler.sealed, "/api/return"
+
     def do_GET(self):
         watch, (path, _, words) = self.server.page, self.path.partition("?")
         if not self._host:
@@ -55,7 +58,7 @@ class Viewing(Handler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        if not self._host or self.path not in ("/api/code", "/api/enter", "/api/return", "/api/do"):
+        if not self._host or self.path not in self.sealed:
             self.json({"error": "Use the page"}, 403)
         else:
             super().do_POST()
@@ -86,26 +89,34 @@ class Viewing(Handler):
             self.json({"error": "Use the page"}, 403)
         else:
             try:
-                with watch.eye() as eye:
-                    eye.settimeout(START)
+                eye = watch.eye()
+            except OSError as error:
+                log.warning("the video cannot begin: %s", error)
+                self.json({"error": "There is no video at the moment"}, 503)
+                return
+            with eye:
+                try:
                     facts = self._facts(eye)
+                except (OSError, ValueError) as error:
+                    log.warning("the video cannot begin: %s", error)
+                    self.json({"error": "There is no video at the moment"}, 503)
+                    return
+                try:
                     with watch.looking():
                         self._pass_on(watch, eye, *facts)
-            except (OSError, ValueError) as error:
-                log.info("the video has ended: %s", error)
+                except OSError as error:        # the page is closed, or the network is gone
+                    log.debug("the video has ended: %s", error)
 
-    def _facts(self, eye):
+    @staticmethod
+    def _facts(eye):
         """The line before the video, and what has come with it."""
+        eye.settimeout(START)
         head = b""
-        try:
-            while b"\n" not in head:
-                piece = eye.recv(CHUNK)
-                if not piece or len(head) > CHUNK:
-                    raise ValueError("there is no video")
-                head += piece
-        except (OSError, ValueError):
-            self.json({"error": "There is no video at the moment"}, 503)
-            raise
+        while b"\n" not in head:
+            piece = eye.recv(CHUNK)
+            if not piece or len(head) > CHUNK:
+                raise ValueError("it says nothing")
+            head += piece
         line, _, rest = head.partition(b"\n")
         return json.loads(line), rest
 
@@ -161,6 +172,10 @@ class Watch:
     @property
     def over(self):
         return self._over.is_set()
+
+    def ending(self):
+        """What comes behind the address of this Raspberry Pi in a code for cameras. It lets a phone in without typing."""
+        return f":{self.port}/#{self.door.invite()}"
 
     def eye(self):
         line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

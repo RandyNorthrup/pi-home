@@ -1,0 +1,211 @@
+"""The page that shows the display, over real HTTP, with a stand-in for the video."""
+
+import base64
+from contextlib import closing
+import http.client
+import json
+from pathlib import Path
+import socket
+import time
+
+from nacl.public import Box, PrivateKey, PublicKey
+import pytest
+
+from pi_home import seal, watch as module
+from pi_home.phones import Phones
+from pi_home.settings import Settings
+from pi_home.watch import Watch
+
+OWN = {"Host": "192.168.4.1:8082", "X-Pi-Home": "1"}
+FACTS = b'{"codecs": "avc1.42C028", "width": 1280, "height": 720}\n'
+
+
+class Hands:
+    there = True
+
+    def __init__(self):
+        self.held = []
+
+    def hold(self, words):
+        self.held.append(words)
+        return True
+
+    def close(self):
+        pass
+
+
+@pytest.fixture()
+def watch(tmp_path, monkeypatch):
+    """``watch.lines``: the ends of the service that makes the video, one for each who looks."""
+    here = tmp_path / "eye.sock"
+    here.touch()
+    lines = []
+
+    def eye(self):
+        mine, theirs = socket.socketpair()
+        theirs.sendall(FACTS + b"BEGIN")
+        lines.append(theirs)
+        return mine
+
+    monkeypatch.setattr(Watch, "eye", eye)
+    watch = Watch(Settings(tmp_path / "settings.json"), seal.Door(), phones=Phones(tmp_path / "phones.json"), hands=Hands(), eye=here, port=0, host="127.0.0.1")
+    until = time.monotonic() + 3
+    while not watch.port and time.monotonic() < until:
+        time.sleep(0.01)
+    watch.lines = lines
+    yield watch
+    watch.close()
+    for line in lines:
+        line.close()
+
+
+def ask(watch, method, path, data=None, headers=OWN):
+    with closing(http.client.HTTPConnection("127.0.0.1", watch.port, timeout=5)) as connection:
+        connection.request(method, path, data, headers)
+        answer = connection.getresponse()
+        return answer.status, answer.read(), answer.headers
+
+
+class Phone:
+    """Does what door.js and watch.js do."""
+
+    def __init__(self, watch):
+        self.watch, self.own, self.count = watch, PrivateKey.generate(), 0
+        self.key = base64.b64encode(bytes(self.own.public_key)).decode()
+
+    @property
+    def box(self):
+        return Box(self.own, PublicKey(base64.b64decode(json.loads(ask(self.watch, "GET", "/api/hello")[1])["key"])))
+
+    def seal(self, value):
+        return base64.b64encode(bytes(self.box.encrypt(json.dumps(value).encode()))).decode()
+
+    def _come(self, path, value):
+        status, content, _ = ask(self.watch, "POST", path, json.dumps({"key": self.key, "sealed": self.seal(value)}))
+        self.session, self.count = json.loads(content).get("session"), 0
+        return status
+
+    def enter(self):
+        self.watch.door.show()
+        assert self._come("/api/enter", {"code": self.watch.door.code}) == 200
+        return self
+
+    def back(self):
+        return self._come("/api/return", {"again": True})
+
+    def do(self, what, **words):
+        self.count += 1
+        status, content, _ = ask(self.watch, "POST", "/api/do", json.dumps({"session": self.session, "sealed": self.seal({"count": self.count, "do": what, "with": words})}))
+        if status != 200:
+            return status
+        answer = json.loads(self.box.decrypt(base64.b64decode(json.loads(content)["sealed"])))["value"]
+        return answer.get("value", answer)
+
+
+def look(watch, words):
+    """The connection, and the answer once the video has begun."""
+    connection = http.client.HTTPConnection("127.0.0.1", watch.port, timeout=5)
+    connection.request("GET", f"/live.mp4?{words}", headers=OWN)
+    return connection, connection.getresponse()
+
+
+def wait(what):
+    until = time.monotonic() + 3
+    while not what():
+        assert time.monotonic() < until
+        time.sleep(0.01)
+
+
+def test_the_page_and_its_parts(watch):
+    for path in module.PAGES:
+        code, content, headers = ask(watch, "GET", path)
+        assert code == 200 and len(content) > 300 and headers["X-Content-Type-Options"] == "nosniff"
+    assert "blob:" in ask(watch, "GET", "/")[2]["Content-Security-Policy"], "the player of a browser needs that"
+    assert ask(watch, "GET", "/api/apps")[0] == ask(watch, "GET", "/watch.py")[0] == 404
+    code, _, headers = ask(watch, "GET", "/", headers={"Host": "evil.example"})
+    assert code == 302 and "evil" not in headers["Location"]
+
+
+def test_somebody_with_the_code_sees_the_display(watch):
+    ticket = Phone(watch).enter().do("look")["ticket"]
+    connection, answer = look(watch, f"ticket={ticket}")
+    with closing(connection):
+        assert answer.status == 200 and answer.headers["Content-Type"] == 'video/mp4; codecs="avc1.42C028"'
+        assert answer.read(5) == b"BEGIN"
+        watch.lines[0].sendall(b"PICTURE")
+        assert answer.read(7) == b"PICTURE" and watch.watching == 1
+        assert ask(watch, "GET", f"/live.mp4?ticket={ticket}")[0] == 403, "an address is good for once"
+        watch.lines[0].close()
+        assert answer.read() == b""
+    wait(lambda: not watch.watching)
+
+
+def test_nobody_sees_it_without_the_code(watch):
+    for words in "", "ticket=", "ticket=abc", "key=", "key=abc", "key=%00":
+        assert ask(watch, "GET", f"/live.mp4?{words}")[0] == 403
+    assert Phone(watch)._come("/api/enter", {"code": watch.door.code}) == 403, "the display has not shown one"
+    assert Phone(watch).back() == 403
+    assert ask(watch, "POST", "/api/do", json.dumps({"session": "x", "sealed": "y"}))[0] == 403
+    assert ask(watch, "POST", "/api/code", "{}", {"Host": "192.168.4.1"})[0] == 403, "another website cannot ask"
+    assert ask(watch, "POST", "/api/code", "{}", {**OWN, "Host": "evil.example"})[0] == 403
+    assert not watch.lines, "and the service has not even been started"
+
+
+def test_a_phone_is_remembered_if_it_wants_that(watch):
+    phone = Phone(watch).enter()
+    assert phone.do("look")["known"] is False and phone.do("keep", name="iPhone\n") is True
+    assert watch.phones.names == ("iPhone",)
+    watch.door = seal.Door()        # Pi Home has started again
+    assert phone.do("look") == 403 and phone.back() == 200
+    assert phone.do("look")["known"] is True
+    assert phone.do("forget") is True and phone.back() == 403
+
+
+def test_the_switch_ends_it_for_everybody(watch):
+    phone = Phone(watch).enter()
+    connection, answer = look(watch, f"ticket={phone.do('look')['ticket']}")
+    with closing(connection):
+        assert answer.read(5) == b"BEGIN"
+        watch.settings.watch = "off"
+        watch.lines[0].sendall(b"SECRET")
+        assert len(answer.read()) <= 6, "what was on its way may still arrive"
+    assert "error" in phone.do("look") and "error" in phone.do("hold", down=["a"])
+    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link()}")[0] == 403
+    assert json.loads(ask(watch, "GET", "/api/hello")[1])["on"] is False
+
+
+def test_programs_have_an_address_of_their_own(watch):
+    link = Phone(watch).enter().do("link")
+    connection, answer = look(watch, f"key={link}")
+    with closing(connection):
+        assert answer.read(5) == b"BEGIN"
+    watch.phones.forget()
+    assert ask(watch, "GET", f"/live.mp4?key={link}")[0] == 403
+
+
+def test_the_page_presses_buttons(watch):
+    phone = Phone(watch).enter()
+    assert phone.do("hold", down=["a", "left"]) is True and phone.do("hold", down=[]) is True
+    assert watch.hands.held == [["a", "left"], []]
+    assert "error" in phone.do("hold", down="a") and "error" in phone.do("hold", down=[1]) and "error" in phone.do("nonsense")
+
+
+def test_a_picture_on_the_display_lets_a_phone_in(watch):
+    port, _, code = watch.ending().partition("/#")
+    assert port == f":{watch.port}" and Phone(watch)._come("/api/enter", {"code": code}) == 200
+
+
+def test_it_says_when_there_is_no_video(watch, monkeypatch):
+    def eye(self):
+        raise ConnectionRefusedError
+    monkeypatch.setattr(Watch, "eye", eye)
+    code, content, _ = ask(watch, "GET", f"/live.mp4?ticket={Phone(watch).enter().do('look')['ticket']}")
+    assert code == 503 and b"no video" in content
+
+
+def test_without_the_service_there_is_no_page_about_it(tmp_path):
+    watch = Watch(Settings(tmp_path / "s.json"), seal.Door(), phones=Phones(tmp_path / "p.json"), hands=Hands(), eye=Path(tmp_path / "nothing"), port=0, host="127.0.0.1")
+    assert not watch.there and not watch.on
+    watch.close()
+
+

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Files</title>
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/files.css">
+</head>
+<body class="net files">
+  <header><h1>Files</h1><p id="space">for the Raspberry Pi</p></header>
+  <div id="sending" hidden>
+    <p><b id="sending-what"></b> <span id="sending-how"></span></p>
+    <progress id="sending-bar" max="1"></progress>
+    <p id="sending-note"></p>
+    <button type="button" class="plain" id="sending-stop">Stop</button>
+  </div>
+  <div id="result" role="status" hidden>
+    <p id="result-text"></p>
+    <ul id="result-list"></ul>
+    <button type="button" class="plain" id="result-ok">OK</button>
+  </div>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <p class="hint" id="covered" hidden></p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="folders" hidden>
+      <p class="hint" id="playing" hidden></p>
+      <div id="folder-list"></div>
+      <h2>From a computer</h2>
+      <button type="button" class="row" id="share-open"><b>Share files in the network</b><span id="share-short"></span></button>
+    </section>
+
+    <section id="folder" hidden>
+      <nav id="path"></nav>
+      <h2 id="folder-title"></h2>
+      <p id="folder-about"></p>
+      <p id="folder-kinds"></p>
+      <label class="go" id="pick"><span>Choose files</span><input type="file" id="files" multiple></label>
+      <p id="drop">or drop files and folders anywhere on this page</p>
+      <p class="error" id="folder-error" role="alert"></p>
+      <div id="list"></div>
+      <p id="list-note"></p>
+      <button type="button" class="plain" id="folder-back">Back</button>
+    </section>
+
+    <section id="share" hidden>
+      <h2>Share files in the network</h2>
+      <p>A computer can then copy files here as to another disk, also many and large ones, and also while an app is on.</p>
+      <label class="check switch"><input type="checkbox" id="share-on"> <span id="share-state"></span></label>
+      <p class="error" id="share-note" role="alert"></p>
+      <div id="share-how" hidden>
+        <dl>
+          <dt>Windows</dt><dd id="share-windows"></dd>
+          <dt>Mac, phone, tablet</dt><dd id="share-others"></dd>
+          <dt>Name</dt><dd id="share-user"></dd>
+          <dt>Password</dt><dd id="share-password"></dd>
+        </dl>
+        <ul>
+          <li><b>Windows:</b> open File Explorer and type it into the line at the top.</li>
+          <li><b>Mac:</b> in the Finder, press Command and K.</li>
+          <li><b>iPhone and iPad:</b> open the app Files, touch the three dots, then <i>Connect to Server</i>.</li>
+          <li><b>Android:</b> use an app for files that can open network drives.</li>
+        </ul>
+        <div id="share-near"><p>If the name is not found, use the address:</p><p id="share-addresses"></p></div>
+        <button type="button" class="plain" id="share-renew">Make a new password</button>
+      </div>
+      <button type="button" class="plain" id="share-back">Back</button>
+    </section>
+
+    <section id="sure" hidden>
+      <h2 id="sure-title"></h2>
+      <p id="sure-text"></p>
+      <ul id="sure-list"></ul>
+      <div id="sure-choices"></div>
+    </section>
+  </main>
+  <footer><a href="/home">All apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/files.js"></script>
+</body>
+</html>
