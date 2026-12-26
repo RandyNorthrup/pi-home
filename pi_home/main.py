@@ -90,7 +90,7 @@ class Home:
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
         changes = self.store.now.changes
-        page = Page(apps, self._want, self.port, net=self.net, door=self.door, store=self.store)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store)
         screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
@@ -236,7 +236,7 @@ class Home:
 
 
 def open_door():
-    """What lets a phone change the network and get apps. Without its package, that is only possible at the TV."""
+    """What lets a phone change the network, pair controllers and get apps. Without its package, that is only possible at the TV."""
     try:
         from .seal import Door
     except ImportError as error:

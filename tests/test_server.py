@@ -1,6 +1,7 @@
 """The page for phones, over real HTTP."""
 
 import base64
+from dataclasses import replace
 import http.client
 from io import BytesIO
 import json
@@ -12,7 +13,8 @@ from nacl.public import Box, PrivateKey, PublicKey
 from PIL import Image
 import pytest
 
-from pi_home import apps, network, seal, server
+from pi_home import apps, bluetooth, network, seal, server
+from pi_home.bluetooth import Device
 from pi_home.nm import Place
 from pi_home.server import Page
 
@@ -205,6 +207,114 @@ def test_guessing_the_code(able, monkeypatch):
     assert phone.do("state") == 403, "after an hour it needs a new code"
 
 
+# -- Bluetooth ------------------------------------------------------------------------------------
+PAD, KEYS = Device("AA", "Pad", "pad"), Device("BB", "Keyboard", "keyboard", paired=True, connected=True, battery=70)
+
+
+class Radio:
+    """Knows two devices, and remembers what it was asked for."""
+
+    def __init__(self):
+        self.asked, self.now = [], bluetooth.Now(there=True, name="Pi", devices=(KEYS, PAD))
+
+    def change(self, **facts):
+        self.now = replace(self.now, **facts)
+
+    def pair(self, address):
+        self.asked.append(("pair", address))
+        self.change(busy="Pairing Pad")
+
+    def __getattr__(self, name):
+        if name.startswith("_") or not hasattr(bluetooth.Bluetooth, name):
+            raise AttributeError(name)
+        return lambda *words: self.asked.append((name, *words))
+
+
+@pytest.fixture()
+def near(page):
+    """A page of somebody who knows the code, where there is only Bluetooth."""
+    page.radio, page.door = Radio(), seal.Door()
+    page.door.show()
+    phone = Phone(page)
+    phone.enter(page.door.code)
+    phone.radio = page.radio
+    return phone
+
+
+def test_bluetooth_on_a_phone(page, near):
+    state = json.loads(page.ask("GET", "/api/apps")[1])
+    assert state["bluetooth"] and not state["network"] and not state["store"]
+    state = near.do("devices")["value"]
+    assert state["devices"] == [
+        {"id": "BB", "name": "Keyboard", "kind": "Keyboard", "paired": True, "connected": True, "battery": 70},
+        {"id": "AA", "name": "Pad", "kind": "Controller", "paired": False, "connected": False, "battery": None}]
+    near.do("disconnect", id="BB")
+    near.do("connect", id="BB")
+    near.do("unpair", id="BB")
+    near.do("cancel")
+    assert near.radio.asked == [("disconnect", "BB"), ("connect", "BB"), ("forget", "BB"), ("cancel",)]
+
+
+def test_it_only_searches_while_a_page_says_that_somebody_looks(near):
+    near.do("devices")
+    near.do("devices", find="yes")
+    near.do("devices", find=False)
+    assert not near.radio.asked, "an open page alone does not search: Wi-Fi and Bluetooth share an antenna"
+    near.do("devices", find=True)
+    assert near.radio.asked == [("look",)]
+
+
+def test_pairing_with_a_phone(near):
+    assert near.do("pair", id="AA", find=False)["value"]["busy"] == "Pairing Pad"
+    near.do("devices")
+    assert near.radio.asked == [("pair", "AA"), ("look",), ("look",)], "somebody has to be there for the questions of BlueZ"
+    for what in "pair", "connect", "disconnect", "unpair":
+        assert "one thing at a time" in near.do(what, id="AA" if what == "pair" else "BB")["error"]
+    near.radio.change(question="012345")
+    assert near.do("devices")["value"]["question"] == "012345"
+    for wrong in {}, {"code": "999999", "yes": True}:
+        assert "error" in near.do("answer", **wrong)
+    near.radio.asked.clear()
+    near.do("answer", code="012345", yes=True)
+    near.do("answer", code="012345", yes="yes")
+    assert [asked for asked in near.radio.asked if asked[0] == "answer"] == [("answer", True), ("answer", False)]
+    near.radio.change(question="", typing="4711", busy="", note="Pad is paired.")
+    state = near.do("devices")["value"]
+    assert (state["typing"], state["note"], state["good"]) == ("4711", "Pad is paired.", True)
+
+
+@pytest.mark.parametrize("what, words", [
+    ("pair", {}), ("pair", {"id": "CC"}), ("pair", {"id": ["AA"]}), ("pair", {"id": "BB"}), ("connect", {"id": "AA"}), ("disconnect", {"id": "AA"}), ("unpair", {"id": "AA"}), ("unpair", {"id": 5}),
+    ("answer", {"code": "", "yes": True}), ("show", {}), ("forget", {"id": "BB"}), ("state", {}), ("get", {"ids": ["arcade"]}),
+])
+def test_what_bluetooth_refuses(near, what, words):
+    assert "error" in near.do(what, **words) and not near.radio.asked
+
+
+def test_bluetooth_needs_the_code(page, near):
+    stranger = Phone(page)
+    for what in server.NEAR:
+        assert stranger.do(what, id="AA", find=True) == 403
+        assert page.ask("POST", "/api/do", {"do": what, "with": {"id": "AA", "find": True}})[0] == 403
+        assert page.ask("POST", "/api/do", {"session": near.session, "do": what, "with": {"id": "AA"}})[0] == 403, "a session alone is not enough: the message has to be sealed"
+        assert page.ask("POST", f"/api/{what}", {"id": "AA"})[0] == 400 and page.ask("GET", f"/api/{what}")[0] == 404
+    near.do("devices")
+    headers = {"Host": "192.168.4.1", "Origin": "http://evil.example"}
+    near.count += 1
+    message = {"session": near.session, "sealed": near.seal({"count": near.count, "do": "pair", "with": {"id": "AA"}})}
+    assert page.ask("POST", "/api/do", message, headers)[0] == 403, "another website cannot do it either"
+    assert not near.radio.asked and page.ask("POST", "/api/do", message)[0] == 200
+    assert page.ask("POST", "/api/do", message)[0] == 403 and near.radio.asked == [("pair", "AA"), ("look",)], "nobody can send the same again"
+
+
+def test_without_bluetooth_there_is_no_page_for_it(page, able):
+    assert json.loads(page.ask("GET", "/api/apps")[1])["bluetooth"] is False
+    able.door.show()
+    phone = Phone(able)
+    phone.enter(able.door.code)
+    assert "no Bluetooth" in phone.do("devices")["error"]
+
+
 # -- the store ------------------------------------------------------------------------------------
 @pytest.fixture()
 def shop(page, tmp_path):
@@ -259,7 +369,6 @@ def test_the_store_needs_the_code(page, shop):
 
 
 def test_an_app_that_is_being_updated_does_not_start(page, shop):
-    from dataclasses import replace
     page.store.now = replace(page.store.now, waiting=("arcade",))
     assert page.ask("POST", "/api/start", {"id": "arcade"})[0] == 400 and page.ask("POST", "/api/start", {"id": "studio"})[0] == 200
     assert not page.wanted[1:] and page.wanted[0].id == "studio"

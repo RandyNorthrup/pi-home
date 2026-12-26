@@ -1,0 +1,123 @@
+"use strict";
+
+/* A very small stand-in for a browser, for test_pages.py: node browser.js WEB PAGE.
+   It has a clock of its own, so minutes take no time. It runs a scene for the page and
+   writes down when the page has asked the Raspberry Pi for something, as JSON. */
+
+const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+const [, , web, page] = process.argv;
+
+/* ---------- the clock ---------- */
+let now = 1e12, timers = [], number = 0;
+const later = (work, wait, again) => { timers.push({ id: number += 1, at: now + wait, work, again: again ? wait : 0 }); return number; };
+const stop = (id) => { timers = timers.filter((timer) => timer.id !== id); };
+const settle = async () => { for (let turn = 0; turn < 50; turn += 1) await Promise.resolve(); };
+async function pass(seconds) {
+  const end = now + seconds * 1000;
+  for (;;) {
+    const next = timers.filter((timer) => timer.at <= end).sort((a, b) => a.at - b.at)[0];
+    if (!next) break;
+    now = Math.max(now, next.at);
+    if (next.again) next.at += next.again; else stop(next.id);
+    next.work();
+    await settle();
+  }
+  now = end;
+}
+
+/* ---------- the page ---------- */
+const parts = {}, listeners = [];
+function part(id = "") {
+  const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false };
+  its.replaceChildren = (...children) => { its.children = children; };
+  its.append = (...children) => { its.children.push(...children); };
+  its.querySelector = () => part();
+  its.querySelectorAll = () => [];
+  its.classList = { add() {}, toggle() {} };
+  its.focus = () => {};
+  return its;
+}
+const html = fs.readFileSync(path.join(web, `${page}.html`), "utf8");
+const sections = [...html.matchAll(/<section id="(\w+)"/g)].map((found) => found[1]);
+for (const [, , id, more] of html.matchAll(/<(\w+)[^>]*?\sid="([\w-]+)"([^>]*)>/g)) parts[id] = Object.assign(part(id), { hidden: /\shidden/.test(more) });
+const document = {
+  hidden: false, createElement: () => part(), getElementById: (id) => parts[id] || null, querySelector: () => part(),
+  querySelectorAll: (which) => (which === "main > section" ? sections.map((id) => parts[id]) : []),
+  addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); },
+};
+const see = async (seen) => { document.hidden = !seen; for (const work of listeners) work(); await settle(); };
+
+/* ---------- the Raspberry Pi ---------- */
+const pi = { nacl: null, asked: [], state: null };
+const answer = (value) => ({ ok: true, status: 200, json: async () => value });
+const text = (bytes) => Buffer.from(bytes).toString("base64");
+async function fetch(address, options = {}) {
+  const asked = { at: Math.round((now - 1e12) / 100) / 10, address };
+  pi.asked.push(asked);
+  if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false });
+  if (address !== "/api/do") return answer({});
+  const bytes = Buffer.from(JSON.parse(options.body).sealed, "base64"), box = pi.nacl.box;
+  const message = JSON.parse(Buffer.from(box.open.after(new Uint8Array(bytes.subarray(24)), new Uint8Array(bytes.subarray(0, 24)), shared)).toString());
+  Object.assign(asked, { what: message.do, with: message.with });
+  const nonce = new Uint8Array(24);
+  const sealed = box.after(new Uint8Array(Buffer.from(JSON.stringify({ to: message.count, value: { value: pi.state } }))), nonce, shared);
+  return answer({ sealed: text(Buffer.concat([nonce, sealed])) });
+}
+
+const shared = new Uint8Array(32).fill(7);
+const kept = { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
+class Clock extends Date { static now() { return now; } }
+const world = vm.createContext({
+  document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console, Date: Clock, Image: function () { return part(); },
+  setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
+  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {} }, scrollTo() {},
+});
+world.self = world;
+
+/* ---------- what somebody does ---------- */
+const DEVICE = { id: "AA", name: "Pad", kind: "Controller", paired: false, connected: false, battery: null };
+const calm = { busy: "", note: "", good: true, question: "", typing: "", devices: [DEVICE] };
+const click = async (id) => { parts[id].onclick(); await settle(); };
+const scenes = {
+  async index() { await pass(10); await see(false); await pass(600); await see(true); },
+  async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async store() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async bluetooth() {
+    await pass(9);
+    await click("find");
+    await pass(21);
+    await see(false);
+    await pass(30);
+    await see(true);
+    await pass(200);
+    pi.state = { ...calm, busy: "Pairing Pad" };
+    await parts.found.children[0].onclick();
+    await click("find");
+    await pass(5);
+    pi.state = { ...calm, note: "Pad is connected.", devices: [{ ...DEVICE, paired: true, connected: true, battery: 80 }] };
+    await pass(5);
+    said.push(parts.say.textContent, parts.find.textContent, parts.paired.children.length, parts.found.children.length);
+    await parts.paired.children[0].onclick();
+    await click("forget");
+    said.push(pi.asked.filter((asked) => asked.what === "unpair").length, parts.sure.hidden);
+    pi.state = { ...calm, devices: pi.state.devices };
+    await click("sure-go");
+    said.push(parts.say.textContent, parts.near.hidden);
+    await pass(40);
+    said.push(parts.say.textContent);
+  },
+};
+const said = [];
+pi.state = {
+  bluetooth: calm, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
+  network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
+}[page];
+(async () => {
+  for (const [, script] of html.matchAll(/<script src="\/(\w+\.js)">/g)) {
+    vm.runInContext(fs.readFileSync(path.join(web, script), "utf8"), world, { filename: script });
+    if (script === "nacl.js") pi.nacl = vm.runInContext("nacl", world);
+  }
+  await settle();
+  await scenes[page]();
+  console.log(JSON.stringify({ asked: pi.asked, said }));
+})().catch((error) => { console.error(error); process.exit(1); });
