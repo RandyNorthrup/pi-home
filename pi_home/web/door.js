@@ -73,6 +73,15 @@ async function stillHere() {
   return answer.json();
 }
 
+/** Do this again and again, but only while somebody sees the page: a phone in a pocket asks for nothing. ``pause`` tells for how many milliseconds to wait after each time. */
+function keep(work, pause) {
+  let timer = 0;
+  const later = () => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(turn, pause()); };
+  const turn = () => work().then(later, later);
+  document.addEventListener("visibilitychange", () => { clearTimeout(timer); if (!document.hidden) turn(); });
+  later();
+}
+
 /* ---------- the parts of a page ---------- */
 function open(name) {
   for (const part of document.querySelectorAll("main > section")) part.hidden = part.id !== name;

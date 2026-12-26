@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Bluetooth</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body class="net">
+  <header><h1>Bluetooth</h1><p>Controllers, keyboards and mice of the Raspberry Pi</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="near" hidden>
+      <p id="say" role="status"></p>
+      <div id="question" role="alert" hidden>
+        <p class="hint">Does the other device show the same code?</p>
+        <p class="digits" id="question-code"></p>
+        <button type="button" class="go" id="yes">Yes, pair them</button>
+        <button type="button" class="plain" id="no">No</button>
+      </div>
+      <div id="typing" role="alert" hidden>
+        <p class="hint">Type this on the new keyboard, and press Enter there.</p>
+        <p class="digits" id="typing-code"></p>
+      </div>
+      <button type="button" class="plain" id="cancel" hidden>Stop</button>
+
+      <h2>Paired</h2>
+      <p id="none">Nothing yet.</p>
+      <div id="paired"></div>
+
+      <h2>New devices</h2>
+      <p id="look-note"></p>
+      <div id="found"></div>
+      <button type="button" class="go" id="find">Find devices</button>
+
+      <h2>How to pair a controller</h2>
+      <ol class="steps">
+        <li>Choose <b>Find devices</b>.</li>
+        <li>Hold the button for pairing:
+          <ul>
+            <li><b>Xbox:</b> the small button at the top, until the logo blinks fast.</li>
+            <li><b>PlayStation:</b> Share (or Create) and PS together, until the light blinks.</li>
+            <li><b>Switch:</b> the small round button, until the lights run.</li>
+          </ul>
+        </li>
+        <li>Choose the controller in the list of new devices. When it is done, its light stays on.</li>
+      </ol>
+    </section>
+
+    <section id="one" hidden>
+      <h2 id="name"></h2>
+      <p id="facts"></p>
+      <p class="hint" id="itself" hidden>It connects by itself as soon as somebody switches it on.</p>
+      <button type="button" class="go" id="connect"></button>
+      <button type="button" class="plain" id="forget">Forget it</button>
+      <button type="button" class="plain" id="back">Back</button>
+    </section>
+
+    <section id="sure" hidden>
+      <h2 id="sure-title"></h2>
+      <p class="hint">It then has to be paired again before anybody can use it here.</p>
+      <button type="button" class="go" id="sure-go">Forget it</button>
+      <button type="button" class="plain" id="sure-no">Back</button>
+    </section>
+  </main>
+  <footer><a href="/">Back to the apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/bluetooth.js"></script>
+</body>
+</html>
