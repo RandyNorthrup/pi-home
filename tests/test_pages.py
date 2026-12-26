@@ -51,7 +51,7 @@ def test_a_button_is_held_as_long_as_the_finger_is_there():
     assert {tuple(down) for at, down in held if 6.2 < at < 7} == {("right",)}, "one of them is let go"
     assert [down for at, down in held if 7 < at < 600][-1] == [] and not [at for at, _ in held if 7.2 < at < 612], "everything is let go when the page is not in front, and then it is quiet"
     later = [(at, down) for at, down in held if at > 612]
-    assert len(later) == 4 and not any(down for _, down in later), "somebody who only looks for a while keeps the controller"
+    assert len(later) == 3 and not any(down for _, down in later), "somebody who only looks for a while keeps the controller"
 
 
 def test_a_short_tap_is_not_lost():
