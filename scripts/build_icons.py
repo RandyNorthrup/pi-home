@@ -58,12 +58,13 @@ def bluetooth(pen):
         pen.ellipse((x - 5, y - 5, x + 5, y + 5), fill=255)
 
 
-def hotspot(pen):
-    pen.ellipse((52, 40, 76, 64), fill=255)
-    pen.polygon([(60, 60), (68, 60), (76, 112), (52, 112)], fill=255)
-    for radius in (30, 50):
-        for start in (-48, 132):
-            pen.arc((64 - radius, 52 - radius, 64 + radius, 52 + radius), start, start + 96, width=10, fill=255)
+def link(pen):
+    """Two rings that hold each other, for the hotspot and its phones."""
+    pen.rounded_rectangle((6, 42, 76, 86), 22, outline=255, width=11)
+    pen.rounded_rectangle((52, 42, 122, 86), 22, outline=0, width=21)
+    pen.rounded_rectangle((52, 42, 122, 86), 22, outline=255, width=11)
+    pen.rectangle((58, 75, 72, 90), fill=0)
+    pen.rounded_rectangle((44, 75, 70, 86), 4, fill=255)
 
 
 def cable(pen):
@@ -144,7 +145,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, hotspot, cable, keyboard, mouse, sound, computer)
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

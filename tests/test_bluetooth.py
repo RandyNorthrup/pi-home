@@ -97,13 +97,15 @@ class Bluez:
 
 
 @pytest.fixture()
-def bluez(monkeypatch):
+def bluez(monkeypatch, tmp_path):
     bluez = Bluez()
+    monkeypatch.setattr(bluetooth, "INPUTS", tmp_path / "devices")
     monkeypatch.setattr(bluetooth, "ask", bluez.ask)
     monkeypatch.setattr(bluetooth, "objects", lambda: bluez.known)
     monkeypatch.setattr(bluetooth, "begin", bluez.begin)
     monkeypatch.setattr(bluetooth, "helper", bluez.helper)
     monkeypatch.setattr(bluetooth.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(bluetooth.nm, "switch_bluetooth", lambda on: bluez.changed.append(("network", on)))
     yield bluez
     if bluez.output:
         bluez.output.close()
@@ -138,6 +140,7 @@ def test_it_searches_only_while_somebody_looks(radio, bluez):
     assert radio.now.there and radio.now.name == "Pi" and not radio.now.searching and not bluez.helpers
     bluez.add(PAD, "Xbox Wireless Controller", "input-gaming")
     bluez.add(PHONE)
+    bluez.add(KEYS, "6ED57671D7E0")
     later(radio)
     assert bluez.known[RADIO][ADAPTER]["Powered"], "it is switched on for that"
     assert radio.now.searching and bluez.lines == ["default-agent", "scan on"]
@@ -170,8 +173,13 @@ def test_pairing_trusts_and_connects(radio, bluez):
     later(radio)
     assert bluez.changed == ["Pair", ("Trusted", "true"), "Connect"] and bluez.lines[-2:] == ["scan off", "scan on"], "the search pauses for it"
     assert (radio.now.note, radio.now.good, radio.now.busy) == ("Pad is connected.", True, "") and radio.now.devices[0].connected
+    bluetooth.INPUTS.write_text('I: Bus=0003 Vendor=045e\nN: Name="Controller"\nH: Handlers=kbd event4 js1\n')
+    radio.pair(PAD)
+    later(radio)
+    assert radio.now.note == "Pad is connected. Now unplug its cable.", "or else it goes back and forth between the two"
     radio.disconnect(PAD)
     later(radio)
+    assert radio.now.note == "Pad is not connected any more." and ("Powered", "false") not in bluez.changed
     radio.connect(PAD)
     later(radio)
     assert radio.now.note == "Pad is connected."
@@ -200,6 +208,42 @@ def test_a_controller_that_is_paired_but_does_not_connect(radio, bluez):
     radio.connect(PAD)
     later(radio)
     assert "does not answer" in radio.now.note and not radio.now.good
+
+
+def test_a_connection_that_is_long_gone(radio, bluez):
+    bluez.add(PAD, "Pad", "input-gaming", Paired=True, Connected=True)
+    later(radio)
+    bluez.wrong["Disconnect"] = "Call failed: Not Connected"
+    radio.disconnect(PAD)
+    later(radio)
+    assert [change for change in bluez.changed if change[0] in ("Powered", "network")][-4:] == [("network", False), ("Powered", "false"), ("Powered", "true"), ("network", True)]
+
+
+def arrive(number, address=PAD):
+    bluetooth.INPUTS.write_text(f'I: Bus=0005 Vendor=045e\nN: Name="Pad"\nS: Sysfs=/devices/virtual/misc/uhid/0005:045E:0B13.0004/input/input{number}\nU: Uniq={address.lower()}\n'
+                                'H: Handlers=kbd event1 js0\n')
+
+
+def test_a_controller_that_has_forgotten_its_key_is_paired_again(radio, bluez, monkeypatch):
+    """Its button for pairing does that. It then comes and goes all the time."""
+    bluez.add(PAD, "Pad", "input-gaming", Paired=True)
+    bluez.add(KEYS, "Keyboard", "input-keyboard", Paired=True)
+    radio.step()
+    for number in 5, 5, 9:
+        arrive(number)
+        later(radio, 5, look=False)
+    assert "Pair" not in bluez.changed, "coming back now and then is fine"
+    monkeypatch.setattr(bluetooth.time, "sleep", lambda _seconds: PAD in str(bluez.lines) or bluez.add(PAD, "Pad", "input-gaming"))
+    for number in 12, 15, 17, 21:
+        arrive(number)
+        later(radio, 1, look=False)
+    assert [change for change in bluez.changed if change in ("Pair", "Connect")] == ["Pair", "Connect"]
+    assert radio.now.note == "Pad is connected." and not radio.now.busy
+    bluez.changed.clear()
+    for number in 30, 31, 32, 33, 34:
+        arrive(number, KEYS)
+        later(radio, 1, look=False)
+    assert "Pair" not in bluez.changed and "pair it again" in radio.now.note and bluez.path(KEYS) not in bluez.known, "somebody has to want a keyboard"
 
 
 def test_somebody_does_not_want_to_wait(radio, bluez):
@@ -261,14 +305,24 @@ def test_no_radio(radio, bluez):
     assert not radio.now.good and not radio.now.visible
 
 
+SAYS = ('a{oa{sa{sv}}} 3 "/org/bluez" 1 "org.bluez.AgentManager1" 0 '
+        '"/org/bluez/hci0" 1 "org.bluez.Adapter1" 4 "Alias" s "The \\"Pi\\"" "Powered" b true "DiscoverableTimeout" u 150 "UUIDs" as 2 "0000110e" "0000110a" '
+        '"/org/bluez/hci0/dev_1" 1 "org.bluez.Device1" 5 "Name" s "Caf\\xc3\\xa9 pad\\\\" "RSSI" n -61 "ManufacturerData" a{qv} 2 76 ay 2 16 5 6 ay 0 '
+        '"ServiceData" a{sv} 0 "Connected" b false\n')
+
+
 def test_the_programs_are_asked(monkeypatch):
     calls = []
 
     def run(words, **_):
         calls.append(words)
-        return SimpleNamespace(returncode=0, stdout='{"type":"a{oa{sa{sv}}}","data":[{"/org/bluez/hci0":{"org.bluez.Adapter1":{"Alias":{"type":"s","data":"Pi"}}}}]}', stderr="")
+        return SimpleNamespace(returncode=0, stdout=SAYS, stderr="")
 
     monkeypatch.setattr(bluetooth.subprocess, "run", run)
-    assert bluetooth.objects() == {RADIO: {ADAPTER: {"Alias": "Pi"}}} and calls[0][0] == "busctl"
+    known = bluetooth.objects()
+    assert calls[0][0] == "busctl" and known["/org/bluez"] == {"org.bluez.AgentManager1": {}}
+    assert known[RADIO] == {ADAPTER: {"Alias": 'The "Pi"', "Powered": True, "DiscoverableTimeout": 150, "UUIDs": ["0000110e", "0000110a"]}}
+    assert known[f"{RADIO}/dev_1"][DEVICE] == {"Name": "Caf\u00e9 pad\\", "RSSI": -61, "ManufacturerData": {76: [16, 5], 6: []}, "ServiceData": {}, "Connected": False}
+    assert bluetooth.read("") == [] and bluetooth.read('s(sb)d "a" "b" true 1.5\n') == ["a", ("b", True), 1.5]
     monkeypatch.setattr(bluetooth.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=1, stdout="", stderr="Call failed"))
     assert bluetooth.objects() == {} and bluetooth.ask("x") is None

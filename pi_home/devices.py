@@ -126,6 +126,8 @@ class Devices:
     # -- phones ------------------------------------------------------------------------------------
     def _phone(self):
         """A phone does the pairing itself, so it has to find the Raspberry Pi."""
+        if self.now.busy:
+            return True
         radio, before = self.screen.radio, {device.address for device in self.now.devices if device.paired}
 
         def stop():

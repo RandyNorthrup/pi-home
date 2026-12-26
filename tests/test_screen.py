@@ -113,6 +113,13 @@ def test_a_controller(show, monkeypatch):
     run(screen, 0.75)
     assert screen.at >= 3, "holding it repeats"
     run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    run(screen, 6.2)
+    screen.at = 1
+    run(screen, 0.5)
+    assert screen.at == 1, "a controller that has gone while a button was down does not press it forever"
+    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    screen.at = 4
     at = screen.at
     pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = -30000
     run(screen, 0.1)
@@ -486,24 +493,20 @@ def test_the_codes_follow_the_network(show):
 
 
 # -- the icons in the corner --------------------------------------------------------------------
-def spot(screen, name):
-    """The part of the picture with an icon."""
-    x = round(next(middle for mark, middle in screen.corner.places() if mark[0] == name))
-    return look(screen)[36:80, x - 22:x + 22].min(2)
-
-
 def test_the_icon_of_the_wifi_shows_how_strong_it_is_and_opens_the_list(show):
     net = Net(hotspot=False)
     screen = show(net=net)
     screen.known_time = lambda: None
     dark = []
     net.change(wifi="Home", wifi_address="192.168.1.20")
-    for signal in 5, 30, 50, 90:
+    for signal, color in ((5, (208, 40, 36)), (40, (214, 96, 0)), (60, (184, 134, 0)), (90, (0, 142, 84))):
         net.change(signal=signal)
-        dark.append(int((spot(screen, "wifi") < 80).sum()))
-    assert dark == sorted(set(dark)) and dark[0] > 5, "one arc more each time"
+        x = round(screen.corner.places()[-1][1])
+        dark.append(int((np.abs(look(screen)[36:80, x - 22:x + 22] - color).max(2) < 12).sum()))
+    assert dark == sorted(set(dark)) and dark[0] > 5, "one arc more each time, in the color for it"
+    net.change(level=-55)
     press(screen, "UP")
-    assert screen.row == -1 and screen.corner.mark[1] == "Wi-Fi: Home, strong" and look(screen)[114, 1100:1220].std() > 5
+    assert screen.row == -1 and screen.corner.mark[1] == "Wi-Fi: Home, strong (\N{MINUS SIGN}55 dBm)" and look(screen)[114, 1100:1220].std() > 5
     press(screen, "RETURN")
     assert screen.panel.title == "Choose a Wi-Fi"
     go(screen, "Caf\u00e9")
@@ -527,18 +530,23 @@ def test_the_icon_of_the_wifi_shows_how_strong_it_is_and_opens_the_list(show):
     assert screen.panel is None and screen.row == 0
 
 
-def test_all_icons_and_the_mouse(show):
+def test_all_icons_and_the_mouse_can_choose_them(show):
     net = Net(cable="on", cable_address="192.168.1.9", guests=2)
     screen = show(net=net, radio=Radio(Device("AA", "Xbox Wireless Controller", "pad", paired=True, connected=True)))
     assert [(name, said) for name, said, _ in screen.corner.marks()] == [
-        ("hotspot", "Hotspot: Pi Home, 2 phones in it"), ("cable", "Cable: 192.168.1.9"), ("bluetooth", "Bluetooth: Xbox Wireless Controller"), ("wifi", "Wi-Fi: not connected")]
-    press(screen, "UP", "LEFT")
-    assert screen.corner.chosen == "bluetooth"
-    press(screen, *["LEFT"] * 5)
+        ("hotspot", "Hotspot Pi Home: 2 phones connected"), ("bluetooth", "Bluetooth: Xbox Wireless Controller"), ("network", "Cable: 192.168.1.9")]
+    press(screen, "UP", *["LEFT"] * 3)
     assert screen.corner.chosen == "hotspot"
+    x = round(screen.corner.places()[0][1])
+    green = (np.abs(look(screen)[36:80, x - 22:x + 22] - (0, 142, 84)).max(2) < 12).sum()
+    net.change(cable="off", guests=0)
+    waiting = (np.abs(look(screen)[36:80, x - 22:x + 22] - (0, 142, 84)).max(2) < 12).sum()
+    assert green > 100 > 5 > waiting and screen.corner.mark[1] == "Hotspot Pi Home: ready, no phone connected", "it shows whether a phone is there"
     net.change(hotspot=False)
     look(screen)
-    assert screen.corner.mark[0] == "wifi", "that icon has gone"
+    assert screen.corner.mark[:2] == ("network", "Wi-Fi: not connected"), "without a hotspot there is no icon for it"
+    press(screen, "RIGHT", "RIGHT")
+    assert screen.corner.chosen == "network"
     x = round(next(middle for mark, middle in screen.corner.places() if mark[0] == "bluetooth"))
     run(screen, 0.05, SimpleNamespace(type=pygame.MOUSEMOTION, pos=(x, 58)), SimpleNamespace(type=pygame.MOUSEBUTTONDOWN, pos=(x, 58), button=1))
     assert screen.panel.title == "Bluetooth"

@@ -13,7 +13,6 @@ All changes happen in one thread. Others read ``now`` and call the first few met
 
 from collections import deque
 from dataclasses import dataclass
-import json
 import logging
 from pathlib import Path
 import re
@@ -22,24 +21,32 @@ import subprocess
 import threading
 import time
 
+from . import nm
+
 log = logging.getLogger(__name__)
 
 SERVICE, ADAPTER, DEVICE, BATTERY = "org.bluez", "org.bluez.Adapter1", "org.bluez.Device1", "org.bluez.Battery1"
 BUSCTL, HELPER = "busctl", "bluetoothctl"
-RADIOS = Path("/sys/class/bluetooth")
+RADIOS, INPUTS = Path("/sys/class/bluetooth"), Path("/proc/bus/input/devices")
 VISIBLE = 120.0         # seconds in which a phone can find the Raspberry Pi
 STAYS = 3.0             # seconds that the search goes on after somebody has last looked at the list
 EAGER, CALM = 1.0, 5.0  # seconds between two looks at the devices, while somebody reads the list and otherwise
 PAIRING, JOINING = 45, 20   # seconds that these may take
+LOOPS, WITHIN = 4, 12.0     # so many new connections in so many seconds: the device has another key than the Raspberry Pi
+APPEARS = 15                # seconds that such a device gets to be found again
 KINDS = {"input-gaming": "pad", "input-keyboard": "keyboard", "input-mouse": "mouse", "input-tablet": "mouse", "phone": "phone", "computer": "computer"}
 ORDER = "pad", "keyboard", "mouse", "phone", "sound", "computer", ""
 PAD = re.compile(r"controller|gamepad|joy-?con|joystick|dualsense|dualshock|xbox|8bitdo|stadia|\bpad\b", re.IGNORECASE)
+NUMBER = re.compile(r"(?:[0-9A-F]{2}[:-]?){6}", re.IGNORECASE)      # some say their address instead of a name
 COLORS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02]")
 ASKS = re.compile(r"Confirm passkey (\d+) \(yes/no\):")
 ALLOWS = re.compile(r"(?:Accept pairing|Authorize service \S+) \(yes/no\):")
 WANTS = re.compile(r"Enter (?:PIN code|passkey \([^)]*\)):")
 TELLS = re.compile(r"(?:Passkey|PIN code): (\w+)\s*\n")
 ENDS = re.compile(r"Request cancell?ed")
+WORDS = re.compile(r'"((?:[^"\\]|\\.)*)"|(\S+)', re.DOTALL)
+ESCAPES = re.compile(rb"\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|(.))", re.DOTALL)
+LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
 
 
 @dataclass(frozen=True)
@@ -69,13 +76,64 @@ class Now:
 def ask(*words):
     """The answer of BlueZ, or None if there is none."""
     try:
-        answer = subprocess.run([BUSCTL, "--json=short", "--timeout=4", *words], capture_output=True, text=True, timeout=8, check=False)
+        answer = subprocess.run([BUSCTL, "--timeout=4", *words], capture_output=True, encoding="utf-8", errors="replace", timeout=8, check=False)
         if answer.returncode:
             log.debug("busctl %s: %s", words, answer.stderr.strip())
             return None
-        return json.loads(answer.stdout)["data"] if answer.stdout.strip() else []
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return read(answer.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, StopIteration) as error:
+        log.debug("busctl %s: %r", words, error)
         return None
+
+
+def read(text):
+    """The values that busctl writes: their types, and then one after another. It could write JSON as well, but not with what many devices tell about themselves."""
+    kinds, _, rest = text.strip().partition(" ")
+    words = (_plain(found[1]) if found[1] is not None else found[2] for found in WORDS.finditer(rest))
+    values = []
+    while kinds:
+        kind, kinds = _first(kinds)
+        values.append(_value(kind, words))
+    return values
+
+
+def _first(kinds):
+    """The first complete type, and the others."""
+    end = 0
+    while kinds[end] == "a":
+        end += 1
+    depth = 0
+    while True:
+        depth += (kinds[end] in "({") - (kinds[end] in ")}")
+        end += 1
+        if not depth:
+            return kinds[:end], kinds[end:]
+
+
+def _value(kind, words):
+    if kind[0] == "v":
+        return _value(next(words), words)
+    if kind[:2] == "a{":
+        key, value = _first(kind[2:-1])
+        return {_value(key, words): _value(value, words) for _ in range(int(next(words)))}
+    if kind[0] == "a":
+        return [_value(kind[1:], words) for _ in range(int(next(words)))]
+    if kind[0] == "(":
+        found, kinds = [], kind[1:-1]
+        while kinds:
+            one, kinds = _first(kinds)
+            found.append(_value(one, words))
+        return tuple(found)
+    word = next(words)
+    return word if kind in "sog" else word == "true" if kind == "b" else float(word) if kind == "d" else int(word)
+
+
+def _plain(text):
+    """Without the marks that busctl puts before special letters."""
+    if "\\" not in text:
+        return text
+    return ESCAPES.sub(lambda found: bytes([int(found[1], 16)]) if found[1] else bytes([int(found[2], 8)]) if found[2] else LETTERS.get(found[3], found[3]),
+                       text.encode()).decode("utf-8", "replace")
 
 
 def begin(path, what, seconds):
@@ -91,13 +149,35 @@ def helper():
 def objects():
     """What BlueZ knows, as {path: {interface: {property: value}}}."""
     data = ask("call", SERVICE, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
-    return {path: {name: {key: value["data"] for key, value in properties.items()} for name, properties in interfaces.items()}
-            for path, interfaces in data[0].items()} if data else {}
+    return data[0] if data else {}
 
 
 def _built_in(path):
     """A radio that is a part of the Raspberry Pi shares its antenna with the Wi-Fi, so any other one is better."""
     return "/usb" not in (RADIOS / path.rsplit("/", 1)[-1] / "device").resolve().as_posix()
+
+
+def is_wired():
+    """Whether a controller is at a cable. One that is there and on Bluetooth as well goes back and forth between the two."""
+    try:
+        blocks = INPUTS.read_text(encoding="utf-8", errors="replace").split("\n\n")
+    except OSError:
+        return False
+    return any(re.search(r"Bus=0003\b", block) and re.search(r"Handlers=.*\bjs\d", block) for block in blocks)
+
+
+def arrivals():
+    """{address: number} of what is connected over Bluetooth. The number is another one after each new connection."""
+    try:
+        text = INPUTS.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    found = {}
+    for block in text.split("\n\n"):
+        address, number = re.search(r"^U: Uniq=((?:[0-9a-f]{2}:){5}[0-9a-f]{2})$", block, re.MULTILINE | re.IGNORECASE), re.search(r"/input(\d+)$", block, re.MULTILINE)
+        if address and number and re.search(r"Bus=0005\b", block):
+            found[address[1].upper()] = max(int(number[1]), found.get(address[1].upper(), 0))
+    return found
 
 
 def kind_of(facts):
@@ -125,6 +205,7 @@ class Bluetooth(threading.Thread):
         self._until = 0.0                                       # how long phones can find the Raspberry Pi
         self._busy, self._note, self._good = "", "", True
         self._question = self._typing = ""
+        self._arrived, self._loops = {}, {}                     # the last number of each device (see arrivals), and when it has changed
         self._stop = threading.Event()                          # somebody does not want to wait any longer
 
     # -- for other threads --------------------------------------------------------------------
@@ -210,6 +291,7 @@ class Bluetooth(threading.Thread):
             finally:
                 self._busy = self._question = self._typing = ""
                 self._looked = -1e9
+        self._count_loops()
         now, wanted = self._clock(), self.wanted
         if now - self._looked > (EAGER if wanted else CALM) and (wanted or now - self._watched < STAYS):
             self._refresh()
@@ -240,7 +322,7 @@ class Bluetooth(threading.Thread):
         for path, its in known.items():
             device = its.get(DEVICE)
             # One without a name is a device of somebody else that does not want to be found.
-            if device is None or not path.startswith(f"{self._radio}/") or not (device.get("Name") or device.get("Paired")):
+            if device is None or not path.startswith(f"{self._radio}/") or not (device.get("Paired") or len(device.get("Name", "")) > 1 and not NUMBER.fullmatch(device["Name"])):
                 continue
             address = device["Address"]
             self._met.setdefault(address, len(self._met))
@@ -339,6 +421,42 @@ class Bluetooth(threading.Thread):
             return False
         return True
 
+    # -- a device with another key -------------------------------------------------------------------------
+    def _count_loops(self):
+        """Whoever holds the pairing button of a paired controller makes it forget its key. The Raspberry Pi then calls it with the old one, twice a second and without an end."""
+        now, fresh = self._clock(), arrivals()
+        for address, number in fresh.items():
+            if number != self._arrived.get(address, number):
+                times = self._loops[address] = [then for then in self._loops.get(address, ()) if now - then < WITHIN] + [now]
+                if len(times) >= LOOPS:
+                    del self._loops[address]
+                    self._pair_again(address)
+        self._arrived.update(fresh)
+
+    def _pair_again(self, address):
+        self._refresh()
+        device = next((device for device in self._devices if device.address == address and device.paired), None)
+        if device is None:
+            return
+        log.warning("%s has another key now", device.name)
+        self._forget(address)
+        if device.kind != "pad":    # somebody has to want that
+            self._say(f"{device.name} has forgotten this Raspberry Pi. Please pair it again.", good=False)
+            return
+        self._stop.clear()
+        self._busy, self._note = f"Pairing {device.name} again", ""
+        try:
+            self._search()
+            for _ in range(APPEARS):
+                time.sleep(1.0)
+                self._refresh()
+                if any(found.address == address for found in self._devices):
+                    self._pair(address)
+                    return
+            self._say(f"{device.name} has forgotten this Raspberry Pi. Hold its pairing button, then choose it here.", good=False)
+        finally:
+            self._busy = ""
+
     # -- changes ------------------------------------------------------------------------------------------
     def _wait_for(self, address, what, seconds):
         """Returns what went wrong, or nothing."""
@@ -365,7 +483,7 @@ class Bluetooth(threading.Thread):
         self._set(self._paths[address], DEVICE, "Trusted", True)    # so that it may come back by itself
         kind = next((device.kind for device in self._devices if device.address == address), "")
         if kind == "phone" or self._join(address):
-            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.")
+            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.{' Now unplug its cable.' if kind == 'pad' and is_wired() else ''}")
         else:
             self._say(f"{name} is paired. Press one of its buttons to connect it.")
 
@@ -379,6 +497,17 @@ class Bluetooth(threading.Thread):
         log.warning("%s does not connect: %s", self._called(address), wrong)
         return False
 
+    def _restart(self):
+        """The radio of a Raspberry Pi sometimes keeps a connection that is long gone, and nothing else ends that. Every other device comes back by itself."""
+        log.warning("the Bluetooth radio starts again, because a connection does not end")
+        nm.switch_bluetooth(False)
+        self._set(self._radio, ADAPTER, "Powered", False)
+        time.sleep(1.0)
+        self._set(self._radio, ADAPTER, "Powered", True)
+        self._searching = False
+        time.sleep(1.0)
+        nm.switch_bluetooth(True)
+
     def _connect(self, address):
         self._pause()
         name = self._called(address)
@@ -389,7 +518,10 @@ class Bluetooth(threading.Thread):
 
     def _disconnect(self, address):
         name = self._called(address)
+        self._pause()
         self._wait_for(address, "Disconnect", JOINING)
+        if self._is(address, "connected"):
+            self._restart()
         self._say(f"{name} is not connected any more.")
 
     def _forget(self, address):

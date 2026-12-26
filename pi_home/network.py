@@ -25,6 +25,7 @@ class Now:
     wifi: str = ""              # the name of the Wi-Fi that the Raspberry Pi has joined
     wifi_address: str = ""
     signal: int = 0             # how well it is received, in percent
+    level: int = 0              # the same in dBm, if anybody knows it. The nearer to zero, the better
     radios: int = 0
     hotspot: bool = False       # whether it is on
     guests: int = 0             # phones in it

@@ -26,6 +26,7 @@ KEYS = {
 }
 WAYS = {"left", "right", "up", "down"}
 FIRST, AGAIN = 0.38, 0.13               # seconds until a held direction counts again
+STUCK = 6.0                             # seconds after which nobody holds it any more: a wireless controller may be gone before it says that it has been let go
 FULL = 32767
 INPUTS = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
@@ -49,7 +50,7 @@ def has_mouse():
 
 class Pads:
     def __init__(self):
-        self.pads, self.words, self._held = {}, [], {}
+        self.pads, self.words, self._held, self._since = {}, [], {}, {}      # held: seconds until each direction counts again. since: for how long it has been held
         self.pointer, self.click, self.idle = None, False, 0.0
         self.moved = self._moved = False        # whether the mouse has moved in this frame, and since the last ``take``
         self._still = REST                      # seconds since it has moved
@@ -129,9 +130,10 @@ class Pads:
                     self._held["stick", word] = -FIRST
                 elif push < 0.3:
                     self._held.pop(("stick", word), None)
-        for held in self._held:
+        self._since = {held: self._since.get(held, 0.0) + dt for held in self._held}
+        for held, long in self._since.items():
             self._held[held] += dt
-            if self._held[held] >= AGAIN:
+            if self._held[held] >= AGAIN and long < STUCK:
                 self._held[held], self.idle = 0.0, 0.0
                 self.words.append(held[1] if isinstance(held, tuple) else held)
 

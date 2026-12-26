@@ -74,7 +74,7 @@ class Keeper(threading.Thread):
         self._hoping = None                                             # since when something is connecting
         self._joined = None                                             # the radio that was in a Wi-Fi last, and when
         self._told = None
-        self._signal = None                                             # of the Wi-Fi. It jumps, so this follows it slowly
+        self._level = 0.0                                               # of the Wi-Fi, in dBm. It jumps, so this follows it slowly
 
     # -- for other threads ------------------------------------------------------------------
     def join(self, ssid, password="", *, hidden=False):
@@ -202,15 +202,13 @@ class Keeper(threading.Thread):
         return self._guests
 
     def _hears(self, joined):
-        """How well the Wi-Fi is received, in percent."""
-        if joined is None:
-            self._signal = None
-            return 0
-        fresh = nm.signal_of(joined.name)
-        if fresh is None:       # then the last look at all Wi-Fis has to do
-            fresh = next((place.signal for place in self._places if nm.readable(place.ssid) == self._called(joined.uuid)), 50)
-        self._signal = fresh if self._signal is None else self._signal + (fresh - self._signal) * 0.4
-        return round(self._signal)
+        """How well the Wi-Fi is received, in percent and in dBm."""
+        fresh = nm.level_of(joined.name) if joined is not None else 0
+        if not fresh:           # then the last look at all Wi-Fis has to do
+            self._level = 0.0
+            return next((place.signal for place in self._places if nm.readable(place.ssid) == self._called(joined.uuid)), 50) if joined is not None else 0, 0
+        self._level = self._level + (fresh - self._level) * 0.4 if self._level else fresh
+        return max(0, min(100, round(2 * (self._level + 100)))), round(self._level)
 
     def _called(self, uuid):
         return next((known.name for known in self._saved if known.uuid == uuid), "Wi-Fi")
@@ -517,13 +515,13 @@ class Keeper(threading.Thread):
             cable = max((device for device in self._devices if device.kind == "ethernet"), key=lambda device: (bool(device.gateway), device.state), default=None)
             hot, client = self._hot, self._client
             joined = client if client is not None and client.on else None
-            on = hot is not None and hot.on
+            on, (signal, level) = hot is not None and hot.on, self._hears(joined)
             facts.update(
                 ready=True, radios=len(self._radios), hotspot=on, guests=self._count(), ssid=self._own["ssid"], password=self._own["password"],
                 cable="" if cable is None else "on" if cable.on and cable.gateway else "direct" if cable.on else "waiting" if cable.plugged else "off",
                 cable_address=cable.address.split("/")[0] if cable is not None and cable.on else "",
                 wifi=self._called(joined.uuid) if joined else "", wifi_address=joined.address.split("/")[0] if joined else "",
-                signal=self._hears(joined),
+                signal=signal, level=level,
                 places=tuple(place for place in self._places if place.ssid != self._own["ssid"]), known=frozenset(known.name for known in self._saved),
                 can_look=hot is None or hot.name == nm.TWIN or len(self._radios) > 1, limit=self._limit if len(self._radios) == 1 else "", bluetooth=nm.bluetooth(),
             )

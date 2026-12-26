@@ -29,7 +29,7 @@ COVER = 384                                 # pixels of a cover
 GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole display, and until the home screen is there
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
-ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "hotspot", "cable",
+ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
          "keyboard", "mouse", "sound", "computer")
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
 CORNER_ROW, TILES, BUTTONS = -1, 0, 1       # what somebody goes through with "up" and "down"
@@ -547,7 +547,7 @@ class Screen:
         if choice.signal is not None:
             for bar in range(4):
                 tall = 8 + bar * 6
-                pen.plate(right - 27 + bar * 9, y + 13 - tall / 2, 6, tall, 2, look.text, 1.0 if choice.signal > bar * 25 else 0.22)
+                pen.plate(right - 27 + bar * 9, y + 13 - tall / 2, 6, tall, 2, *((self.corner.color(choice.signal), 1.0) if choice.signal > bar * 25 else (look.text, 0.22)))
             if choice.lock:  # a padlock
                 pen.plate(right - 52, y - 5, 14, 18, 7, look.soft)
                 pen.plate(right - 52, y - 4, 8, 14, 4, look.key)
