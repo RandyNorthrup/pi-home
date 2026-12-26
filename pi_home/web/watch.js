@@ -61,7 +61,7 @@ function fail(text) {
 function close() {
   if (stop) stop();
   stop = null;
-  document.body.classList.remove("looking");
+  document.body.classList.remove("looking", "over");
 }
 
 async function start() {
@@ -75,6 +75,7 @@ async function start() {
   document.body.classList.add("looking");
   hands = hello.hands;
   $("modes").hidden = !hands;
+  lie();
   real = hello.controllers;
   show(localStorage.getItem("mode") || "both");
   if (mode === "buttons") say(""); else play(answer.ticket);
@@ -294,7 +295,12 @@ let mine = 0;       // how many there are
 function listen() {
   const found = [...(navigator.getGamepads?.() || [])].filter((one) => one?.connected && one.mapping === "standard");
   if (found.length !== mine) { mine = found.length; chosen = false; fit(); }
-  if (!found.length) { for (const name of [...down.keys()]) if (String(name).startsWith("pad")) press(name, []); return; }
+  if (!found.length) {        // it is gone, and may have held something
+    if (down.has("pad")) press("pad", []);
+    for (const name of sticks) push(name, 0, 0);
+    sticks.clear();
+    return;
+  }
   requestAnimationFrame(listen);
   if ($("look").hidden || !hands) return;
   const words = found.flatMap((one) => one.buttons.map((button, number) => (button.value > 0.4 ? STANDARD[number] : "")).filter(Boolean)).sort();
@@ -357,11 +363,26 @@ $("swap").onclick = () => {
   swap(localStorage.getItem("stick") === "yes");
   $("swap").blur();
 };
+/* The picture fills a phone or a tablet that lies on its side, unless somebody wants to see the rest of the page. */
+const lying = matchMedia("(orientation: landscape) and (max-height: 540px), (orientation: landscape) and (pointer: coarse)");
+let more = false;
+function lie() {
+  const over = !$("look").hidden && (Boolean(document.fullscreenElement) || lying.matches && !more);
+  document.body.classList.toggle("over", over);
+  $("full").textContent = document.fullscreenElement ? "Leave full screen" : over ? "More" : "Full screen";
+}
+lying.addEventListener("change", lie);
+document.addEventListener("fullscreenchange", lie);
 $("full").onclick = () => {
   $("full").blur();
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
-  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  if (document.body.classList.contains("over")) more = true;
+  else {
+    more = false;
+    if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
+    else if (!lying.matches && video.webkitEnterFullscreen) video.webkitEnterFullscreen();      // an iPhone that is upright
+  }
+  lie();
 };
 
 /* ---------- the rest ---------- */

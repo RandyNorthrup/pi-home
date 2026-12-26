@@ -34,9 +34,10 @@ function part(id = "") {
   its.querySelector = () => part();
   its.querySelectorAll = () => [];
   const classes = new Set();
-  its.classList = { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; } };
+  its.classList = { add: (name) => classes.add(name), remove: (...names) => { for (const name of names) classes.delete(name); }, contains: (name) => classes.has(name), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; } };
   its.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1600, height: 900 });
   its.setPointerCapture = () => {};
+  its.style = {};
   its.events = {};
   its.addEventListener = (what, work) => { its.events[what] = work; };
   its.removeAttribute = its.load = its.blur = () => {};
@@ -89,13 +90,13 @@ class MediaSource {
 
 const shared = new Uint8Array(32).fill(7);
 const kept = { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
-const everywhere = {};
+const everywhere = {}, pads = [];
 class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
   document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console: { ...console, info: console.error }, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
   sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, navigator: { userAgent: "" }, AbortController, MediaSource, matchMedia: () => ({ matches: false }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, matchMedia: () => ({ matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
 });
 world.self = world;
 
@@ -141,6 +142,13 @@ const scenes = {
     said.push(parts.pad.hidden, parts.spare.hidden);
     pi.controllers = 0;
     await pass(3);
+    said.push(parts.pad.hidden);
+    pads.push({ connected: true, mapping: "standard", buttons: [{ value: 1 }], axes: [0.5, 0, 0, 0] });
+    everywhere.gamepadconnected();
+    await pass(1);
+    said.push(parts.pad.hidden);
+    pads.pop();
+    await pass(1);
     said.push(parts.pad.hidden);
   },
   async bluetooth() {

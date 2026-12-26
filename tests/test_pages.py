@@ -69,7 +69,16 @@ def test_a_finger_on_the_picture_is_one_on_the_display():
 
 def test_the_buttons_go_while_there_is_a_real_controller():
     _, said = visit("watch")
-    assert said[4:] == [False, True, False, False], "they are there, then they are not and the page tells why, and then they are back"
+    assert said[4:8] == [False, True, False, False], "they are there, then they are not and the page tells why, and then they are back"
+    assert said[8:] == [True, False], "the same for a controller at the phone itself"
+
+
+def test_a_controller_at_the_phone_is_one_at_the_display():
+    asked, _ = visit("watch")
+    last = [one["with"] for one in asked if one.get("what") == "hold"][-1]
+    before = [one["with"] for one in asked if one.get("what") == "hold" and one["with"].get("sticks")]
+    assert before[-1]["sticks"] == {"left": [0.5, 0]} and any(one["down"] == ["a"] for one in before)
+    assert last["down"] == [] and last["sticks"] == {}, "once it is gone, nobody runs on"
 
 
 def test_the_search_for_devices_ends_with_the_page():

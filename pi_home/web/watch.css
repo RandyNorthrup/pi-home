@@ -55,52 +55,29 @@
 .padonly #pad .stick { margin-top: 22px; }
 .padonly #pad .middle { padding-bottom: calc(var(--s) * 1.5 + 22px - 79px); }
 
-/* a phone on its side, or the whole screen: the picture fills it, with the buttons on top. A tap on the picture takes them away */
-#stage:fullscreen { position: fixed; inset: 0; margin: 0; background: #000; }
-#stage:fullscreen #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-#stage:fullscreen #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
-#stage:fullscreen #pad button, #stage:fullscreen #pad .cross i, #stage:fullscreen #pad .stick, #stage:fullscreen #modes, #stage:fullscreen .tools .plain { background: var(--glass); color: #fff; }
-#stage:fullscreen #pad .stick b { background: #fff; }
-#stage:fullscreen #pad .cross i::after { border-bottom-color: #fff; }
-#stage:fullscreen #pad .on, #stage:fullscreen #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
-#stage:fullscreen #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
-#stage:fullscreen #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; background: var(--glass); color: #fff; transition: opacity .5s; }
-#stage:fullscreen #veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
-.bare.still #stage:fullscreen #veil, .still:not(.pressing) #stage:fullscreen #veil, .still:not(.pressing) #stage:fullscreen .tools { opacity: 0; pointer-events: none; }
-#stage:fullscreen .tools { transition: opacity .5s; position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; }
-#stage:fullscreen .tools .plain, #stage:fullscreen #modes, #stage:fullscreen #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
-#stage:fullscreen #modes { padding: 0; }
-.bare #stage:fullscreen #pad, .bare #stage:fullscreen .tools { display: none; }
-.padonly #stage:fullscreen #pad { --s: min(24dvw - 36px, 62dvh); inset-block: 0; align-items: center; }
-.padonly #stage:fullscreen #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
-.padonly #stage:fullscreen #pad .top { grid-column: 1; }
-.padonly #stage:fullscreen #pad .right .top, .padonly #stage:fullscreen #pad .four { grid-column: 2; }
-.padonly #stage:fullscreen #pad .right .stick { grid-area: 2 / 1; }
-.padonly #stage:fullscreen #pad .stick { margin: 0; }
-.padonly #stage:fullscreen #pad .middle { flex-direction: column; }
-@media (orientation: landscape) and (max-height: 540px) {
-  .watch.looking { padding: 0; background: #000; }
-  .watch.looking header, .watch.looking footer, .watch.looking #keys, .watch.looking #drag, .watch.looking #spare, .watch.looking details, .watch.looking #forget { display: none; }
-  .looking #stage { position: fixed; inset: 0; margin: 0; background: #000; }
-  .looking #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-  .looking #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
-  .looking #pad button, .looking #pad .cross i, .looking #pad .stick, .looking #modes, .looking .tools .plain { background: var(--glass); color: #fff; }
-  .looking #pad .stick b { background: #fff; }
-  .looking #pad .cross i::after { border-bottom-color: #fff; }
-  .looking #pad .on, .looking #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
-  .looking #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
-  .looking #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; background: var(--glass); color: #fff; transition: opacity .5s; }
-  .looking #veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
-  .looking.bare.still #veil, .looking.still:not(.pressing) #veil, .looking.still:not(.pressing) .tools { opacity: 0; pointer-events: none; }
-  .looking .tools { transition: opacity .5s; position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; }
-  .looking .tools .plain, .looking #modes, .looking #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
-  .looking #modes { padding: 0; }
-  .bare #pad, .bare .tools { display: none; }
-  .padonly #pad { --s: min(24dvw - 36px, 62dvh); inset-block: 0; align-items: center; }
-  .padonly #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
-  .padonly #pad .top { grid-column: 1; }
-  .padonly #pad .right .top, .padonly #pad .four { grid-column: 2; }
-  .padonly #pad .right .stick { grid-area: 2 / 1; }
-  .padonly #pad .stick { margin: 0; }
-  .padonly #pad .middle { flex-direction: column; }
-}
+/* A phone or a tablet on its side, or the whole screen: the picture fills it, with the buttons on top (see "lie" in watch.js). */
+.over.watch { padding: 0; background: #000; }
+.over header, .over footer, .over #keys, .over #drag, .over #spare, .over details, .over #forget { display: none; }
+.over #stage { position: fixed; inset: 0; margin: 0; background: #000; }
+.over #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.over #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
+.over #pad button, .over #pad .cross i, .over #pad .stick, .over #modes, .over .tools .plain, .over #veil { background: var(--glass); color: #fff; }
+.over #pad .stick b { background: #fff; }
+.over #pad .cross i::after { border-bottom-color: #fff; }
+.over #pad .on, .over #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
+.over #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
+.over .tools { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; transition: opacity .5s; }
+.over .tools .plain, .over #modes, .over #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
+.over #modes { padding: 0; }
+.over #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; transition: opacity .5s; }
+#veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
+.over.bare #pad, .over.bare .tools { display: none; }
+.over.still.bare #veil, .over.still:not(.pressing) #veil, .over.still:not(.pressing) .tools { opacity: 0; pointer-events: none; }
+.over.padonly #pad { --s: min(24dvw - 36px, 100dvh - 130px, 230px); inset-block: 50px 0; align-content: center; align-items: center; }
+.over.padonly #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
+.over.padonly #pad .left .top, .over.padonly #pad .cross { grid-column: 1; }
+.over.padonly #pad .right .top, .over.padonly #pad .four { grid-column: 2; }
+.over.padonly #pad .left .stick { grid-area: 2 / 2; }
+.over.padonly #pad .right .stick { grid-area: 2 / 1; }
+.over.padonly #pad .stick { margin: 0; }
+.over.padonly #pad .middle { flex-direction: column; }
