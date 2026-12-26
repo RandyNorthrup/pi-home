@@ -192,7 +192,7 @@ def test_the_pointer_is_only_there_with_a_mouse(show, monkeypatch, tmp_path):
     motion = SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW))
     run(screen, 0.05, motion)
     assert screen.at == 0 and not screen.pads.pointing and (look(screen)[ROW - 40:ROW + 40, middle - 40:middle + 40] == before).all(), "a touchpad of a controller is no mouse"
-    run(screen, 0.05, SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW), touch=True))
+    run(screen, 0.05, SimpleNamespace(type=pygame.FINGERMOTION, x=middle / 1280, y=ROW / 720))
     assert screen.at == 2 and not screen.pads.pointing, "a finger chooses, without a pointer"
     there.append("mouse")
     screen.pads._checked = -1e9
@@ -737,3 +737,13 @@ def test_a_tall_panel_does_not_cut_the_icons_in_half(show):
     assert (seen == seen[0, 0]).all(), "they are not drawn"
     screen._power()
     assert look(screen)[20:80, 850:1240].std() > 3, "a small one leaves room for them"
+
+
+def test_a_finger_starts_an_app(show):
+    screen = show()
+    run(screen, 0.05, SimpleNamespace(type=pygame.FINGERDOWN, x=screen._tile_x(2) / 1280, y=ROW / 720))
+    until = 60
+    while screen.result is None and until:
+        run(screen, 0.05)
+        until -= 1
+    assert screen.result == ("start", screen.apps[2])
