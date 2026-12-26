@@ -666,6 +666,16 @@ def test_which_addresses_are_here():
     assert network.is_here("127.0.0.1") and not network.is_here("192.0.2.1")
 
 
+def test_without_networkmanager_it_looks_once_a_second_and_not_several_times_in_each_frame(monkeypatch):
+    looked, clock = [], [100.0]
+    monkeypatch.setattr(network, "_own_address", lambda: looked.append(1) or f"10.0.0.{len(looked)}")
+    monkeypatch.setattr(network, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    plain = network.Plain()
+    assert {plain.now.cable_address for _ in range(9)} == {"10.0.0.1"} and len(looked) == 1
+    clock[0] += 1.1
+    assert plain.now.cable_address == "10.0.0.2"
+
+
 def test_without_networkmanager_the_file_of_the_old_scripts_counts(monkeypatch):
     there = ["192.168.4.1"]
     monkeypatch.setattr(network, "is_here", lambda own: own in there)

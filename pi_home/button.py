@@ -29,6 +29,23 @@ VOLUME = {115: 5, 114: -5, 113: 0}      # KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE
 CROSS = {544: -1, 545: 1}               # BTN_DPAD_UP and BTN_DPAD_DOWN. Most controllers have an axis for them
 HAT = 17                                # ABS_HAT0Y
 HOLD, LOOK = 1.0, 2.0                   # seconds
+WHICH = 0x80604521                      # EVIOCGBIT for the keys of a device: a bit for each of the 768 that there are
+
+
+def has_home(device):
+    """Whether an open input device has one of these buttons. The kernel passes on no button that it does not list."""
+    import fcntl
+    try:
+        keys = fcntl.ioctl(device, WHICH, bytes(96))
+    except OSError as error:
+        log.debug("cannot tell which buttons it has: %s", error)
+        return True
+    return any(keys[code // 8] >> code % 8 & 1 for code in HOME)
+
+
+def _made(about):
+    """Tells a device from the one that had the same path before."""
+    return about.st_ino, about.st_ctime_ns
 
 
 class HomeButton(threading.Thread):
@@ -40,6 +57,7 @@ class HomeButton(threading.Thread):
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
         self._remotes = set()               # the paths that belong to a TV
+        self._others = {}                   # path: see _made. These have no such button. The motion sensors of a controller tell something hundreds of times a second
 
     def run(self):
         with selectors.DefaultSelector() as selector:
@@ -64,13 +82,25 @@ class HomeButton(threading.Thread):
         """Controllers and keyboards may come at any time."""
         for path in set(glob.glob(self.pattern)) - self._devices.keys():
             try:
+                if self._others.get(path) == _made(os.stat(path)):
+                    continue
                 file = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+            except OSError as error:
+                log.debug("cannot listen to %s: %s", path, error)
+                continue
+            from_tv = remote.is_remote(file)
+            if not from_tv and not has_home(file):
+                self._others[path] = _made(os.fstat(file))
+                os.close(file)
+                continue
+            try:
                 selector.register(file, selectors.EVENT_READ, path)
             except (OSError, ValueError) as error:
                 log.debug("cannot listen to %s: %s", path, error)
+                os.close(file)
                 continue
             self._devices[path] = file
-            if remote.is_remote(file):
+            if from_tv:
                 self._remotes.add(path)
 
     def _read(self, selector, key):

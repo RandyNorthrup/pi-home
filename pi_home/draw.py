@@ -37,7 +37,7 @@ class Image:
     def __init__(self, gl, pixels, *, smooth=True):
         """``pixels``: premultiplied RGBA, or (height, width) of white with this opacity."""
         if pixels.ndim == 2:
-            pixels = np.repeat(pixels[:, :, None], 4, axis=2)
+            pixels = (np.ascontiguousarray(pixels, np.uint32) * 0x01010101).view(np.uint8).reshape(*pixels.shape, 4)     # the same in all four
         pixels = np.ascontiguousarray(pixels, np.uint8)
         self.height, self.width = pixels.shape[:2]
         self.name = gl.one(gl.glGenTextures)
@@ -52,8 +52,8 @@ class Image:
 
 def far(width, height, box_w, box_h, radius):
     """How far every pixel of an image is from the edge of a box with round corners in its middle. Negative inside."""
-    y, x = np.mgrid[:height, :width].astype(np.float32)
-    x, y = np.abs(x + 0.5 - width / 2) - box_w / 2 + radius, np.abs(y + 0.5 - height / 2) - box_h / 2 + radius
+    x, y = (np.abs(np.arange(size, dtype=np.float32) + 0.5 - size / 2) - box / 2 + radius for size, box in ((width, box_w), (height, box_h)))
+    y = y[:, None]
     return np.hypot(np.maximum(x, 0), np.maximum(y, 0)) + np.minimum(np.maximum(x, y), 0) - radius
 
 
@@ -184,10 +184,13 @@ class Pen:
         image = self._rings.get(key)
         if image is None:
             much = int(glow + thick) + 2
-            out = far(key[0] + 2 * much, key[1] + 2 * much, w, h, radius)
+            wide, high = key[0] + 2 * much, key[1] + 2 * much
+            out = far(wide, high, w, h, radius)[:(high + 1) // 2, :(wide + 1) // 2]     # a quarter. The others are its mirror images
             line = np.clip(out + 0.5, 0, 1) * np.clip(thick + 0.5 - out, 0, 1)
             shine = np.clip(out + 0.5, 0, 1) * np.exp(-np.maximum(out - thick, 0) / glow * 3) * 0.45 * np.clip((much - out) / 4, 0, 1)
-            image = self._rings[key] = self.image((np.maximum(line, shine) * 255).astype(np.uint8))
+            part = (np.maximum(line, shine) * 255).astype(np.uint8)
+            part = np.vstack((part, part[:high // 2][::-1]))
+            image = self._rings[key] = self.image(np.hstack((part, part[:, :wide // 2][:, ::-1])))
         self._add(image, x - image.width / 2, y - image.height / 2, x + image.width / 2, y + image.height / 2, [self._tint(color, alpha) for color in colors])
 
     # -- text ----------------------------------------------------------------------------
@@ -221,8 +224,10 @@ class Pen:
         key = text, size, bold
         image = self._words.get(key)
         if image is None:
-            alpha = pygame.surfarray.array_alpha(self._font(size, bold).render(text, True, (255, 255, 255))).T
-            image = self._words[key] = self.image(np.pad(alpha, 1))
+            word = self._font(size, bold).render(text, True, (255, 255, 255))
+            alpha = np.zeros((word.get_height() + 2, word.get_width() + 2), np.uint8)
+            alpha[1:-1, 1:-1] = pygame.surfarray.array_alpha(word).T
+            image = self._words[key] = self.image(alpha)
             if len(self._words) > 80:
                 _, old = self._words.popitem(last=False)
                 self.gl.glDeleteTextures(1, C.byref(C.c_uint(old.name)))

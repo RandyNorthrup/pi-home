@@ -11,6 +11,7 @@ import pytest
 from pi_home import apps, bluetooth, network, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
+from pi_home.draw import Pen, far
 from pi_home.gl import GLError
 from pi_home.nm import Place
 from pi_home.screen import EDGE, GAP, ROW, REST, SIDE, Screen
@@ -38,6 +39,19 @@ def show(install):
     yield show
     for screen in shown:
         screen.close()
+
+
+@pytest.mark.parametrize("size", [(301, 64), (300, 65), (60, 60)])
+def test_the_frame_of_a_choice_is_made_of_mirror_images(size):
+    pen, found = object.__new__(Pen), []
+    pen._rings, pen._add = {}, lambda *_: None
+    pen.image = lambda pixels: found.append(pixels) or SimpleNamespace(width=pixels.shape[1], height=pixels.shape[0])
+    wide, high, radius, thick, glow, much = *size, 14, 4.0, 8.0, 14
+    pen.ring(0, 0, wide, high, radius, [(255, 255, 255)] * 4, thick=thick, glow=glow)
+    out = far(wide + 2 * much, high + 2 * much, wide, high, radius)
+    line = np.clip(out + 0.5, 0, 1) * np.clip(thick + 0.5 - out, 0, 1)
+    shine = np.clip(out + 0.5, 0, 1) * np.exp(-np.maximum(out - thick, 0) / glow * 3) * 0.45 * np.clip((much - out) / 4, 0, 1)
+    np.testing.assert_array_equal(found[0], (np.maximum(line, shine) * 255).astype(np.uint8))
 
 
 def run(screen, seconds, *events):

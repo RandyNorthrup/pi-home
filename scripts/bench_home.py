@@ -154,24 +154,34 @@ def tell(name, times, last):
 
 def together(folder):
     """Sixty frames a second, while the thread for Bluetooth reads what busctl has written. Python does one thing at a time, so frames have to wait for that."""
-    screen, text = home(folder), bluez()
-    bluetooth.subprocess, bluetooth.INPUTS = Programs(lambda _words, **_: SimpleNamespace(returncode=0, stdout=text, stderr="")).module(), folder / "none"
-    bluetooth.shutil = SimpleNamespace(which=lambda name: name)
-    screen.radio.start()
-    screen.devices.show()
-    times, late, until = [], 0, time.perf_counter() + BESIDE
-    while (began := time.perf_counter()) < until:
+    screen, text, times = home(folder), bluez(), []
+
+    def draw():
+        began = time.perf_counter()
         screen.pads.idle = 0.0
         screen.frame(1 / 60)
         screen.pen.finish()
         times.append((time.perf_counter() - began) * 1000)
-        late += times[-1] > 1000 / 60
-        time.sleep(max(0.0, began + 1 / 60 - time.perf_counter()))
+        return began
+
+    for _ in range(WARM):       # the first one loads the letters and pictures of the home screen
+        draw()
+    screen.devices.show()
+    draw()
+    first = times.pop()         # all of its words and the frame of the choice are new
+    times.clear()
+    bluetooth.subprocess, bluetooth.INPUTS = Programs(lambda _words, **_: SimpleNamespace(returncode=0, stdout=text, stderr="")).module(), folder / "none"
+    bluetooth.shutil = SimpleNamespace(which=lambda name: name)
+    screen.radio.start()
+    until = time.perf_counter() + BESIDE
+    while time.perf_counter() < until:
+        time.sleep(max(0.0, draw() + 1 / 60 - time.perf_counter()))
     screen.radio.close()
     screen.radio.join()
     screen.close()
     print(f"\n{'FRAMES BESIDE THE THREAD, in ms':44}{'best 10%':>9}{'median':>9}{'95%':>9}{'worst':>9}{'late':>8}")
-    tell(f"{MANY} Bluetooth devices, {BESIDE} seconds", sorted(times), late)
+    tell(f"{MANY} Bluetooth devices, {BESIDE} seconds", sorted(times), sum(time > 1000 / 60 for time in times))
+    print(f"{'the frame in which this list opens':44}{first:36.3f}")
 
 
 # -- threads ----------------------------------------------------------------------------------
@@ -233,7 +243,7 @@ def live(name, step, programs, pause, sleep, profile):
 
 def near(folder, profile):
     """The thread for Bluetooth."""
-    text, bluetooth.INPUTS = bluez(), folder / "devices"
+    text, bluetooth.INPUTS, bluetooth.easy = bluez(), folder / "devices", lambda: lambda: None      # a pause is no work
     bluetooth.INPUTS.write_text(INPUTS)
     for name, watched, looked in ("Bluetooth: an app is on", False, False), ("Bluetooth: the home screen", True, False), (f"Bluetooth: the list, {MANY} devices", True, True):
         now, programs = [1000.0], Programs(lambda _words, **_: SimpleNamespace(returncode=0, stdout=text, stderr=""))

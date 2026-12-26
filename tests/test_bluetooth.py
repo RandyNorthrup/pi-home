@@ -357,6 +357,13 @@ def test_what_bluez_knows_is_understood(monkeypatch):
     assert bluetooth.objects() == {} and bluetooth.ask("x") is None
 
 
+def test_reading_what_many_devices_tell_leaves_time_for_the_picture(monkeypatch):
+    rests = []
+    monkeypatch.setattr(bluetooth, "easy", lambda: lambda: rests.append(1))
+    text = "a{oa{sa{sv}}} 30 " + " ".join(f'"{RADIO}/dev_{number}" 1 "{DEVICE}" 2 "Address" s "{number}" "Paired" b true' for number in range(30))
+    assert len(bluetooth.read(text)) == len(rests) == 30
+
+
 def test_bluez_is_only_asked_when_something_has_changed(radio, bluez, monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(bluetooth, "objects", lambda: asked.append(1) or bluez.known)
