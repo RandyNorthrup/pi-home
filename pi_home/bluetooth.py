@@ -22,6 +22,7 @@ import threading
 import time
 
 from . import nm
+from .pace import easy
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def read(text):
     all of it takes a Raspberry Pi so long that the picture stutters. busctl could
     write JSON as well, but not with what many devices tell about themselves.
     """
-    found, its = {}, {}
+    found, its, rest = {}, {}, easy()
     parts = PLACES.split(text)
     for path, interface, facts in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
         if path:
@@ -106,6 +107,7 @@ def read(text):
         its[interface] = {}
         for name, value, what, yes, number, count in FACTS.findall(facts):
             its[interface][name or what or number] = _plain(value) if name else yes == "true" if what else int(count)
+        rest()
     return found
 
 
