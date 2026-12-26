@@ -18,7 +18,7 @@ _VERTEX = b"""attribute vec2 corner; uniform vec4 place, part; varying vec2 at;
 void main() { at = part.xy + corner * part.zw; gl_Position = vec4(place.xy + corner * place.zw, 0.0, 1.0); }"""
 _FRAGMENT = b"""#extension GL_OES_EGL_image_external : require
 precision mediump float; uniform samplerExternalOES image; uniform float alpha; varying vec2 at;
-void main() { vec4 color = texture2D(image, at); gl_FragColor = vec4(color.rgb, OPAQUE) * alpha; }"""
+void main() { vec4 color = texture2D(image, at); gl_FragColor = vec4(color.bgr, OPAQUE) * alpha; }"""      # the encoder takes red for blue in this kind of buffer
 _OUTSIDE, _TEXTURE = 0x8D65, 0x0DE1
 
 

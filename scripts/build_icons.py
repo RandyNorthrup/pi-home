@@ -127,6 +127,14 @@ def back(pen):
     pen.polygon([(78, 18), (90, 30), (56, 64), (90, 98), (78, 110), (32, 64)], fill=255)
 
 
+def eye(pen):
+    """Somebody looks at the display from elsewhere."""
+    lid = [(x, math.sqrt(66.5 ** 2 - (x - 64) ** 2) - 32.5) for x in range(6, 123)]
+    pen.polygon([(x, 64 - high) for x, high in lid] + [(x, 64 + high) for x, high in reversed(lid)], fill=255)
+    pen.ellipse((41, 41, 87, 87), fill=0)
+    pen.ellipse((51, 51, 77, 77), fill=255)
+
+
 class Large:
     """Draws at a larger scale. All shapes are given for a square of 128."""
 
@@ -145,7 +153,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer)
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

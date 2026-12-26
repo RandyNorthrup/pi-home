@@ -11,6 +11,11 @@ import struct
 import threading
 import time
 
+try:
+    from fcntl import ioctl
+except ImportError:     # a workstation with Windows has no such controllers
+    ioctl = None
+
 log = logging.getLogger(__name__)
 
 DEVICE = "/dev/uinput"                  # the installer lets Pi Home use it
@@ -50,7 +55,6 @@ class Hands:
         return True
 
     def _begin(self):
-        import fcntl
         try:
             device = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         except OSError as error:
@@ -58,14 +62,14 @@ class Hands:
             return False
         try:
             for kind in (1, 3):
-                fcntl.ioctl(device, _EVENTS, kind)
+                ioctl(device, _EVENTS, kind)
             for key in (*KEYS.values(), 0x13D, 0x13E):
-                fcntl.ioctl(device, _KEY, key)
+                ioctl(device, _KEY, key)
             for axis, least, most in (*((number, -32768, 32767) for number in (0, 1, 3, 4)), (2, 0, 255), (5, 0, 255), (0x10, -1, 1), (0x11, -1, 1)):
-                fcntl.ioctl(device, _ABS, axis)
-                fcntl.ioctl(device, _AXIS, struct.pack("H2x6i", axis, 0, least, most, 0, 0, 0))
-            fcntl.ioctl(device, _SETUP, struct.pack("4H80sI", BUS, MAKER, KIND, VERSION, NAME, 0))
-            fcntl.ioctl(device, _CREATE)
+                ioctl(device, _ABS, axis)
+                ioctl(device, _AXIS, struct.pack("H2x6i", axis, 0, least, most, 0, 0, 0))
+            ioctl(device, _SETUP, struct.pack("4H80sI", BUS, MAKER, KIND, VERSION, NAME, 0))
+            ioctl(device, _CREATE)
         except OSError as error:
             log.warning("no controller for the page: %s", error)
             os.close(device)
@@ -101,10 +105,9 @@ class Hands:
                     return
 
     def _end(self):
-        import fcntl
         device, self._device = self._device, None
         try:
-            fcntl.ioctl(device, _DESTROY)
+            ioctl(device, _DESTROY)
         finally:
             os.close(device)
 

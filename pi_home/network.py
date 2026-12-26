@@ -100,23 +100,27 @@ def _escape(text):
     return text
 
 
-def codes(now):
+def codes(now, port=0, path=""):
     """What a phone has to scan: (heading, text of the code, line below it). And a line about them.
+    ``port`` and ``path`` are those of another page than the one with the apps.
 
     The address depends on the network of the phone. So with a hotspot beside
     another network, there is a code for phones that are in that one already."""
+    def at(place):
+        return f"{place.split(':')[0]}:{port}" if port else place
+
     found, line = [], ""
     near = next(iter(now.lan), "") if now.wifi_address or now.cable == "on" else ""     # there are no phones at a cable to a computer
     where = now.wifi if now.wifi and now.wifi_address else "the same network"
     if now.hotspot:
         text = f"WIFI:T:WPA;S:{_escape(now.ssid)};P:{_escape(now.password)};;" if now.password else f"WIFI:T:nopass;S:{_escape(now.ssid)};;"
         if near:
-            found.append((f"Phone in {where}", f"http://{near}", near))
+            found.append((f"Phone in {where}", f"http://{at(near)}{path}", at(near)))
             line = f"A phone in {where} only needs the first code. Any other one needs the two on the right."
-        found += [(f"{'Any other:  ' if near else ''}1  Join the Wi-Fi", text, now.ssid), ("2  Open the page", f"http://{now.portal}", now.portal)]
+        found += [(f"{'Any other:  ' if near else ''}1  Join the Wi-Fi", text, now.ssid), ("2  Open the page", f"http://{at(now.portal)}{path}", at(now.portal))]
     else:
         page = near or address(now)
-        found.append(("Open the page", f"http://{page}", page))
+        found.append(("Open the page", f"http://{at(page)}{path}", at(page)))
         line = f"Your phone has to be in the same Wi-Fi: {now.wifi}" if now.wifi else "Your phone has to be in the same network as this Raspberry Pi."
     return tuple(found), line
 
