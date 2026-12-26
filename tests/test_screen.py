@@ -120,6 +120,8 @@ def test_a_controller(show, monkeypatch):
     pad.name = "DualSense Wireless Controller"
     run(screen, 0.1)
     assert screen.pads.names[2] == "PS button" and screen.at == at - 1
+    pad.name = "Valve Steam Deck Controller"
+    assert screen.pads.names == ("A", "B", "Steam button")
     run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERDEVICEREMOVED, instance_id=3))
     assert screen.pads.names[0] == "Enter"
 
