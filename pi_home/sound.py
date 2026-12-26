@@ -25,7 +25,9 @@ from . import presence
 
 log = logging.getLogger(__name__)
 
-NAMES = {"jack": "Audio jack", "hdmi": "TV or monitor (HDMI)"}
+BOTH = "pi_home_both"   # an output that plays through the TV and the jack at the same time, see sound.sh
+NAMES = {"jack": "Audio jack", "hdmi": "TV or monitor (HDMI)", "both": "TV and audio jack together"}
+ORDER = "hdmi", "jack", "both", "usb", "bluetooth", "board"
 STEP = 5                # percent for each press
 RETRY = 3.0             # seconds until PipeWire is looked for again
 LOOK = 5.0              # seconds between two looks at the display
@@ -38,11 +40,12 @@ RAW = "--rate", str(RATE), "--channels", "2", "--format", "s16", "--raw"
 class Output:
     node: str               # its name for PipeWire, which stays the same
     number: int             # and this one does not
-    kind: str               # "jack", "hdmi", "usb", "bluetooth" or "board", for a sound card on top of the Raspberry Pi
+    kind: str               # "jack", "hdmi", "both", "usb", "bluetooth" or "board", for a sound card on top of the Raspberry Pi
     name: str
     level: int = 0          # percent
     muted: bool = False
     records: bool = False   # whether it has a microphone or a line input as well
+    parts: tuple = ()       # the numbers of what has a volume. PipeWire remembers it for real outputs only
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,8 @@ class Now:
 
 
 def _kind(node, words, device):
+    if node == BOTH:
+        return "both"
     if "hdmi" in node:
         return "hdmi"
     if node.startswith("bluez"):
@@ -84,15 +89,27 @@ def read(things):
         name = NAMES.get(kind) or about.get("node.nick") or about.get("node.description") or node
         # People hear a third of the numbers. All programs with PipeWire show it like this.
         level = round(100 * max(state.get("channelVolumes", (0,))) ** (1 / 3))
-        found.append(Output(node, number, kind, name, level, bool(state.get("mute")), kind == "usb" and about.get("device.id") in records))
+        found.append(Output(node, number, kind, name, level, bool(state.get("mute")), kind == "usb" and about.get("device.id") in records, (number,)))
+    found = [_together(output, found) if output.kind == "both" else output for output in found]
+    found = sorted((output for output in found if output is not None), key=lambda output: ORDER.index(output.kind))
     names = [output.name for output in found]
     found = [replace(output, name=f"{output.name} {names[:place + 1].count(output.name)}") if names.count(output.name) > 1 else output for place, output in enumerate(found)]
     return Now(tuple(found), on)
 
 
+def _together(both, found):
+    """It is as loud as its parts. Without all of them there is no use for it."""
+    parts = [output for output in found if output.kind in ("hdmi", "jack")]
+    if len({part.kind for part in parts}) < 2:
+        return None
+    return replace(both, level=max(part.level for part in parts), muted=all(part.muted for part in parts), parts=tuple(part.number for part in parts))
+
+
 def best(outputs, speakers):
     """The one that somebody most likely wants to hear, or None. ``speakers``: whether the display has any."""
     def rank(output):
+        if output.kind == "both":
+            return 5
         if output.kind == "hdmi":
             return 1 if speakers else 4
         if output.kind == "jack":
@@ -178,7 +195,7 @@ class Sound(threading.Thread):
         if wanted is not None and wanted.node != self.now.on and now - self._asked > RETRY:
             self._asked = now
             log.info("the sound comes out of: %s", wanted.name)
-            self._jobs.put(("set-default", str(wanted.number)))
+            self._jobs.put(("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node})))
 
     def use(self, node):
         """``node`` is the name of an output, or empty: then this program chooses."""
@@ -244,11 +261,12 @@ class Sound(threading.Thread):
                 aim, output = self._aim, self.now.current
                 if aim is not None and aim != done and output is not None and output.node == aim[0]:
                     done = aim
-                    self._tell("wpctl", "set-volume", str(output.number), f"{aim[1] / 100:.2f}")
-                    if aim[2] != output.muted:
-                        self._tell("wpctl", "set-mute", str(output.number), str(int(aim[2])))
+                    for number in output.parts:
+                        self._tell("wpctl", "set-volume", str(number), f"{aim[1] / 100:.2f}")
+                        if aim[2] != output.muted:
+                            self._tell("wpctl", "set-mute", str(number), str(int(aim[2])))
             else:
-                self._tell("wpctl", *job)
+                self._tell(*job)
 
     @staticmethod
     def _tell(*command, data=None):

@@ -1,6 +1,6 @@
 """The panels about the sound: how loud it is, and where it comes out."""
 
-ICON = {"hdmi": "computer", "bluetooth": "bluetooth"}
+ICON = {"hdmi": "computer", "bluetooth": "bluetooth"}       # all others: a speaker
 
 
 class Hearing:

@@ -49,6 +49,10 @@ def ear(monkeypatch):
         one.close()
 
 
+def chooses(node):
+    return "pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": node})
+
+
 def soon(what):
     until = time.monotonic() + 5
     while not what() and time.monotonic() < until:
@@ -58,7 +62,7 @@ def soon(what):
 
 def test_what_there_is():
     now = read({thing["id"]: thing for thing in ALL})
-    assert now.outputs == (Output(JACK, 64, "jack", "Audio jack", 80), Output(HDMI, 65, "hdmi", "TV or monitor (HDMI)", 50), Output(RECORDER, 67, "usb", "TASCAM DR Series", 40, True, True))
+    assert now.outputs == (Output(HDMI, 65, "hdmi", "TV or monitor (HDMI)", 50, parts=(65,)), Output(JACK, 64, "jack", "Audio jack", 80, parts=(64,)), Output(RECORDER, 67, "usb", "TASCAM DR Series", 40, True, True, (67,)))
     assert now.current.name == "TASCAM DR Series" and read({}) == Now() and Now().current is None
     two = read({thing["id"]: thing for thing in (device(1, "usb"), output(2, 1, "alsa_output.usb-a", "Speakers"), output(3, 1, "alsa_output.usb-b", "Speakers"), output(4, 9, "auto_null", "Dummy"), output(5, 1, "bluez_output.AA", "Box"), output(6, 7, "alsa_output.platform-soc_sound", "Amp"))})
     assert [(one.kind, one.name) for one in two.outputs] == [("usb", "Speakers 1"), ("usb", "Speakers 2"), ("bluetooth", "Box"), ("board", "Amp")]
@@ -74,29 +78,29 @@ def test_which_one_somebody_wants_to_hear():
 
 def test_it_chooses_by_itself_and_somebody_else_may_do_that(ear):
     one = ear()
-    assert soon(lambda: one.told) == [("wpctl", "set-default", "65")]
+    assert soon(lambda: one.told) == [chooses(HDMI)]
     one._take([uses(HDMI)])
     assert one.now.current.kind == "hdmi" and len(one.told) == 1
     one.use(JACK)
-    assert soon(lambda: len(one.told) == 2) and one.told[1] == ("wpctl", "set-default", "64") and Settings().sound == JACK
+    assert soon(lambda: len(one.told) == 2) and one.told[1] == chooses(JACK) and Settings().sound == JACK
     one._take([uses(JACK)])
     one._take([{"id": 64, "info": None}])
-    assert soon(lambda: len(one.told) == 3) and one.told[2][2] == "65" and one.settings.sound == JACK, "it is gone, so another one has to do"
+    assert soon(lambda: len(one.told) == 3) and one.told[2] == chooses(HDMI) and one.settings.sound == JACK, "it is gone, so another one has to do"
     one._take([uses(HDMI)])
     one._take([output(80, 42, JACK, "bcm2835 Headphones")])
-    assert soon(lambda: len(one.told) == 4) and one.told[3][2] == "80", "it is there again, with another number"
+    assert soon(lambda: len(one.told) == 4) and one.told[3] == chooses(JACK), "it is there again"
     one._take([uses(JACK)])
     one.use("")
-    assert soon(lambda: len(one.told) == 5) and one.told[4][2] == "65"
+    assert soon(lambda: len(one.told) == 5) and one.told[4] == chooses(HDMI)
 
 
 def test_a_display_comes_and_goes(ear, monkeypatch):
     monkeypatch.setattr(sound, "LOOK", 0.05)
     one = ear(speakers=False)
-    assert soon(lambda: one.told) == [("wpctl", "set-default", "64")]
+    assert soon(lambda: one.told) == [chooses(JACK)]
     one._take([uses(JACK)])
     one.tv, one._asked = True, 0.0
-    assert soon(lambda: len(one.told) == 2) and one.told[1][2] == "65"
+    assert soon(lambda: len(one.told) == 2) and one.told[1] == chooses(HDMI)
 
 
 def test_how_loud(ear):
@@ -119,6 +123,16 @@ def test_how_loud(ear):
         assert one.state[0] == then
     one.test()
     assert soon(lambda: ("pw-cat", len(sound.chime())) in one.told)
+
+
+def test_the_tv_and_the_jack_together(ear):
+    one = ear([*ALL[:-1], uses(sound.BOTH), {**output(37, None, sound.BOTH, None, 1.0), "id": 37}])
+    assert [(each.name, each.level) for each in one.now.outputs] == [("TV or monitor (HDMI)", 50), ("Audio jack", 80), ("TV and audio jack together", 80), ("TASCAM DR Series", 40)]
+    assert soon(lambda: one.told) == [chooses(HDMI)], "only if somebody wants that"
+    one.put(30)
+    assert soon(lambda: len(one.told) == 3) and one.told[1:] == [("wpctl", "set-volume", "64", "0.30"), ("wpctl", "set-volume", "65", "0.30")], "both of them, because those are remembered"
+    one._take([{"id": 64, "info": None}])
+    assert sound.BOTH not in [each.node for each in one.now.outputs] and one.state == (0, False)
 
 
 def test_it_does_not_wait_for_what_is_not_there(ear):

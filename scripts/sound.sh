@@ -14,12 +14,13 @@ FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WHO="${HOME_USER:-${SUDO_USER:-$(id -un 1000)}}"
 NUMBER="$(id -u "$WHO")"
 RULES=/etc/wireplumber/wireplumber.conf.d/50-pi-home.conf
+MORE=/etc/pipewire/pipewire.conf.d/50-pi-home.conf
 STATE=/etc/pi-home
 theirs() { sudo -u "$WHO" XDG_RUNTIME_DIR="/run/user/$NUMBER" systemctl --user "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
-  rm -f "$RULES"
-  rmdir -p "$(dirname "$RULES")" 2>/dev/null || true
+  rm -f "$RULES" "$MORE"
+  rmdir -p "$(dirname "$RULES")" "$(dirname "$MORE")" 2>/dev/null || true
   if [[ -f "$STATE/linger" ]]; then
     loginctl disable-linger "$(cat "$STATE/linger")" 2>/dev/null || true
     rm -f "$STATE/linger"
@@ -38,8 +39,15 @@ fi
 
 # A new output starts with 80 percent. Cameras are not a matter for this program, and
 # phones that play over Bluetooth belong to Motion Studio.
-install -d -m 755 "$(dirname "$RULES")"
-cat >"$RULES.new" <<'END'
+changed=""
+# Writes a file, and notes whether that made a difference.
+write() {
+  install -d -m 755 "$(dirname "$1")"
+  cat >"$1.new"
+  cmp -s "$1.new" "$1" || changed=1
+  mv "$1.new" "$1"
+}
+write "$RULES" <<'END'
 # Made by Pi Home (scripts/sound.sh)
 wireplumber.settings = {
   device.routes.default-sink-volume = 0.512
@@ -54,9 +62,26 @@ wireplumber.profiles = {
   }
 }
 END
-changed=""
-cmp -s "$RULES.new" "$RULES" || changed=1
-mv "$RULES.new" "$RULES"
+# One more output, which plays through the TV and the jack at the same time. It costs nothing while nobody uses it.
+write "$MORE" <<'END'
+# Made by Pi Home (scripts/sound.sh)
+context.modules = [
+  { name = libpipewire-module-combine-stream
+    args = {
+      combine.mode = sink
+      node.name = "pi_home_both"
+      node.description = "TV and audio jack together"
+      combine.latency-compensate = true
+      combine.props = { audio.position = [ FL FR ] }
+      stream.props = { stream.dont-remix = true }
+      stream.rules = [
+        { matches = [ { media.class = "Audio/Sink" node.name = "~alsa_output.*(hdmi|mailbox).*" } ]
+          actions = { create-stream = { } } }
+      ]
+    }
+  }
+]
+END
 
 if [[ "$(loginctl show-user "$WHO" --property=Linger --value 2>/dev/null)" != yes ]]; then
   install -d -m 755 "$STATE"
@@ -69,4 +94,4 @@ for _ in {1..50}; do
 done
 theirs daemon-reload
 theirs start pipewire.socket pipewire.service wireplumber.service
-if [[ -n "$changed" ]]; then theirs restart wireplumber.service; fi
+if [[ -n "$changed" ]]; then theirs restart pipewire.service wireplumber.service; fi
