@@ -178,6 +178,11 @@ def test_the_mouse(show):
     assert screen.leaving[0].name == "App 1"
 
 
+def test_the_arrow_of_the_system_is_never_shown(show):
+    show()
+    assert not pygame.mouse.get_visible()
+
+
 def test_the_pointer_is_only_there_with_a_mouse(show, monkeypatch, tmp_path):
     there = []
     monkeypatch.setattr("pi_home.pads.has_mouse", lambda: bool(there))
