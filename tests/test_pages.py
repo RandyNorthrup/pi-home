@@ -33,6 +33,45 @@ def test_a_page_that_nobody_sees_asks_for_nothing(page):
     assert between(asked, 609.9, 610), "and at once when somebody looks at it again"
 
 
+def test_the_video_runs_only_while_somebody_sees_it():
+    asked, said = visit("watch")
+    assert said[:3] == [False, False, ""] and 0 < 5 - said[3] <= 1.5, "the picture and the buttons are there, and the player stays close to the newest picture"
+    films = [one for one in asked if one["address"].startswith("/live.mp4")]
+    assert [(one["at"] < 1, one.get("end")) for one in films] == [(True, 12), (False, None)], "a phone in a pocket gets no video, and it begins again by itself"
+    assert films[1]["at"] == 612
+
+
+def test_a_button_is_held_as_long_as_the_finger_is_there():
+    asked, _ = visit("watch")
+    held = [(one["at"], one["with"]["down"]) for one in asked if one.get("what") == "hold" and one["at"] < 670]
+    first = [down for at, down in held if at < 6]
+    assert first[0] == ["right"] and all(down == ["a", "right"] for down in first[1:]) and len(first) >= 5 and held[1][0] == 5, "a second one goes at once, and both are told again and again, or Pi Home would let go"
+    assert {tuple(down) for at, down in held if 6.2 < at < 7} == {("right",)}, "one of them is let go"
+    assert [down for at, down in held if 7 < at < 600][-1] == [] and not [at for at, _ in held if 7.2 < at < 612], "everything is let go when the page is not in front, and then it is quiet"
+    later = [(at, down) for at, down in held if at > 612]
+    assert len(later) == 3 and not any(down for _, down in later), "somebody who only looks for a while keeps the controller"
+
+
+def test_a_short_tap_is_not_lost():
+    asked, _ = visit("watch")
+    late = [one for one in asked if one.get("what") == "hold" and 670 <= one["at"]]
+    tap = [one for one in late if one["at"] < 672.5][:2]
+    assert [one["with"]["down"] for one in tap] == [["x"], []] and 0 < tap[1]["at"] - tap[0]["at"] < 0.2, "it is down long enough for a game to see it"
+
+
+def test_a_finger_on_the_picture_is_one_on_the_display():
+    asked, _ = visit("watch")
+    fingers = [one["with"]["fingers"] for one in asked if one.get("what") == "hold" and "fingers" in one["with"]]
+    lifted = fingers.index({})
+    assert fingers[0] == {"5": [0.25, 0.5]} and fingers[lifted - 1] == {"5": [0.75, 0.5]} and not any(fingers[lifted:]), "it lands, and leaves where it was"
+    assert 3 <= lifted <= 6, "not every step of it is told, only the newest place"
+
+
+def test_the_buttons_go_while_there_is_a_real_controller():
+    _, said = visit("watch")
+    assert said[4:] == [False, True, False, False], "they are there, then they are not and the page tells why, and then they are back"
+
+
 def test_the_search_for_devices_ends_with_the_page():
     asked, _ = visit("bluetooth")
     assert between(asked, 0, 8.9) and not any(one["with"]["find"] for one in between(asked, 0, 8.9)), "an open page alone does not search"

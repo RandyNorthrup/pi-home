@@ -99,7 +99,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
         elif path == "/watch" and page.watch is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.watch.port}/")])
         elif path == "/api/hello" and page.has_door:
-            self.json({"key": page.door.public, "shown": page.door.visible})
+            self.hello(page.door)
         elif match := re.fullmatch(r"/cover/(\d{1,3})\.jpg", path):
             picture = page.cover(int(match[1]))
             self.send(picture, "image/jpeg") if picture else self.json({"error": "There is no such picture"}, 404)
@@ -139,13 +139,16 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             self.json({"error": "That is not possible"}, 400)
 
 
+    def hello(self, door, **more):
+        """What a page has to know before it can come in."""
+        self.json({"key": door.public, "shown": door.visible, "free": door.free(self.client_address[0]), **more})
+
     def change(self, page, data):
         """What the pages about the network, Bluetooth and the store ask for."""
         if not page.has_door:
             self.json({"error": "That is not possible here"}, 404)
         elif self.path == "/api/code":
-            page.door.show()
-            self.json({"ok": True})
+            self.json({"code": page.door.show(self.client_address[0])})
         else:
             try:
                 if self.path == "/api/enter":

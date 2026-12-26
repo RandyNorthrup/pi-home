@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>The display</title>
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/watch.css">
@@ -26,7 +28,8 @@
       </form>
       <details>
         <summary>There is no display</summary>
-        <p>Choose <b>Show the code there</b>. Then read the code over SSH:</p>
+        <p>Then this phone needs no code in the Wi-Fi of the Raspberry Pi. In another network, the first one that opens this page in the 15 minutes after the power came needs none either. Choose <b>Show the code there</b>.</p>
+        <p>Or let in this one from a phone that is in already, or read the code over SSH:</p>
         <pre>cat /run/pi-home/code</pre>
       </details>
     </section>
@@ -38,25 +41,39 @@
         <div id="pad" hidden>
           <div class="side left">
             <div class="top"><button type="button" data-key="lt" aria-label="Left trigger">LT</button><button type="button" data-key="lb" aria-label="Left button">LB</button></div>
-            <div class="cross" id="cross" aria-label="Directions"><i data-way="up"></i><i data-way="left"></i><i data-way="right"></i><i data-way="down"></i></div>
+            <div class="cross" aria-label="Directions"><i data-way="up"></i><i data-way="left"></i><i data-way="right"></i><i data-way="down"></i></div>
+            <div class="stick" data-stick="left" aria-label="Left stick"><b></b></div>
           </div>
-          <div class="middle"><button type="button" data-key="select" aria-label="Select">⧉</button><button type="button" data-key="home" aria-label="Home, hold it to leave an app">⌂</button><button type="button" data-key="start" aria-label="Start">☰</button></div>
+          <div class="middle"><button type="button" data-key="select" aria-label="Select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11v11H4zM9 15v5h11V9h-5"/></svg></button><button type="button" data-key="home" aria-label="Home, hold it to leave an app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6.5 10v10h11V10"/></svg></button><button type="button" data-key="start" aria-label="Start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
           <div class="side right">
             <div class="top"><button type="button" data-key="rb" aria-label="Right button">RB</button><button type="button" data-key="rt" aria-label="Right trigger">RT</button></div>
             <div class="four"><button type="button" data-key="y">Y</button><button type="button" data-key="x">X</button><button type="button" data-key="b">B</button><button type="button" data-key="a">A</button></div>
+            <div class="stick" data-stick="right" aria-label="Right stick"><b></b></div>
           </div>
         </div>
-      </div>
-      <div class="tools">
-        <button type="button" class="plain" id="full">Full screen</button>
-        <button type="button" class="plain" id="buttons">Hide the buttons</button>
+        <button type="button" id="veil" aria-label="Show or hide the buttons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <div class="tools">
+          <div id="modes" role="group" aria-label="What this page shows">
+            <button type="button" data-mode="both">Both</button><button type="button" data-mode="picture">Picture</button><button type="button" data-mode="buttons">Buttons</button>
+          </div>
+          <button type="button" class="plain" id="swap">Use a stick</button>
+          <button type="button" class="plain" id="full">Full screen</button>
+        </div>
       </div>
       <p id="keys">With a keyboard: arrows, Enter for A, Escape for B, X, Y, and H for the home button. Hold it to leave an app.</p>
+      <p id="spare" hidden>A controller is connected, so the buttons are not needed here. Choose <b>Both</b> to see them anyway.</p>
+      <p id="drag" hidden>For the right stick, put a finger on the picture and drag it.</p>
       <details>
         <summary>For OBS, VLC and other programs</summary>
         <p>This address shows the video without a code. Give it only to people who may see everything on the display.</p>
         <button type="button" class="plain" id="link">Show the address</button>
         <pre id="address" hidden></pre>
+      </details>
+      <details>
+        <summary>Let another phone or computer in</summary>
+        <p>It opens this page as well and needs a code. The display shows it too.</p>
+        <button type="button" class="plain" id="invite">Make a code</button>
+        <pre id="invited" hidden></pre>
       </details>
       <button type="button" class="plain" id="forget" hidden>Forget this phone or computer</button>
     </section>

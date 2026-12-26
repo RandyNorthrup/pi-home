@@ -12,12 +12,14 @@ What the page asks for is sealed like on the other pages. The video itself is no
 import json
 import logging
 from pathlib import Path
+import re
 import secrets
 import socket
 import threading
 import time
 
-from .hands import Hands
+from . import presence
+from .hands import FINGERS, STICKS, Hands
 from .phones import Phones
 from .server import ASSETS, WEB, Handler, Server
 
@@ -49,7 +51,7 @@ class Viewing(Handler):
             file, kind = PAGES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/hello":
-            self.json({"key": watch.door.public, "shown": watch.door.visible, "on": watch.on, "app": watch.playing, "hands": watch.hands.there})
+            self.hello(watch.door, on=watch.on, app=watch.playing, hands=watch.hands.there, controllers=presence.controllers(), display=presence.display())
         elif path == "/live.mp4" and self.command == "GET":
             self._show(watch, dict(word.partition("=")[::2] for word in words.split("&")))
         else:
@@ -66,8 +68,7 @@ class Viewing(Handler):
     def change(self, watch, data):
         door = watch.door
         if self.path == "/api/code":
-            door.show()
-            self.json({"ok": True})
+            self.json({"code": door.show(self.client_address[0])})
             return
         try:
             if self.path == "/api/enter":
@@ -132,12 +133,25 @@ class Viewing(Handler):
             rest = eye.recv(CHUNK)
 
 
+def pressed(words):
+    """(buttons, sticks, fingers on the picture) of what a page tells, or None if that makes no sense. Each may be missing: then it is None as well."""
+    def places(what, names, least):
+        return isinstance(what, dict) and all(names(name) and isinstance(place, list) and len(place) == 2 and all(type(part) in (int, float) and least <= part <= 1 for part in place) for name, place in what.items())
+
+    down, sticks, fingers = words.get("down"), words.get("sticks", {}), words.get("fingers")
+    if down is not None and not (isinstance(down, list) and all(isinstance(word, str) for word in down)) or not places(sticks, STICKS.__contains__, -1):
+        return None
+    if fingers is not None and not (places(fingers, re.compile(r"\d{1,12}").fullmatch, 0) and len(fingers) <= FINGERS):
+        return None
+    return down, sticks, fingers
+
+
 class Watch:
     """Serves until ``close``."""
 
     def __init__(self, settings, door, *, phones=None, hands=None, eye=EYE, port=PORT, host=""):
         self.settings, self.door, self.playing = settings, door, ""       # playing: the app that is on. The display then cannot show a code
-        self.phones, self.hands, self._eye = phones or Phones(), hands or Hands(), eye
+        self.phones, self.hands, self._eye = Phones() if phones is None else phones, hands or Hands(), eye
         self.address, self._server, self.watching = (host, port), None, 0
         self._tickets, self._lock, self._over = {}, threading.Lock(), threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="watch")
@@ -215,8 +229,13 @@ class Watch:
             name = words.get("name")
             self.phones.keep(session.key, "".join(c for c in name if c.isprintable())[:40] if isinstance(name, str) else "")
             return {"value": True}
-        if what == "hold" and isinstance(words.get("down"), list) and all(isinstance(word, str) for word in words["down"]):
-            return {"value": self.hands.hold(words["down"])}
+        if what == "invite":        # somebody who is in lets another one in, also where there is no display
+            self.door.show()
+            return {"value": self.door.code}
+        if what == "hold" and (found := pressed(words)) is not None:
+            down, sticks, fingers = found
+            good = True if down is None else self.hands.hold(session.key, down, sticks)
+            return {"value": good if fingers is None else self.hands.touch(session.key, fingers) and good}
         if what == "link":
             return {"value": self.phones.link()}
         return {"error": "That is not possible."}

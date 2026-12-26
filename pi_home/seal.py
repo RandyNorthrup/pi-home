@@ -54,7 +54,7 @@ class Door:
     """Who has seen the code on the TV may come in. ``note`` is a file for the code, for a Raspberry Pi without a display."""
 
     def __init__(self, note=None):
-        self._note = note
+        self._note, self.free = note, lambda address: False      # free: whether the phone with this address needs no code, because there is no display that could show one
         self._secret = PrivateKey.generate()
         self.public = _text(bytes(self._secret.public_key))
         self._lock = threading.Lock()
@@ -68,13 +68,16 @@ class Door:
         return "".join(secrets.choice(LETTERS) for _ in range(length))
 
     # -- the code on the TV ------------------------------------------------------------------
-    def show(self):
-        """Somebody wants to see the code."""
+    def show(self, address=""):
+        """Somebody wants to see the code. The answer is a code only for a phone that needs none from the display."""
+        if self.free(address):
+            return self.invite()
         with self._lock:
             if not self.visible:
                 self.code, self._wrong = self._new(), 0
             self._until = time.monotonic() + SHOWN
             self._write(self.code)
+        return ""
 
     def hide(self):
         self._until = 0.0

@@ -73,9 +73,11 @@ async function start() {
   $("forget").hidden = !answer.known;
   open("look");
   document.body.classList.add("looking");
-  if (hello.hands && pad.hidden && localStorage.getItem("buttons") !== "no") show(true);
-  $("buttons").hidden = !hello.hands;
-  play(answer.ticket);
+  hands = hello.hands;
+  $("modes").hidden = !hands;
+  real = hello.controllers;
+  show(localStorage.getItem("mode") || "both");
+  if (mode === "buttons") say(""); else play(answer.ticket);
 }
 
 /** Play until something goes wrong, and then begin again. */
@@ -110,23 +112,24 @@ async function feed(answer) {
   source.duration = Infinity;
   video.play().catch(() => {});
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    await put(buffer, value);
+    const { done: over, value } = await reader.read();
+    if (over) return;
+    await done(buffer, () => buffer.appendBuffer(value));
     if (video.error) throw video.error;
-    follow(buffer);
+    await follow(buffer);
   }
 }
 
-function put(buffer, bytes) {
-  return new Promise((done, failed) => {
-    buffer.addEventListener("updateend", done, { once: true });
-    try { buffer.appendBuffer(bytes); } catch (reason) { failed(reason); }
+/** The player does one thing after the other, and complains if somebody does not wait for that. */
+function done(buffer, work) {
+  return new Promise((finished, failed) => {
+    buffer.addEventListener("updateend", finished, { once: true });
+    try { work(); } catch (reason) { failed(reason); }
   });
 }
 
 /** Stay close to the newest picture, and forget the old ones. */
-function follow(buffer) {
+async function follow(buffer) {
   const parts = video.buffered;
   if (!parts.length) return;
   const begin = parts.start(parts.length - 1), end = parts.end(parts.length - 1), behind = end - video.currentTime;
@@ -134,65 +137,148 @@ function follow(buffer) {
   else video.playbackRate = behind > FAR ? 1.15 : 1;
   if (video.paused && !document.hidden) video.play().catch(() => {});
   if (video.readyState > 2) say("");
-  if (parts.start(0) < video.currentTime - OLD && !buffer.updating) buffer.remove(0, video.currentTime - OLD / 2);
+  if (parts.start(0) < video.currentTime - OLD) await done(buffer, () => buffer.remove(0, video.currentTime - OLD / 2));
 }
 
 function say(text) { if ($("say").textContent !== text) $("say").textContent = text; }
 
 /* ---------- the buttons ---------- */
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "a", Escape: "b", Backspace: "b", x: "x", y: "y", h: "home", q: "lb", e: "rb", 1: "lt", 3: "rt", Tab: "select", " ": "start" };
-const down = new Map();       // what is down, and what holds it: a finger or a key
-let told = "", telling = false;
+const AGAIN = 150, PACE = 40, BRIEF = 50, AWAKE = 20000;        // milliseconds: tell again what is held, tell how something moves, the least that a button is down, and keep the controller
+const down = new Map();       // what is down, and what holds it: a finger, a key, or a controller at this phone
+const lean = {};              // where the sticks are, from -1 to 1. One that rests is not in here
+const glass = {};             // where fingers are on the picture, from 0 to 1
+const pending = [];             // what Pi Home has to hear, in order. A short tap is not lost, however slow the network is
+let last = null, said = 0, telling = false, pads = false, touches = false, wake = () => {};
+const held = () => [...new Set([...down.values()].flat())].sort();
+const rest = (milliseconds) => new Promise((go) => { wake = go; setTimeout(go, milliseconds); });
 
-/** Tell what is down whenever that changes, and now and then while it stays, because Pi Home lets go of everything that nobody talks about. */
+/** What is pressed now. ``parts`` is everything that comes and goes, and not where it is. A page that has only used one kind says nothing about the other. */
+function state() {
+  const buttons = held(), fingers = Object.keys(glass);
+  return {
+    parts: [...buttons, ...Object.keys(lean).map((name) => `stick ${name}`), ...fingers.map((name) => `finger ${name}`)],
+    words: { ...(pads && { down: buttons, sticks: { ...lean } }), ...(touches && { fingers: { ...glass } }) },
+  };
+}
+const same = (one, other) => Boolean(one && other) && one.parts.join() === other.parts.join();
+
+/** Something has changed. If it has only moved, the newest place is enough. */
+function note() {
+  const now = state();
+  if (pending.length && same(pending.at(-1), now)) pending[pending.length - 1] = now; else pending.push(now);
+  wake();
+  tell();
+}
+
+/** Tell Pi Home, and now and then also what stays, because it lets go of everything that nobody talks about. */
 async function tell() {
   if (telling) return;
   telling = true;
   try {
     for (;;) {
-      const now = [...new Set([...down.values()].flat())].sort(), text = now.join();
-      if (text === told && !now.length) break;
-      if (text === told) await wait(150);
-      told = text;
-      await ask("hold", { down: now });
+      if (!pending.length) {
+        if (!last?.parts.length) break;
+        await rest(AGAIN);
+        if (!pending.length) pending.push(last);
+      }
+      const gone = Date.now() - said, moves = pending.length === 1 && pending[0] !== last && same(pending[0], last);
+      if (moves && gone < PACE) { await rest(PACE - gone); continue; }
+      if (gone < BRIEF && last?.parts.some((part) => !pending[0].parts.includes(part))) await wait(BRIEF - gone);
+      last = pending.shift();
+      said = Date.now();
+      say(await askAgain("hold", last.words) ? "" : "Four phones have a controller already.");
     }
-  } catch { told = ""; } finally { telling = false; }
+  } catch {
+    pending.length = 0;
+    last = null;
+  } finally { telling = false; }
 }
+setInterval(() => { if (pads && !document.hidden && !telling && !$("look").hidden && mode !== "picture") { pending.push(state()); tell(); } }, AWAKE);
 
 function press(who, words) {
   if (words.length) down.set(who, words); else down.delete(who);
-  const on = new Set([...down.values()].flat());
+  pads = true;
+  note();
+  const on = new Set(held());
   for (const part of pad.querySelectorAll("[data-key], [data-way]")) part.classList.toggle("on", on.has(part.dataset.key || part.dataset.way));
-  tell();
+}
+
+/** ``x`` and ``y``: how far the finger is from the middle, 1 for the edge. */
+function push(name, x, y) {
+  const far = Math.hypot(x, y), most = Math.max(1, far), knob = pad.querySelector(`[data-stick=${name}] b`);
+  if (far < 0.08) delete lean[name]; else lean[name] = [Math.round(x / most * 100) / 100, Math.round(y / most * 100) / 100];
+  knob.style.translate = `${x / most * 60}% ${y / most * 60}%`;
+  pads = true;
+  note();
+}
+
+/** Where a finger is on a part, from -1 to 1. */
+function place(part, event) {
+  const box = part.getBoundingClientRect();
+  return [(event.clientX - box.left) / box.width * 2 - 1, (event.clientY - box.top) / box.height * 2 - 1];
 }
 
 /** Which directions a finger on the cross means. Between two of them it means both. */
-function ways(event) {
-  const box = $("cross").getBoundingClientRect(), x = (event.clientX - box.left) / box.width - 0.5, y = (event.clientY - box.top) / box.height - 0.5;
-  if (Math.hypot(x, y) < 0.09) return [];
-  const found = [];
+function ways(part, event) {
+  const [x, y] = place(part, event), found = [];
+  if (Math.hypot(x, y) < 0.18) return [];
   if (Math.abs(x) > Math.abs(y) * 0.45) found.push(x < 0 ? "left" : "right");
   if (Math.abs(y) > Math.abs(x) * 0.45) found.push(y < 0 ? "up" : "down");
   return found;
 }
 
-pad.addEventListener("pointerdown", (event) => {
-  const key = event.target.closest("[data-key]"), cross = event.target.closest("#cross");
-  if (!key && !cross) return;
-  event.preventDefault();
-  (key || cross).setPointerCapture(event.pointerId);
-  press(event.pointerId, key ? [key.dataset.key] : ways(event));
-});
-pad.addEventListener("pointermove", (event) => {
-  if (down.has(event.pointerId) && event.target.closest("#cross")) {
-    const now = ways(event);
-    if (now.join() !== down.get(event.pointerId).join() && now.length) press(event.pointerId, now);
-  }
-});
-for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEventListener(end, (event) => { if (down.has(event.pointerId)) press(event.pointerId, []); });
-pad.addEventListener("contextmenu", (event) => event.preventDefault());
+const fingers = new Map();      // what each finger does: a function for when it moves, and one for when it goes
+function finger(part, begin) {
+  part.addEventListener("pointerdown", (event) => {
+    const does = event.button ? null : begin(event);
+    if (!does) return;
+    event.preventDefault();
+    (does.part || part).setPointerCapture(event.pointerId);
+    fingers.set(event.pointerId, does);
+  });
+  part.addEventListener("pointermove", (event) => fingers.get(event.pointerId)?.move?.(event));
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) part.addEventListener(end, (event) => {
+    const does = fingers.get(event.pointerId);
+    fingers.delete(event.pointerId);
+    does?.end(end);
+  });
+  part.addEventListener("contextmenu", (event) => event.preventDefault());
+}
 
-const typing = (event) => $("look").hidden || pad.hidden || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("button, a, summary, input");
+finger(pad, (event) => {
+  const key = event.target.closest("[data-key]"), cross = event.target.closest(".cross"), stick = event.target.closest(".stick"), who = event.pointerId;
+  const end = () => press(who, []);
+  if (key) { press(who, [key.dataset.key]); return { part: key, end }; }
+  if (cross) {
+    press(who, ways(cross, event));
+    return { part: cross, end, move(now) { const words = ways(cross, now); if (words.length && words.join() !== down.get(who)?.join()) press(who, words); } };
+  }
+  if (!stick) return null;
+  const name = stick.dataset.stick, move = (now) => push(name, ...place(stick, now).map((far) => far / 0.7));
+  move(event);
+  return { part: stick, move, end: () => push(name, 0, 0) };
+});
+
+/** Where a finger is in the picture, from 0 to 1. It may have black edges, and those do not count. */
+function spot(event) {
+  const box = video.getBoundingClientRect(), wide = video.videoWidth || 16, high = video.videoHeight || 9, size = Math.min(box.width / wide, box.height / high);
+  return [(event.clientX - box.left - box.width / 2) / (wide * size) + 0.5, (event.clientY - box.top - box.height / 2) / (high * size) + 0.5];
+}
+const inside = (places) => places.map((part) => Math.round(Math.max(0, Math.min(1, part)) * 10000) / 10000);
+
+/* A finger on the picture is a finger on the display. With a stick instead of the cross, it is the right stick: it begins where the finger is. */
+finger(video, (event) => {
+  if (!hands) return null;
+  const { clientX: x, clientY: y } = event, name = String(Math.abs(event.pointerId));
+  if (mode === "both" && document.body.classList.contains("sticky")) return { move: (now) => push("right", (now.clientX - x) / 70, (now.clientY - y) / 70), end: () => push("right", 0, 0) };
+  const at = spot(event), put = (places) => { touches = true; if (places) glass[name] = inside(places); else delete glass[name]; note(); };
+  if (at.some((part) => part < 0 || part > 1)) return null;
+  put(at);
+  return { move: (now) => put(spot(now)), end: () => put(null) };
+});
+
+const typing = (event) => $("look").hidden || !hands || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("button, a, summary, input");
 addEventListener("keydown", (event) => {
   const word = KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
   if (!word || typing(event)) return;
@@ -200,29 +286,92 @@ addEventListener("keydown", (event) => {
   if (!event.repeat) press(event.code, [word]);
 });
 addEventListener("keyup", (event) => { if (down.has(event.code)) press(event.code, []); });
-addEventListener("blur", () => { for (const who of [...down.keys()]) press(who, []); });
+addEventListener("blur", () => { for (const who of [...down.keys()]) press(who, []); for (const name of Object.keys(lean)) push(name, 0, 0); });
 
-function show(on) {
-  pad.hidden = !on;
-  $("buttons").textContent = on ? "Hide the buttons" : "Show the buttons";
+/* A controller at this phone or computer is one at the Raspberry Pi. */
+const STANDARD = ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "select", "start", "", "", "up", "down", "left", "right", "home"];
+let mine = 0;       // how many there are
+function listen() {
+  const found = [...(navigator.getGamepads?.() || [])].filter((one) => one?.connected && one.mapping === "standard");
+  if (found.length !== mine) { mine = found.length; chosen = false; fit(); }
+  if (!found.length) { for (const name of [...down.keys()]) if (String(name).startsWith("pad")) press(name, []); return; }
+  requestAnimationFrame(listen);
+  if ($("look").hidden || !hands) return;
+  const words = found.flatMap((one) => one.buttons.map((button, number) => (button.value > 0.4 ? STANDARD[number] : "")).filter(Boolean)).sort();
+  if (words.join() !== (down.get("pad") || []).join()) press("pad", words);
+  for (const [name, at] of [["left", 0], ["right", 2]]) {
+    const [x, y] = found.map((one) => one.axes.slice(at, at + 2)).sort((one, other) => Math.hypot(...other) - Math.hypot(...one))[0], still = Math.hypot(x, y) < 0.12;
+    const before = lean[name] || [0, 0];
+    if (still ? sticks.has(name) : Math.hypot(x - before[0], y - before[1]) > 0.02) push(name, still ? 0 : x, still ? 0 : y);
+    if (still) sticks.delete(name); else sticks.add(name);
+  }
+}
+const sticks = new Set();       // those that such a controller moves
+addEventListener("gamepadconnected", () => { if (!mine) listen(); });
+
+/* ---------- what the page shows ---------- */
+let mode = "both", hands = false, real = 0, chosen = false;       // real: controllers at the Raspberry Pi. chosen: whether somebody wants the buttons although there is one
+
+/** The picture with the buttons, only the picture for one more display, or only the buttons for a controller. */
+function show(what) {
+  mode = hands ? what : "picture";
+  fit();
+  for (const button of $("modes").children) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
 }
 
-$("buttons").onclick = () => {
-  show(pad.hidden);
-  localStorage.setItem("buttons", pad.hidden ? "no" : "yes");
-  $("buttons").blur();
-};
+/** Nobody needs the buttons on the glass while there is a real controller. They come back by themselves. */
+function fit() {
+  const spare = mode === "both" && real + mine > 0 && !chosen;
+  pad.hidden = mode === "picture" || spare;
+  document.body.classList.toggle("pressing", !pad.hidden);
+  document.body.classList.toggle("padonly", mode === "buttons");
+  $("spare").hidden = !spare;
+  $("swap").hidden = pad.hidden || mode !== "both";
+  $("drag").hidden = $("swap").hidden || !document.body.classList.contains("sticky");
+}
 
-/* ---------- the rest ---------- */
+/** Somebody has plugged in a controller, or taken it away. */
+function count(now) {
+  if (now === real) return;
+  real = now;
+  chosen = false;
+  fit();
+}
+
+function swap(on) {
+  document.body.classList.toggle("sticky", on);
+  $("swap").textContent = on ? "Use the cross" : "Use a stick";
+  fit();
+}
+
+for (const button of $("modes").children) button.onclick = () => {
+  const before = mode;
+  chosen = true;
+  localStorage.setItem("mode", button.dataset.mode);
+  show(button.dataset.mode);
+  button.blur();
+  if ((before === "buttons") !== (mode === "buttons")) refresh();      // the video begins or ends
+};
+$("swap").onclick = () => {
+  localStorage.setItem("stick", document.body.classList.contains("sticky") ? "no" : "yes");
+  swap(localStorage.getItem("stick") === "yes");
+  $("swap").blur();
+};
 $("full").onclick = () => {
   $("full").blur();
   if (document.fullscreenElement) document.exitFullscreen();
   else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
   else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
 };
+
+/* ---------- the rest ---------- */
 $("link").onclick = async () => {
   $("address").textContent = `${location.origin}/live.mp4?key=${await askAgain("link")}`;
   $("address").hidden = false;
+};
+$("invite").onclick = async () => {
+  $("invited").textContent = await askAgain("invite");
+  $("invited").hidden = false;
 };
 $("forget").onclick = async () => {
   await ask("forget").catch(() => {});
@@ -232,6 +381,7 @@ $("forget").onclick = async () => {
   await enterHere();
 };
 $("retry").onclick = () => refresh().catch(() => {});
+swap(localStorage.getItem("stick") === "yes");
 $("apps").href = `http://${location.hostname}/`;
 
 async function enterHere() {
@@ -270,6 +420,19 @@ async function refresh() {
     else fail(reason instanceof No ? reason.message : "The Raspberry Pi does not answer. Is this phone in the same network?");
   }
 }
+
+/* Where the buttons lie on the picture, this takes them away, and it fades while nobody touches the page. */
+$("veil").onclick = () => { document.body.classList.toggle("bare"); $("veil").blur(); };
+let fading = 0;
+function stir() {
+  document.body.classList.remove("still");
+  clearTimeout(fading);
+  fading = setTimeout(() => document.body.classList.add("still"), 4000);
+}
+for (const what of ["pointerdown", "pointermove", "keydown"]) document.addEventListener(what, stir, { passive: true });
+
+/* Whether a controller has come or gone. The video itself does not tell. */
+keep(async () => { if (!$("look").hidden) count((await stillHere()).controllers); }, () => 2500);
 
 /* A page that nobody sees needs no video. */
 document.addEventListener("visibilitychange", () => { if (document.hidden) close(); else if (!$("look").hidden) refresh(); });

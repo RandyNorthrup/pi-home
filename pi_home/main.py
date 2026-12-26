@@ -18,7 +18,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 
 import pygame
 
-from . import apps as shelf, console, network, remote, system
+from . import apps as shelf, console, network, presence, remote, system
 from .bluetooth import Bluetooth
 from .button import HomeButton
 from .files import Files
@@ -35,6 +35,7 @@ log = logging.getLogger("pi_home")
 
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
+FIRST = 900.0           # seconds after the power came in which the first phone is let in without a code, if there is no display
 LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
 
 
@@ -57,9 +58,19 @@ class Home:
         self.files, self.share = Files(), Share()
         self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
         self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0)     # so does this one
+        if self.door is not None:
+            self.door.free = self._is_free
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
         if system.is_old():
             system.renew(self._renewed)
+
+    def _is_free(self, address):
+        """Whether a phone needs no code. Without a display nobody could read one. Then the password of the hotspot is enough, or being paired, or being the first one after the power came."""
+        if presence.display():
+            return False
+        now, near = self.net.now, address.rpartition(".")[0]
+        ours = [own.split(":")[0].rpartition(".")[0] for own in (now.portal if now.hotspot else "", now.bluetooth) if own]
+        return near in ours or not len(self.watch.phones) and presence.awake() < FIRST
 
     def _renewed(self, trouble):
         """The installer has run again."""

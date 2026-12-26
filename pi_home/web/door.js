@@ -105,10 +105,28 @@ async function attempt(work, place) {
 async function enter() {
   line = null;
   remember();
-  let shown = false;
-  try { shown = (await stillHere()).shown; } catch { /* the first press of a button will say so */ }
-  asked(shown);
+  let hello = {};
+  try { hello = await stillHere(); } catch { /* the first press of a button will say so */ }
+  if (hello.free && Date.now() - freed > 5000) {
+    freed = Date.now();
+    try {
+      await comeInFree();
+      await refresh();
+      return;
+    } catch { /* then with the code */ }
+  }
+  asked(Boolean(hello.shown));
   open("enter");
+}
+
+let freed = 0;
+
+/** There is no display that could show a code, and this phone is one that needs none. */
+async function comeInFree() {
+  const answer = await send("/api/code", {}), { code } = await answer.json();
+  if (!code) throw new No("There is a display again.");
+  await comeIn(code);
+  if (typeof keepMe === "function") await keepMe();
 }
 
 function asked(shown) {
@@ -120,6 +138,8 @@ function asked(shown) {
 $("show-code").onclick = () => attempt(async () => {
   const answer = await send("/api/code", {}).catch(() => { throw new Away(); });
   if (!answer.ok) await stillHere();
+  const { code } = await answer.json();
+  if (code) { await comeIn(code); await refresh(); return; }
   asked(true);
 }, $("code-form"));
 

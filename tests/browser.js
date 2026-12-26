@@ -33,7 +33,14 @@ function part(id = "") {
   its.append = (...children) => { its.children.push(...children); };
   its.querySelector = () => part();
   its.querySelectorAll = () => [];
-  its.classList = { add() {}, toggle() {} };
+  const classes = new Set();
+  its.classList = { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; } };
+  its.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1600, height: 900 });
+  its.setPointerCapture = () => {};
+  its.events = {};
+  its.addEventListener = (what, work) => { its.events[what] = work; };
+  its.removeAttribute = its.load = its.blur = () => {};
+  its.play = async () => {};
   its.focus = () => {};
   its.previousElementSibling = {};
   return its;
@@ -44,18 +51,20 @@ for (const [, , id, more] of html.matchAll(/<(\w+)[^>]*?\sid="([\w-]+)"([^>]*)>/
 const document = {
   hidden: false, createElement: () => part(), getElementById: (id) => parts[id] || null, querySelector: () => part(),
   querySelectorAll: (which) => (which === "main > section" ? sections.map((id) => parts[id]) : []),
-  addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); },
+  addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); }, body: part(), activeElement: null,
 };
 const see = async (seen) => { document.hidden = !seen; for (const work of listeners) work(); await settle(); };
 
 /* ---------- the Raspberry Pi ---------- */
-const pi = { nacl: null, asked: [], state: null };
+const pi = { nacl: null, asked: [], state: null, controllers: 0 };
 const answer = (value) => ({ ok: true, status: 200, json: async () => value });
 const text = (bytes) => Buffer.from(bytes).toString("base64");
 async function fetch(address, options = {}) {
   const asked = { at: Math.round((now - 1e12) / 100) / 10, address };
   pi.asked.push(asked);
   if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false });
+  if (address === "/api/hello") return answer({ key: text(shared), shown: false, on: true, app: "", hands: true, controllers: pi.controllers });
+  if (address.startsWith("/live.mp4")) return film(asked, options.signal);
   if (address !== "/api/do") return answer({});
   const bytes = Buffer.from(JSON.parse(options.body).sealed, "base64"), box = pi.nacl.box;
   const message = JSON.parse(Buffer.from(box.open.after(new Uint8Array(bytes.subarray(24)), new Uint8Array(bytes.subarray(0, 24)), shared)).toString());
@@ -65,13 +74,28 @@ async function fetch(address, options = {}) {
   return answer({ sealed: text(Buffer.concat([nonce, sealed])) });
 }
 
+/** A video that never ends: ten pieces in a second, always two together, until the page has enough. ``asked.end`` is when that was. */
+function film(asked, signal) {
+  signal.onabort = () => { asked.end = Math.round((now - 1e12) / 100) / 10; };
+  let count = 0;
+  const read = () => new Promise((done, failed) => { if (signal.aborted) failed(new Error("aborted")); else later(() => done({ done: false, value: new Uint8Array(9) }), (count += 1) % 2 ? 200 : 0, false); });
+  return { ok: true, headers: { get: () => "video/mp4" }, body: { getReader: () => ({ read }) } };
+}
+class MediaSource {
+  static isTypeSupported() { return true; }
+  addEventListener(what, work) { later(work, 1, false); }
+  addSourceBuffer() { const its = part(); its.appendBuffer = its.remove = () => { if (its.updating) throw new Error("one thing after the other"); its.updating = true; later(() => { its.updating = false; its.events.updateend(); }, 1, false); }; return its; }
+}
+
 const shared = new Uint8Array(32).fill(7);
 const kept = { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
+const everywhere = {};
 class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
-  document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console, Date: Clock, Image: function () { return part(); },
+  document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console: { ...console, info: console.error }, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
-  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/" }, history: { replaceState() {} }, scrollTo() {}, addEventListener() {},
+  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, navigator: { userAgent: "" }, AbortController, MediaSource, matchMedia: () => ({ matches: false }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
 });
 world.self = world;
 
@@ -84,6 +108,41 @@ const scenes = {
   async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async store() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async files() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async watch() {
+    const key = async (what, name) => { everywhere[what]({ key: name, code: name, target: { closest: () => null }, preventDefault() {} }); await settle(); };
+    parts.screen.buffered = { length: 1, start: () => 0, end: () => (now - 1e12) / 1000 };
+    Object.assign(parts.screen, { currentTime: 0, readyState: 4 });
+    await pass(1);
+    parts.screen.currentTime = 0.99;
+    await pass(4);
+    said.push(parts.look.hidden, parts.pad.hidden, parts.say.textContent, Math.round(parts.screen.currentTime * 10) / 10);
+    await key("keydown", "ArrowRight");
+    await key("keydown", "Enter");
+    await pass(1);
+    await key("keyup", "Enter");
+    await pass(1);
+    everywhere.blur();
+    await pass(5);
+    await see(false);
+    await pass(600);
+    await see(true);
+    await pass(60);
+    await key("keydown", "x");      // a tap between two steps of the network
+    await key("keyup", "x");
+    await pass(1);
+    const finger = async (what, x, y) => { parts.screen.events[what]({ pointerId: 5, clientX: x, clientY: y, button: 0, preventDefault() {} }); await settle(); };
+    await finger("pointerdown", 400, 450);
+    for (let step = 1; step <= 10; step += 1) { await finger("pointermove", 400 + step * 80, 450); await pass(0.01); }
+    await finger("pointerup", 1200, 450);
+    await pass(1);
+    said.push(parts.pad.hidden);
+    pi.controllers = 1;
+    await pass(3);
+    said.push(parts.pad.hidden, parts.spare.hidden);
+    pi.controllers = 0;
+    await pass(3);
+    said.push(parts.pad.hidden);
+  },
   async bluetooth() {
     await pass(9);
     await click("find");
@@ -111,7 +170,7 @@ const scenes = {
 };
 const said = [];
 pi.state = {
-  bluetooth: calm, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
+  bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
   network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
 }[page];
 (async () => {

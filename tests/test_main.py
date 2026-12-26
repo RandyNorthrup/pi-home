@@ -6,6 +6,7 @@ import signal
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -25,11 +26,27 @@ def home():
     home.button.close()
     home.store.close()
     home.desk.close()
+    home.watch.close()
 
 
 def app(install, code, **facts):
     install("Test", code, **facts)
     return apps.find()[0]
+
+
+def test_without_a_display_some_phones_need_no_code(home, monkeypatch):
+    here = SimpleNamespace(display=lambda: False, awake=lambda: 60.0)
+    monkeypatch.setattr(main, "presence", here)
+    monkeypatch.setattr(home, "net", SimpleNamespace(now=network.Now(hotspot=True, portal="192.168.4.1:8080", bluetooth="192.168.5.1")))
+    assert home._is_free("10.0.0.7"), "the first one after the power came"
+    home.watch.phones.keep("KEY", "iPhone")
+    assert not home._is_free("10.0.0.7"), "but only the first one"
+    assert home._is_free("192.168.4.20") and home._is_free("192.168.5.20"), "the hotspot has a password, and a paired phone has been let in before"
+    home.watch.phones.forget()
+    here.awake = lambda: 3600.0
+    assert not home._is_free("10.0.0.7"), "and not for ever"
+    here.display = lambda: True
+    assert not home._is_free("192.168.4.20"), "guests in the hotspot look at the display for the code"
 
 
 def test_an_app_runs_in_its_folder_and_knows_that_there_is_a_home_screen(home, install):

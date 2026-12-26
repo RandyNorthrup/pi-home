@@ -1,56 +1,106 @@
 /* the page that shows the display */
-.watch { max-width: 1100px; --glass: rgb(20 20 22 / .55); }
-.watch main, .watch header { max-width: 1060px; }
-.watch #enter, .watch #off, .watch header, .watch footer { max-width: 560px; margin-inline: auto; }
+.watch { --wide: 560px; --glass: rgb(70 70 78 / .55); max-width: none; }
+.watch header, .watch main, .watch footer { max-width: var(--wide); margin-inline: auto; }
+.watch.looking { --wide: min(1060px, max(480px, (100dvh - 170px) * 16 / 9)); }
+.watch.looking.pressing { --wide: min(1060px, max(480px, (100dvh - 420px) * 16 / 9)); }     /* the picture and the buttons are on the glass together */
 #stage { position: relative; margin-top: 10px; }
 #screen { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; object-fit: contain; }
 .watch #stage #say { position: absolute; inset: 0 0 auto; margin: 0; padding: 14px 18px; color: #fff; text-shadow: 0 1px 6px #000; pointer-events: none; }
 .watch details { margin-top: 18px; }
 .watch summary { padding: 8px 0; color: var(--accent); cursor: pointer; }
 .watch pre { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: var(--key); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font: 15px/1.4 ui-monospace, monospace; }
-.watch .tools { display: flex; gap: 10px; }
-#keys { margin-top: 14px; font-size: 15px; }
+.watch .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.watch .tools .plain { flex: 1 1 140px; width: auto; min-height: 46px; margin: 0; padding: 8px 12px; }
+#modes { display: flex; flex: 1 1 260px; border-radius: 12px; background: var(--key); }
+#modes button { min-height: 46px; border-radius: 12px; text-align: center; }
+#modes button[aria-pressed=true] { background: var(--accent); color: var(--ground); font-weight: 700; }
+.watch [hidden] { display: none !important; }
+#screen { touch-action: none; }
+#veil { display: none; }
+.watch .plain { justify-content: center; text-align: center; }
+#keys, #drag, #spare { margin-top: 14px; font-size: 15px; }
 @media (hover: none) { #keys { display: none; } }
 
-#pad { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 10px; margin-top: 14px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-#pad button { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: var(--key); color: var(--text); font-weight: 700; }
+/* --s is the size of the cross and of the four buttons. Two of them and the middle fit on every phone. */
+#pad { --s: min(158px, (100vw - 106px) / 2); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; margin-top: 14px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#pad button { display: grid; place-items: center; width: calc(var(--s) * .37); height: calc(var(--s) * .37); border-radius: 50%; background: var(--key); color: var(--text); font-weight: 700; }
+#pad svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
 #pad .on { background: var(--accent); color: var(--ground); }
-#pad .top { display: flex; gap: 10px; margin-bottom: 14px; }
-#pad .top button { width: 62px; height: 40px; border-radius: 14px; }
+#pad .top { display: flex; justify-content: space-between; margin-bottom: 14px; }
+#pad .top button { width: calc(var(--s) * .47); height: 42px; border-radius: 14px; }
 #pad .left { justify-self: start; }
 #pad .right { justify-self: end; }
-#pad .right .top { justify-content: flex-end; }
-#pad .middle { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; }
-#pad .middle button { width: 46px; height: 46px; font-size: 20px; }
-#pad .four { position: relative; width: 158px; height: 158px; }
+#pad .left, #pad .right { width: var(--s); }
+#pad .middle { display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(var(--s) / 2 - 79px); }
+#pad .middle button { width: 46px; height: 46px; }
+#pad .four, #pad .cross, #pad .stick { position: relative; height: var(--s); }
+#pad .stick { display: none; border-radius: 50%; background: var(--key); }
+#pad .stick b { position: absolute; inset: 28%; border-radius: 50%; background: var(--text); opacity: .75; }
+.sticky #pad .cross { display: none; }
+.sticky #pad .left .stick { display: block; }
 #pad .four button { position: absolute; }
-#pad [data-key=y] { left: 50px; top: 0; } #pad [data-key=x] { left: 0; top: 50px; } #pad [data-key=b] { right: 0; top: 50px; } #pad [data-key=a] { left: 50px; bottom: 0; }
-#pad .cross { position: relative; width: 158px; height: 158px; }
+#pad [data-key=y] { left: 31.5%; top: 0; } #pad [data-key=x] { left: 0; top: 31.5%; } #pad [data-key=b] { right: 0; top: 31.5%; } #pad [data-key=a] { left: 31.5%; bottom: 0; }
 #pad .cross i { position: absolute; background: var(--key); }
 #pad .cross i::after { content: ""; position: absolute; inset: 0; margin: auto; width: 0; height: 0; border: 9px solid transparent; border-bottom-color: var(--text); border-top: 0; }
-#pad .cross i[data-way=up] { left: 53px; top: 0; width: 52px; height: 79px; border-radius: 14px 14px 0 0; } #pad .cross i[data-way=down] { left: 53px; bottom: 0; width: 52px; height: 79px; border-radius: 0 0 14px 14px; }
-#pad .cross i[data-way=left] { left: 0; top: 53px; width: 79px; height: 52px; border-radius: 14px 0 0 14px; } #pad .cross i[data-way=right] { right: 0; top: 53px; width: 79px; height: 52px; border-radius: 0 14px 14px 0; }
-#pad .cross i[data-way=up]::after { top: -34px; } #pad .cross i[data-way=down]::after { bottom: -34px; rotate: 180deg; }
-#pad .cross i[data-way=left]::after { left: -36px; rotate: -90deg; } #pad .cross i[data-way=right]::after { right: -36px; rotate: 90deg; }
+#pad .cross i[data-way=up] { left: 33.5%; top: 0; width: 33%; height: 50%; border-radius: 14px 14px 0 0; } #pad .cross i[data-way=down] { left: 33.5%; bottom: 0; width: 33%; height: 50%; border-radius: 0 0 14px 14px; }
+#pad .cross i[data-way=left] { left: 0; top: 33.5%; width: 50%; height: 33%; border-radius: 14px 0 0 14px; } #pad .cross i[data-way=right] { right: 0; top: 33.5%; width: 50%; height: 33%; border-radius: 0 14px 14px 0; }
+#pad .cross i[data-way=up]::after { top: -40%; } #pad .cross i[data-way=down]::after { bottom: -40%; rotate: 180deg; }
+#pad .cross i[data-way=left]::after { left: -40%; rotate: -90deg; } #pad .cross i[data-way=right]::after { right: -40%; rotate: 90deg; }
 #pad .cross i.on { z-index: 1; }
-@media (max-width: 380px) { #pad { gap: 4px; } #pad .middle button { width: 42px; height: 42px; } #pad .top button { width: 56px; } }
 
-/* a phone on its side: the picture fills it, with the buttons on top */
-#stage:fullscreen { margin: 0; background: #000; }
-#stage:fullscreen #screen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
-#stage:fullscreen #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
-#stage:fullscreen #pad button, #stage:fullscreen #pad .cross i { background: var(--glass); color: #fff; }
+/* only the buttons: this phone is a controller, with everything that a real one has */
+.padonly #screen, .padonly #drag { display: none; }
+.padonly #stage #say:not(:empty) { position: static; color: var(--text); text-shadow: none; }
+.padonly #pad .cross, .padonly #pad .left .stick, .padonly #pad .right .stick { display: block; }
+.padonly #pad .stick { margin-top: 22px; }
+.padonly #pad .middle { padding-bottom: calc(var(--s) * 1.5 + 22px - 79px); }
+
+/* a phone on its side, or the whole screen: the picture fills it, with the buttons on top. A tap on the picture takes them away */
+#stage:fullscreen { position: fixed; inset: 0; margin: 0; background: #000; }
+#stage:fullscreen #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+#stage:fullscreen #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
+#stage:fullscreen #pad button, #stage:fullscreen #pad .cross i, #stage:fullscreen #pad .stick, #stage:fullscreen #modes, #stage:fullscreen .tools .plain { background: var(--glass); color: #fff; }
+#stage:fullscreen #pad .stick b { background: #fff; }
 #stage:fullscreen #pad .cross i::after { border-bottom-color: #fff; }
-#stage:fullscreen #pad .on { background: var(--accent); color: #000; }
-#stage:fullscreen #pad .middle { flex-direction: row; justify-self: center; }
+#stage:fullscreen #pad .on, #stage:fullscreen #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
+#stage:fullscreen #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
+#stage:fullscreen #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; background: var(--glass); color: #fff; transition: opacity .5s; }
+#stage:fullscreen #veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
+.bare.still #stage:fullscreen #veil, .still:not(.pressing) #stage:fullscreen #veil, .still:not(.pressing) #stage:fullscreen .tools { opacity: 0; pointer-events: none; }
+#stage:fullscreen .tools { transition: opacity .5s; position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; }
+#stage:fullscreen .tools .plain, #stage:fullscreen #modes, #stage:fullscreen #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
+#stage:fullscreen #modes { padding: 0; }
+.bare #stage:fullscreen #pad, .bare #stage:fullscreen .tools { display: none; }
+.padonly #stage:fullscreen #pad { --s: min(24dvw - 36px, 62dvh); inset-block: 0; align-items: center; }
+.padonly #stage:fullscreen #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
+.padonly #stage:fullscreen #pad .top { grid-column: 1; }
+.padonly #stage:fullscreen #pad .right .top, .padonly #stage:fullscreen #pad .four { grid-column: 2; }
+.padonly #stage:fullscreen #pad .right .stick { grid-area: 2 / 1; }
+.padonly #stage:fullscreen #pad .stick { margin: 0; }
+.padonly #stage:fullscreen #pad .middle { flex-direction: column; }
 @media (orientation: landscape) and (max-height: 540px) {
   .watch.looking { padding: 0; background: #000; }
-  .watch.looking header, .watch.looking footer, .watch.looking .tools, .watch.looking #keys, .watch.looking details, .watch.looking #forget { display: none; }
-  .watch.looking #stage { position: fixed; inset: 0; margin: 0; }
-  .watch.looking #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-  .watch.looking #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
-  .watch.looking #pad button, .watch.looking #pad .cross i { background: var(--glass); color: #fff; }
-  .watch.looking #pad .cross i::after { border-bottom-color: #fff; }
-  .watch.looking #pad .on { background: var(--accent); color: #000; }
-  .watch.looking #pad .middle { flex-direction: row; justify-self: center; }
+  .watch.looking header, .watch.looking footer, .watch.looking #keys, .watch.looking #drag, .watch.looking #spare, .watch.looking details, .watch.looking #forget { display: none; }
+  .looking #stage { position: fixed; inset: 0; margin: 0; background: #000; }
+  .looking #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+  .looking #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
+  .looking #pad button, .looking #pad .cross i, .looking #pad .stick, .looking #modes, .looking .tools .plain { background: var(--glass); color: #fff; }
+  .looking #pad .stick b { background: #fff; }
+  .looking #pad .cross i::after { border-bottom-color: #fff; }
+  .looking #pad .on, .looking #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
+  .looking #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
+  .looking #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; background: var(--glass); color: #fff; transition: opacity .5s; }
+  .looking #veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
+  .looking.bare.still #veil, .looking.still:not(.pressing) #veil, .looking.still:not(.pressing) .tools { opacity: 0; pointer-events: none; }
+  .looking .tools { transition: opacity .5s; position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; }
+  .looking .tools .plain, .looking #modes, .looking #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
+  .looking #modes { padding: 0; }
+  .bare #pad, .bare .tools { display: none; }
+  .padonly #pad { --s: min(24dvw - 36px, 62dvh); inset-block: 0; align-items: center; }
+  .padonly #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
+  .padonly #pad .top { grid-column: 1; }
+  .padonly #pad .right .top, .padonly #pad .four { grid-column: 2; }
+  .padonly #pad .right .stick { grid-area: 2 / 1; }
+  .padonly #pad .stick { margin: 0; }
+  .padonly #pad .middle { flex-direction: column; }
 }

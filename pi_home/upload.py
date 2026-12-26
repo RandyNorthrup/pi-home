@@ -52,7 +52,7 @@ class Clerk(Handler):
             file, kind = PAGES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/hello" and desk.has_door:
-            self.json({"key": desk.door.public, "shown": desk.door.visible, "app": desk.files.playing})
+            self.hello(desk.door, app=desk.files.playing)
         else:
             self.json({"error": "There is no such page"}, 404)
 

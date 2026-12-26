@@ -1,8 +1,9 @@
-"""A controller that is not there: whoever looks from a phone or a computer presses its buttons on the page.
+"""What somebody presses on the page that shows the display: a controller and a touch screen that are not there.
 
-For Linux it is one more controller, of the kind that every game knows. So it works in
-all apps, and none has to know. It comes when somebody wants to press something, and it
-goes when nobody has for a while.
+For Linux they are one more controller, of the kind that every game knows, and one more
+touch screen. So they work in all apps, and none has to know. They come when somebody
+wants to press something, and go when nobody has for a while. Each phone has a controller
+of its own, so that several people can play together. The touch screen is one for all.
 """
 
 import logging
@@ -13,85 +14,88 @@ import time
 
 try:
     from fcntl import ioctl
-except ImportError:     # a workstation with Windows has no such controllers
+except ImportError:     # a workstation with Windows has no such devices
     ioctl = None
 
 log = logging.getLogger(__name__)
 
 DEVICE = "/dev/uinput"                  # the installer lets Pi Home use it
-NAME = b"Phone"
-BUS, MAKER, KIND, VERSION = 3, 0x045E, 0x028E, 0x0110       # a controller of an Xbox 360 at USB. Everything has a map for that one
+MOST = 4                                # controllers at once. No game here has more players
+FINGERS = 10
 KEYS = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137, "select": 0x13A, "start": 0x13B, "home": 0x13C}
 TRIGGERS = {"lt": 2, "rt": 5}           # axes from 0 to 255
 WAYS = {"left": (0x10, -1), "right": (0x10, 1), "up": (0x11, -1), "down": (0x11, 1)}
+STICKS = {"left": (0, 1), "right": (3, 4)}              # the axes of each, from -32767 to 32767
 WORDS = {*KEYS, *TRIGGERS, *WAYS}
+_TOUCH, _SLOT, _ACROSS, _DOWN, _FINGER = 0x14A, 0x2F, 0x35, 0x36, 0x39      # what a touch screen tells
 _CREATE, _DESTROY, _SETUP, _AXIS = 0x5501, 0x5502, 0x405C5503, 0x401C5504
-_EVENTS, _KEY, _ABS = 0x40045564, 0x40045565, 0x40045567
+_EVENTS, _KEY, _ABS, _KIND = 0x40045564, 0x40045565, 0x40045567, 0x4004556E
 _EVENT = struct.Struct("llHHi")
 LETS_GO = 1.2                           # seconds until everything is let go if the page says nothing: it may be gone
-STAYS = 60.0                            # seconds without a word until the controller goes
+STAYS = 60.0                            # seconds without a word until the device goes
 
 
-class Hands:
-    """``hold`` tells which buttons are down at the moment."""
+class Device:
+    """Something that Linux believes to be there, while somebody uses it. ``keys`` and ``axes``: what it has. ``free``: its state while nobody touches it."""
 
-    def __init__(self, path=DEVICE):
-        self.path, self._device, self._held, self._said = path, None, frozenset(), 0.0
-        self._lock, self._thread = threading.Lock(), None
+    keys, axes, direct, free = (), {}, False, None
+
+    def __init__(self, path, name, maker=(3, 0x045E, 0x028E, 0x0110)):
+        self.path, self.name, self.maker = path, name, maker
+        self._device, self._state, self._said, self._lock = None, self.free, 0.0, threading.Lock()
 
     @property
     def there(self):
-        """Whether pages can press buttons at all."""
-        return os.access(self.path, os.W_OK)
+        """Whether Linux has it at the moment."""
+        return self._device is not None
 
-    def hold(self, words):
-        """``words``: all buttons that are down now. An empty set lets them go, and says that somebody may press something soon."""
-        words = frozenset(words) & WORDS
+    def tell(self, state):
         with self._lock:
             self._said = time.monotonic()
             if self._device is None and not self._begin():
                 return False
-            self._press(words)
+            self._change(state)
         return True
 
     def _begin(self):
         try:
             device = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         except OSError as error:
-            log.warning("no controller for the page: %s", error)
+            log.warning("no %s for the page: %s", self.name, error)
             return False
         try:
             for kind in (1, 3):
                 ioctl(device, _EVENTS, kind)
-            for key in (*KEYS.values(), 0x13D, 0x13E):
+            for key in self.keys:
                 ioctl(device, _KEY, key)
-            for axis, least, most in (*((number, -32768, 32767) for number in (0, 1, 3, 4)), (2, 0, 255), (5, 0, 255), (0x10, -1, 1), (0x11, -1, 1)):
+            for axis, (least, most) in self.axes.items():
                 ioctl(device, _ABS, axis)
                 ioctl(device, _AXIS, struct.pack("H2x6i", axis, 0, least, most, 0, 0, 0))
-            ioctl(device, _SETUP, struct.pack("4H80sI", BUS, MAKER, KIND, VERSION, NAME, 0))
+            if self.direct:
+                ioctl(device, _KIND, 1)         # it lies on the picture, unlike the touchpad of a notebook
+            ioctl(device, _SETUP, struct.pack("4H80sI", *self.maker, self.name.encode(), 0))
             ioctl(device, _CREATE)
         except OSError as error:
-            log.warning("no controller for the page: %s", error)
+            log.warning("no %s for the page: %s", self.name, error)
             os.close(device)
             return False
-        self._device, self._held = device, frozenset()
-        self._thread = threading.Thread(target=self._watch, args=(device,), daemon=True, name="hands")
-        self._thread.start()
+        self._device, self._state = device, self.free
+        threading.Thread(target=self._watch, args=(device,), daemon=True, name=self.name).start()
         return True
 
-    def _press(self, words):
+    def _change(self, state):
         """Tell Linux what has changed."""
-        if words == self._held:
-            return
-        changes = [(1, KEYS[word], int(word in words)) for word in words ^ self._held if word in KEYS]
-        changes += [(3, TRIGGERS[word], 255 * (word in words)) for word in words ^ self._held if word in TRIGGERS]
-        for axis in {WAYS[word][0] for word in words ^ self._held if word in WAYS}:
-            changes.append((3, axis, sum(way for word, (number, way) in WAYS.items() if number == axis and word in words)))
-        self._held = words
-        os.write(self._device, b"".join(_EVENT.pack(0, 0, *change) for change in (*changes, (0, 0, 0))))
+        if state != self._state:
+            events = self.events(self._state, state)
+            self._state = state
+            os.write(self._device, b"".join(_EVENT.pack(0, 0, *event) for event in (*events, (0, 0, 0))))
+
+    def events(self, before, now):
+        """[(kind, number, value)]"""
+        raise NotImplementedError
 
     def _watch(self, device):
-        """Lets go for somebody whose page is gone, and ends the controller in the end."""
+        """Lets go for somebody whose page is gone, and ends the device in the end."""
         while True:
             time.sleep(0.2)
             with self._lock:
@@ -99,7 +103,7 @@ class Hands:
                 if self._device != device:
                     return
                 if quiet > LETS_GO:
-                    self._press(frozenset())
+                    self._change(self.free)
                 if quiet > STAYS:
                     self._end()
                     return
@@ -115,3 +119,104 @@ class Hands:
         with self._lock:
             if self._device is not None:
                 self._end()
+
+
+class Pad(Device):
+    """A controller of an Xbox 360 at USB, because everything has a map for that one."""
+
+    keys = *KEYS.values(), 0x13D, 0x13E
+    axes = {0: (-32768, 32767), 1: (-32768, 32767), 2: (0, 255), 3: (-32768, 32767), 4: (-32768, 32767), 5: (0, 255), 0x10: (-1, 1), 0x11: (-1, 1)}
+    free = frozenset(), (0, 0, 0, 0)
+
+    def hold(self, words, sticks=None):
+        """``words``: all buttons that are down now. ``sticks``: {"left" or "right": (x, y)} from -1 to 1, unless they rest."""
+        sticks = sticks or {}
+        return self.tell((frozenset(words) & WORDS, tuple(round(max(-1.0, min(1.0, place)) * 32767) for name in STICKS for place in sticks.get(name, (0, 0)))))
+
+    def events(self, before, now):
+        (held, leans), (words, places) = before, now
+        found = [(1, KEYS[word], int(word in words)) for word in words ^ held if word in KEYS]
+        found += [(3, TRIGGERS[word], 255 * (word in words)) for word in words ^ held if word in TRIGGERS]
+        for axis in {WAYS[word][0] for word in words ^ held if word in WAYS}:
+            found.append((3, axis, sum(way for word, (number, way) in WAYS.items() if number == axis and word in words)))
+        axes = [axis for both in STICKS.values() for axis in both]
+        return found + [(3, axis, place) for axis, old, place in zip(axes, leans, places, strict=True) if place != old]
+
+
+class Glass(Device):
+    """A touch screen. Its state is what lies on it: the place of each finger, or None."""
+
+    WIDE = 4095
+    keys, direct = (_TOUCH,), True
+    axes = {0: (0, WIDE), 1: (0, WIDE), _SLOT: (0, FINGERS - 1), _ACROSS: (0, WIDE), _DOWN: (0, WIDE), _FINGER: (0, 65535)}
+    free = (None,) * FINGERS
+
+    def __init__(self, path):
+        super().__init__(path, "Phone glass", (3, 0, 0, 1))
+        self._slots, self._count, self._turn = {}, 0, threading.Lock()     # which slot each finger of each phone has
+
+    def lay(self, who, fingers):
+        """``fingers``: {number: (x, y)} of this phone, from 0 to 1."""
+        with self._turn:
+            names, state = {(who, number): place for number, place in fingers.items()}, list(self._state)
+            self._slots = {name: slot for name, slot in self._slots.items() if state[slot] is not None}      # not those of a phone that has gone
+            for name in [name for name in self._slots if name[0] == who and name not in names]:
+                state[self._slots.pop(name)] = None
+            for name, (x, y) in names.items():
+                if name not in self._slots and len(self._slots) < FINGERS:
+                    self._slots[name] = next(slot for slot in range(FINGERS) if slot not in self._slots.values())
+                if name in self._slots:
+                    state[self._slots[name]] = round(x * self.WIDE), round(y * self.WIDE)
+            return self.tell(tuple(state))
+
+    def events(self, before, now):
+        found = []
+        for slot, (old, place) in enumerate(zip(before, now, strict=True)):
+            if old == place:
+                continue
+            found.append((3, _SLOT, slot))
+            if old is None or place is None:
+                self._count = (self._count + 1) % 65536
+                found.append((3, _FINGER, -1 if place is None else self._count))
+            if place is not None:
+                found += [(3, _ACROSS, place[0]), (3, _DOWN, place[1])]
+        first = next((place for place in now if place is not None), None)      # for programs that know only one finger
+        if first is not None:
+            found += [(3, 0, first[0]), (3, 1, first[1])]
+        if any(before) != any(now):
+            found.append((1, _TOUCH, int(any(now))))
+        return found
+
+
+class Hands:
+    """One controller for each phone, and the touch screen."""
+
+    def __init__(self, path=DEVICE):
+        self.path, self._pads, self._lock, self._glass = path, {}, threading.Lock(), Glass(path)
+
+    @property
+    def there(self):
+        """Whether pages can press buttons at all."""
+        return os.access(self.path, os.W_OK)
+
+    def hold(self, who, words, sticks=None):
+        """What this phone presses at the moment. Nothing at all says that it may do so soon. False if there are enough controllers without it."""
+        with self._lock:
+            pad = self._pads.get(who)
+            if pad is None:
+                self._pads = {one: pad for one, pad in self._pads.items() if pad.there}
+                if len(self._pads) >= MOST:
+                    return False
+                taken = {pad.name for pad in self._pads.values()}
+                pad = self._pads[who] = Pad(self.path, next(name for name in (f"Phone {number}" for number in range(1, MOST + 1)) if name not in taken))
+            return pad.hold(words, sticks)
+
+    def touch(self, who, fingers):
+        return self._glass.lay(who, fingers)
+
+    def close(self):
+        with self._lock:
+            for pad in self._pads.values():
+                pad.close()
+            self._pads = {}
+        self._glass.close()

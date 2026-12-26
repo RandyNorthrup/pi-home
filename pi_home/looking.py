@@ -39,10 +39,11 @@ class Looking:
 
         return self.show(back)
 
-    def by_hand(self, now):
-        """For a computer, which has no camera for the code."""
-        near = now.wifi_address or now.cable_address.split(":")[0] or (now.portal.split(":")[0] if now.hotspot else "")
-        return f"On a computer: {near}:{self.watch.port}" if near else "There is no network yet. Choose one in the settings, under Network."
+    def codes(self, now):
+        """Below each code is the whole address, for a computer: that has no camera."""
+        if not (self.watch.on and (now.wifi_address or now.cable_address or now.hotspot)):
+            return ()
+        return tuple((heading, text, f"{below}:{self.watch.port}" if text.startswith("http://") else below) for heading, text, below in adding.codes(now, self.watch.ending()))
 
     def show(self, back=None):
         self._back = back or self._back
@@ -59,13 +60,13 @@ class Looking:
         def rows():
             known = len(watch.phones)
             return [self.choice("Others may watch", turn, self.short),
-                    *([self.choice("Forget those that know the code", forget, lambda: f"{known} device{'s' if known != 1 else ''}")] if known else []),
+                    *([self.choice("Forget remembered devices", forget, lambda: f"{known} device{'s' if known != 1 else ''}")] if known else []),
                     self.choice("Back", self._back)]
 
         def update(panel):
             now = self.screen.net.now
-            panel.lines = (self.by_hand(now),) if watch.on else ("A phone or a computer can show what is on this display, and press buttons.", "It needs the code from here once.")
-            found = adding.codes(now, watch.ending()) if watch.on else ()
+            found = self.codes(now)
+            panel.lines = () if found else ("There is no network yet. Choose one in the settings, under Network.",) if watch.on else ("A phone or a computer can show what is on this display, and press buttons.", "It needs the code from here once.")
             if found != panel.codes:
                 for image in panel.images:
                     if image is not None:

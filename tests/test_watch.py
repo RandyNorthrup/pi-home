@@ -26,8 +26,13 @@ class Hands:
     def __init__(self):
         self.held = []
 
-    def hold(self, words):
-        self.held.append(words)
+    def hold(self, who, words, sticks):
+        self.held.append((words, sticks))
+        self.last = who
+        return True
+
+    def touch(self, who, fingers):
+        self.held.append(fingers)
         return True
 
     def close(self):
@@ -186,8 +191,32 @@ def test_programs_have_an_address_of_their_own(watch):
 def test_the_page_presses_buttons(watch):
     phone = Phone(watch).enter()
     assert phone.do("hold", down=["a", "left"]) is True and phone.do("hold", down=[]) is True
-    assert watch.hands.held == [["a", "left"], []]
-    assert "error" in phone.do("hold", down="a") and "error" in phone.do("hold", down=[1]) and "error" in phone.do("nonsense")
+    assert phone.do("hold", down=[], sticks={"left": [0.5, -1]}) is True
+    assert watch.hands.held == [(["a", "left"], {}), ([], {}), ([], {"left": [0.5, -1]})] and watch.hands.last == phone.key, "every phone is a player of its own"
+    assert all("error" in phone.do("hold", down=down) for down in ("a", [1])) and "error" in phone.do("nonsense")
+    assert all("error" in phone.do("hold", down=[], sticks=sticks) for sticks in ([], {"nose": [0, 0]}, {"left": [0]}, {"left": [2, 0]}, {"left": ["1", 0]}, {"left": [True, 0]}))
+
+
+def test_the_page_touches_the_display(watch):
+    phone = Phone(watch).enter()
+    assert phone.do("hold", fingers={"17": [0.5, 1]}) is True and watch.hands.held == [{"17": [0.5, 1]}], "and that alone makes no controller"
+    assert all("error" in phone.do("hold", fingers=fingers) for fingers in ([], {"x": [0, 0]}, {"1": [-0.1, 0]}, {"1": [0]}, {str(number): [0, 0] for number in range(11)}))
+
+
+def test_without_a_display_a_phone_needs_no_code(watch):
+    def hello():
+        return json.loads(ask(watch, "GET", "/api/hello")[1])
+
+    assert hello()["free"] is False and json.loads(ask(watch, "POST", "/api/code", "{}")[1]) == {"code": ""} and watch.door.visible
+    watch.door.hide()
+    watch.door.free = lambda address: address == "127.0.0.1"
+    code = json.loads(ask(watch, "POST", "/api/code", "{}")[1])["code"]
+    assert hello()["free"] is True and Phone(watch)._come("/api/enter", {"code": code}) == 200 and not watch.door.visible
+
+
+def test_who_is_in_lets_another_one_in(watch):
+    code = Phone(watch).enter().do("invite")
+    assert watch.door.visible and code == watch.door.code and Phone(watch)._come("/api/enter", {"code": code}) == 200
 
 
 def test_a_picture_on_the_display_lets_a_phone_in(watch):
