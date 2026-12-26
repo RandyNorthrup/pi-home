@@ -13,6 +13,7 @@ PORT = 8080
 HOTSPOT = Path("/etc/motion_studio/wifi.json")          # made by the setup scripts of Motion Studio and Motion Games
 REDIRECT = Path("/etc/pi-home/network.nft")             # made by network.sh: addresses work without the port
 SYNCED = Path("/run/systemd/timesync/synchronized")     # there once the system has the time from the internet
+LOOK = 1.0              # seconds
 _ahead = None           # seconds between the clock of a phone and the one of the system
 
 
@@ -49,10 +50,19 @@ class Now:
 
 
 class Plain:
-    """Without NetworkManager, or without its part of the installer: this only looks."""
+    """Without NetworkManager, or without its part of the installer: this only looks. A frame asks several times, so it does that once a second."""
+
+    def __init__(self):
+        self._now, self._looked = Now(), -LOOK
 
     @property
     def now(self):
+        if time.monotonic() - self._looked >= LOOK:
+            self._now, self._looked = self._look(), time.monotonic()
+        return self._now
+
+    @staticmethod
+    def _look():
         try:
             wifi = json.loads(HOTSPOT.read_text(encoding="utf-8"))
         except (OSError, ValueError):
