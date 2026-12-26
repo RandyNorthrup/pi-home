@@ -9,7 +9,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pytest
 
-from pi_home import network, settings, store, system
+from pi_home import network, settings, share, store, system, upload
 
 
 def away(_address, _most):
@@ -28,6 +28,9 @@ def own_world(tmp_path, monkeypatch):
     monkeypatch.setattr(network, "HOTSPOT", tmp_path / "wifi.json")
     monkeypatch.setattr(network, "REDIRECT", tmp_path / "network.nft")
     monkeypatch.setattr(network, "_ahead", None)
+    monkeypatch.setattr(share, "HELPER", tmp_path / "share")              # never shares anything of this computer
+    monkeypatch.setattr(upload, "WAKE", 0.05)
+    monkeypatch.delenv("PI_HOME_FILES", raising=False)
     monkeypatch.setenv("PI_HOME_APPS", str(tmp_path / "apps" / "*"))
     (tmp_path / "apps").mkdir()
 

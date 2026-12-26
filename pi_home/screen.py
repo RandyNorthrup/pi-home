@@ -10,6 +10,7 @@ from PIL import Image as Picture
 import pygame
 
 from . import network
+from .adding import Adding
 from .bluetooth import Plain
 from .connect import Connect
 from .corner import Corner
@@ -114,11 +115,11 @@ def cover(app):
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
-        self.store = store      # the Pi Store, if there is one
+        self.store, self.desk = store, desk      # the Pi Store and the page for files, if there are any
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -136,6 +137,7 @@ class Screen:
         if store is not None:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
+        self.adding = Adding(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -168,7 +170,7 @@ class Screen:
             if codes != panel.codes:  # the hotspot has come or gone
                 panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
-        self.panel = Panel("Choose with a phone", [Choice("Close", lambda: False)], update=update)
+        self.panel = Panel("Choose with a phone", [*([Choice("Add files", self.adding.from_phone)] if self.desk is not None else []), Choice("Close", lambda: False)], update=update, focus=1)
         update(self.panel)
 
     def _code(self, text):
@@ -190,6 +192,7 @@ class Screen:
             Choice("Theme", turn("theme"), lambda: settings.theme.capitalize()),
             Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
             Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
+            *([Choice("Files", self.adding.from_settings, self.adding.short)] if self.desk is not None else []),
             Choice("Network", self.connect.show, self.connect.short),
             *([Choice("Bluetooth", self.devices.from_settings, self.devices.short)] if self.radio.now.there else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),

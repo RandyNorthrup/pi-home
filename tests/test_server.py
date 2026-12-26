@@ -69,6 +69,26 @@ def test_choosing_an_app(page):
     assert json.loads(page.ask("GET", "/api/apps")[1])["starting"] == "Studio"
 
 
+def test_the_way_to_the_page_for_files(page):
+    assert json.loads(page.ask("GET", "/api/apps")[1])["files"] is False and page.ask("GET", "/files")[0] == 404
+    page.desk = SimpleNamespace(port=8081)
+    code, _, headers = page.ask("GET", "/files")
+    assert code == 302 and headers["Location"] == "http://192.168.4.1:8081/" and json.loads(page.ask("GET", "/api/apps")[1])["files"] is True
+
+
+def test_nobody_can_keep_the_page_busy(page, monkeypatch):
+    monkeypatch.setattr(server.guard, "HEAD_TIME", 0.5)
+    began = time.monotonic()
+    for data in b"GET / HTTP/1.0\r\nX: ", b"GET / HTTP/1.0\r\nX: " + b"a" * 60_000:
+        with socket.create_connection(("127.0.0.1", page.port), timeout=5) as line:
+            try:
+                line.sendall(data)
+                assert b" 200 " not in line.recv(100)
+            except ConnectionError:
+                pass
+    assert time.monotonic() - began < 4 and page.ask("GET", "/")[0] == 200
+
+
 def test_other_websites_cannot_choose(page):
     assert page.ask("POST", "/api/start", {"id": "studio"}, {"Host": "192.168.4.1", "Origin": "http://evil.example"})[0] == 403
     assert page.ask("POST", "/api/start", b"x" * 5000)[0] == 413 and not page.wanted

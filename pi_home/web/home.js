@@ -53,6 +53,7 @@ async function look() {
   if (state.starting) { follow(state.starting); return; }
   document.getElementById("network").hidden = !state.network;
   document.getElementById("store").hidden = !state.store;
+  document.getElementById("files").hidden = !state.files;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
 

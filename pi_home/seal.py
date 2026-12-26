@@ -25,6 +25,7 @@ TRIES = 5               # wrong codes until there is a new one
 IDLE = 3600.0           # seconds until a page has to give the code again
 SHOWN = 180.0           # seconds that a code is good for after somebody has asked for it
 MOST = 20               # pages at the same time
+INVITED = 90.0          # seconds that a code for cameras is good for after the display has shown it last. A phone needs a moment to open the page
 
 
 def _bytes(text):
@@ -52,11 +53,12 @@ class Door:
         self._lock = threading.Lock()
         self._sessions = OrderedDict()
         self._until, self._wrong = 0.0, 0
+        self._invited, self._pass = 0.0, ""
         self.code = self._new()
 
     @staticmethod
-    def _new():
-        return "".join(secrets.choice(LETTERS) for _ in range(LENGTH))
+    def _new(length=LENGTH):
+        return "".join(secrets.choice(LETTERS) for _ in range(length))
 
     # -- the code on the TV ------------------------------------------------------------------
     def show(self):
@@ -73,6 +75,14 @@ class Door:
     def visible(self):
         return time.monotonic() < self._until
 
+    def invite(self, seconds=INVITED):
+        """A code that nobody has to type, because it is in a picture for the camera of a phone. Whoever can see that is in front of the display as well."""
+        with self._lock:
+            if time.monotonic() >= self._invited:
+                self._pass = self._new(16)
+            self._invited = max(self._invited, time.monotonic() + seconds)
+            return self._pass
+
     # -- pages -------------------------------------------------------------------------------
     def enter(self, data):
         """{"key", "sealed": {"code"}} from a page. Returns its answer, or raises ValueError if the code is wrong."""
@@ -82,7 +92,9 @@ class Door:
         except (KeyError, TypeError, ValueError, CryptoError):
             raise ValueError("not a message") from None
         with self._lock:
-            good = self.visible and isinstance(code, str) and hmac.compare_digest(code.strip().upper().encode(), self.code.encode())
+            code = code.strip().upper().encode("utf-8", "replace") if isinstance(code, str) else b""
+            invited = time.monotonic() < self._invited and hmac.compare_digest(code, self._pass.encode())
+            good = invited or self.visible and hmac.compare_digest(code, self.code.encode())
             if not good:
                 self._wrong += self.visible
                 if self._wrong >= TRIES:
@@ -92,7 +104,8 @@ class Door:
             self._sessions[number] = _Session(box)
             while len(self._sessions) > MOST:
                 self._sessions.popitem(last=False)
-            self._until = 0.0
+            if not invited:
+                self._until = 0.0
         return {"session": number, "sealed": _text(bytes(box.encrypt(b'{"ok": true}')))}
 
     def open(self, data):
@@ -112,6 +125,21 @@ class Door:
                 raise ValueError("unknown page")
             session.count, session.used = count, time.monotonic()
         return session, message
+
+    def read(self, number, sealed):
+        """A message that comes beside the others and so is not counted with them. Who reads it has to make sure that it is not an old one."""
+        try:
+            with self._lock:
+                session = self._sessions[number]
+                if time.monotonic() - session.used > IDLE:
+                    raise KeyError
+            message = json.loads(session.box.decrypt(_bytes(sealed)))
+        except (KeyError, TypeError, ValueError, CryptoError):
+            raise ValueError("unknown page") from None
+        if not isinstance(message, dict):
+            raise ValueError("unknown page")
+        session.used = time.monotonic()
+        return message
 
     @staticmethod
     def answer(session, count, value):
