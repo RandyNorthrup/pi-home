@@ -45,7 +45,7 @@ Only the login on the display goes. SSH asks for a password or key as before.
 | Move | D-pad or left stick | Arrow keys | Point | Arrows |
 | Choose | A / ✕ | Enter | Click | OK |
 | Back | B / ○ | Esc | Right click | Back |
-| **Home, from any app** | Hold the Xbox or PS button for a second | Hold the Windows key for a second | | Hold Back for a second |
+| **Home, from any app** | Hold the Xbox, PS or Steam button for a second | Hold the Windows key for a second | | Hold Back for a second |
 
 The remote control of a TV works through the HDMI cable if the TV has CEC and it is switched on in the menu of the TV. Makers have their own names for it: Anynet+ (Samsung), Simplink (LG), Bravia Sync (Sony), EasyLink (Philips), Viera Link (Panasonic).
 
