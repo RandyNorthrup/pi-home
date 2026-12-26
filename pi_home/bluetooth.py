@@ -34,6 +34,7 @@ EAGER, CALM = 1.0, 5.0  # seconds between two looks at the devices, while somebo
 PAIRING, JOINING = 45, 20   # seconds that these may take
 LOOPS, WITHIN = 4, 12.0     # so many new connections in so many seconds: the device has another key than the Raspberry Pi
 APPEARS = 15                # seconds that such a device gets to be found again
+WAKES = 10.0                # seconds until a connected controller has told which buttons it has
 KINDS = {"input-gaming": "pad", "input-keyboard": "keyboard", "input-mouse": "mouse", "input-tablet": "mouse", "phone": "phone", "computer": "computer"}
 ORDER = "pad", "keyboard", "mouse", "phone", "sound", "computer", ""
 PAD = re.compile(r"controller|gamepad|joy-?con|joystick|dualsense|dualshock|xbox|8bitdo|stadia|\bpad\b", re.IGNORECASE)
@@ -178,6 +179,15 @@ def arrivals():
         if address and number and re.search(r"Bus=0005\b", block):
             found[address[1].upper()] = max(int(number[1]), found.get(address[1].upper(), 0))
     return found
+
+
+def inputs():
+    """The numbers of all that is connected over Bluetooth, also of what does not tell its address."""
+    try:
+        text = INPUTS.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    return {found[1] for block in text.split("\n\n") if re.search(r"Bus=0005\b", block) and (found := re.search(r"/input(\d+)$", block, re.MULTILINE))}
 
 
 def kind_of(facts):
@@ -488,13 +498,27 @@ class Bluetooth(threading.Thread):
             self._say(f"{name} is paired. Press one of its buttons to connect it.")
 
     def _join(self, address):
-        for _ in range(2):          # right after the pairing, some need a moment
+        kind = next((device.kind for device in self._devices if device.address == address), "")
+        for _ in range(3):          # right after the pairing, some need a moment
+            before = inputs()
             wrong = self._wait_for(address, "Connect", JOINING)
             if not wrong or self._is(address, "connected"):
-                return True
+                if kind not in ("pad", "keyboard", "mouse") or self._works(address, before):
+                    return True
+                wrong = "its buttons do not arrive"
+                self._wait_for(address, "Disconnect", JOINING)
             if self._stop.wait(1.0):
                 break
         log.warning("%s does not connect: %s", self._called(address), wrong)
+        return False
+
+    def _works(self, address, before):
+        """Whether its buttons have arrived. A device can be connected without any. Not each one tells its address there, so any new one will do."""
+        for _ in range(round(WAKES / 0.25)):
+            if address in arrivals() or inputs() - before:
+                return True
+            if self._stop.wait(0.25):
+                break
         return False
 
     def _restart(self):

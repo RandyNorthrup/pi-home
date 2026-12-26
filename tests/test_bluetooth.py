@@ -41,7 +41,7 @@ class Bluez:
     def __init__(self):
         self.known = {"/org/bluez": {}, RADIO: {ADAPTER: {"Alias": "Pi", "Powered": False}}}
         self.changed, self.lines, self.helpers, self.wrong = [], [], [], {}
-        self.output = None
+        self.output, self.silent = None, False
 
     def path(self, address):
         return f"{RADIO}/dev_{address.replace(':', '_')}"
@@ -68,6 +68,8 @@ class Bluez:
                 return None
             if not wrong:
                 self.known[path][DEVICE]["Paired" if what == "Pair" else "Connected"] = what != "Disconnect"
+                if what == "Connect" and not self.silent:
+                    arrive(77, self.known[path][DEVICE]["Address"], more=True)
             return 1 if wrong else 0
 
         class Asked(SimpleNamespace):
@@ -210,6 +212,28 @@ def test_a_controller_that_is_paired_but_does_not_connect(radio, bluez):
     assert "does not answer" in radio.now.note and not radio.now.good
 
 
+def test_a_controller_that_is_connected_but_does_not_work(radio, bluez, monkeypatch):
+    """BlueZ then says that all is well."""
+    monkeypatch.setattr(bluetooth, "WAKES", 0.25)
+    monkeypatch.setattr(radio._stop, "wait", lambda _seconds: False)
+    bluez.add(PAD, "Pad", "input-gaming")
+    bluez.silent = True
+    later(radio)
+    radio.pair(PAD)
+    later(radio)
+    assert [change for change in bluez.changed if change in ("Pair", "Connect", "Disconnect")] == ["Pair", *["Connect", "Disconnect"] * 3]
+    assert "is paired" in radio.now.note and "connected" not in radio.now.note
+
+
+def test_a_controller_that_does_not_tell_its_address(radio, bluez):
+    bluez.add(PAD, "Pad", "input-gaming", Paired=True)
+    later(radio)
+    bluez.silent = True
+    before = bluetooth.inputs()
+    arrive(12, "")
+    assert not before and bluetooth.inputs() == {"12"} and not bluetooth.arrivals() and radio._works(PAD, set()) and bluetooth.arrivals() == {}
+
+
 def test_a_connection_that_is_long_gone(radio, bluez):
     bluez.add(PAD, "Pad", "input-gaming", Paired=True, Connected=True)
     later(radio)
@@ -219,8 +243,10 @@ def test_a_connection_that_is_long_gone(radio, bluez):
     assert [change for change in bluez.changed if change[0] in ("Powered", "network")][-4:] == [("network", False), ("Powered", "false"), ("Powered", "true"), ("network", True)]
 
 
-def arrive(number, address=PAD):
-    bluetooth.INPUTS.write_text(f'I: Bus=0005 Vendor=045e\nN: Name="Pad"\nS: Sysfs=/devices/virtual/misc/uhid/0005:045E:0B13.0004/input/input{number}\nU: Uniq={address.lower()}\n'
+def arrive(number, address=PAD, more=False):
+    """``more``: beside what is there already."""
+    there = bluetooth.INPUTS.read_text() + "\n" if more and bluetooth.INPUTS.exists() else ""
+    bluetooth.INPUTS.write_text(there + f'I: Bus=0005 Vendor=045e\nN: Name="Pad"\nS: Sysfs=/devices/virtual/misc/uhid/0005:045E:0B13.0004/input/input{number}\nU: Uniq={address.lower()}\n'
                                 'H: Handlers=kbd event1 js0\n')
 
 
