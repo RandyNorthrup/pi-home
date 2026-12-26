@@ -18,6 +18,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 import pygame
 
 from . import apps as shelf, console, network, remote, system
+from .bluetooth import Bluetooth
 from .button import HomeButton
 from .keeper import Keeper
 from .screen import Screen, run
@@ -43,6 +44,8 @@ class Home:
         if network.REDIRECT.exists():  # network.sh has been here
             self.net = Keeper(settings)
             self.net.start()
+        self.radio = Bluetooth()
+        self.radio.start()
         self.door = open_door()
         self.store = Store()
         self.store.start()
@@ -88,7 +91,7 @@ class Home:
         self.wanted = None
         changes = self.store.now.changes
         page = Page(apps, self._want, self.port, net=self.net, door=self.door, store=self.store)
-        screen = Screen(apps, self.settings, net=self.net, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes

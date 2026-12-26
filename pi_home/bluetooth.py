@@ -1,0 +1,411 @@
+"""Bluetooth: finds controllers, keyboards, mice and phones, and pairs them.
+
+BlueZ, a part of Raspberry Pi OS, does the work. ``busctl`` asks it what there is
+and tells it what to change. Its own program ``bluetoothctl`` runs beside that while
+somebody looks for devices: it keeps the search going, and hears what BlueZ wants to
+know while a device is being paired.
+
+On a Raspberry Pi, Wi-Fi and Bluetooth share an antenna. So nothing is searched for
+unless somebody looks at the list.
+
+All changes happen in one thread. Others read ``now`` and call the first few methods.
+"""
+
+from collections import deque
+from dataclasses import dataclass
+import json
+import logging
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+SERVICE, ADAPTER, DEVICE, BATTERY = "org.bluez", "org.bluez.Adapter1", "org.bluez.Device1", "org.bluez.Battery1"
+BUSCTL, HELPER = "busctl", "bluetoothctl"
+RADIOS = Path("/sys/class/bluetooth")
+VISIBLE = 120.0         # seconds in which a phone can find the Raspberry Pi
+STAYS = 3.0             # seconds that the search goes on after somebody has last looked at the list
+EAGER, CALM = 1.0, 5.0  # seconds between two looks at the devices, while somebody reads the list and otherwise
+PAIRING, JOINING = 45, 20   # seconds that these may take
+KINDS = {"input-gaming": "pad", "input-keyboard": "keyboard", "input-mouse": "mouse", "input-tablet": "mouse", "phone": "phone", "computer": "computer"}
+ORDER = "pad", "keyboard", "mouse", "phone", "sound", "computer", ""
+PAD = re.compile(r"controller|gamepad|joy-?con|joystick|dualsense|dualshock|xbox|8bitdo|stadia|\bpad\b", re.IGNORECASE)
+COLORS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02]")
+ASKS = re.compile(r"Confirm passkey (\d+) \(yes/no\):")
+ALLOWS = re.compile(r"(?:Accept pairing|Authorize service \S+) \(yes/no\):")
+WANTS = re.compile(r"Enter (?:PIN code|passkey \([^)]*\)):")
+TELLS = re.compile(r"(?:Passkey|PIN code): (\w+)\s*\n")
+ENDS = re.compile(r"Request cancell?ed")
+
+
+@dataclass(frozen=True)
+class Device:
+    address: str
+    name: str
+    kind: str = ""              # one of ORDER
+    paired: bool = False
+    connected: bool = False
+    battery: int | None = None  # percent
+
+
+@dataclass(frozen=True)
+class Now:
+    there: bool = False         # whether there is a radio for Bluetooth
+    name: str = ""              # as others see this Raspberry Pi
+    devices: tuple = ()         # the known ones first, then what is in the air
+    searching: bool = False
+    visible: int = 0            # for how many more seconds a phone can find the Raspberry Pi
+    busy: str = ""              # what happens right now
+    note: str = ""              # how the last change went
+    good: bool = True
+    question: str = ""          # a code. Somebody has to say whether the other device shows the same one
+    typing: str = ""            # a code that has to be typed on the keyboard that is being paired
+
+
+def ask(*words):
+    """The answer of BlueZ, or None if there is none."""
+    try:
+        answer = subprocess.run([BUSCTL, "--json=short", "--timeout=4", *words], capture_output=True, text=True, timeout=8, check=False)
+        if answer.returncode:
+            log.debug("busctl %s: %s", words, answer.stderr.strip())
+            return None
+        return json.loads(answer.stdout)["data"] if answer.stdout.strip() else []
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
+
+
+def begin(path, what, seconds):
+    """Ask for something that takes its time. BlueZ stops with it if this process ends early."""
+    return subprocess.Popen([BUSCTL, f"--timeout={seconds}", "call", SERVICE, path, DEVICE, what], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+
+def helper():
+    return subprocess.Popen([HELPER, "--agent", "KeyboardDisplay"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            encoding="utf-8", errors="replace", bufsize=1)
+
+
+def objects():
+    """What BlueZ knows, as {path: {interface: {property: value}}}."""
+    data = ask("call", SERVICE, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
+    return {path: {name: {key: value["data"] for key, value in properties.items()} for name, properties in interfaces.items()}
+            for path, interfaces in data[0].items()} if data else {}
+
+
+def _built_in(path):
+    """A radio that is a part of the Raspberry Pi shares its antenna with the Wi-Fi, so any other one is better."""
+    return "/usb" not in (RADIOS / path.rsplit("/", 1)[-1] / "device").resolve().as_posix()
+
+
+def kind_of(facts):
+    icon, name = facts.get("Icon", ""), facts.get("Name", "")
+    return KINDS.get(icon) or ("sound" if icon.startswith("audio") else "pad" if PAD.search(name) else "")
+
+
+class Plain:
+    """Without Bluetooth."""
+    now = Now()
+
+    def watch(self):
+        pass
+
+    look = close = watch
+
+
+class Bluetooth(threading.Thread):
+    def __init__(self, *, clock=time.monotonic):
+        super().__init__(daemon=True, name="bluetooth")
+        self._clock, self._orders, self._wake, self._over = clock, deque(), threading.Event(), False
+        self._radio, self._name, self._devices, self._paths, self._met = "", "", (), {}, {}
+        self._helper, self._searching = None, False
+        self._reading = self._watched = self._looked = -1e9     # when somebody has last read the list, seen the home screen, and when this has looked
+        self._until = 0.0                                       # how long phones can find the Raspberry Pi
+        self._busy, self._note, self._good = "", "", True
+        self._question = self._typing = ""
+        self._stop = threading.Event()                          # somebody does not want to wait any longer
+
+    # -- for other threads --------------------------------------------------------------------
+    @property
+    def now(self):
+        return Now(bool(self._radio), self._name, self._devices, self._searching, self.visible, self._busy, self._note, self._good, self._question, self._typing)
+
+    @property
+    def visible(self):
+        return max(0, round(self._until - self._clock()))
+
+    def watch(self):
+        """The home screen is there and shows what is connected."""
+        self._watched = self._clock()
+
+    def look(self):
+        """Somebody reads the list."""
+        if self._clock() - self._reading > STAYS:
+            self._note = ""         # old news
+            self._wake.set()
+        self._reading = self._clock()
+
+    def pair(self, address):
+        self._order(self._pair, address, busy="Pairing {}")
+
+    def connect(self, address):
+        self._order(self._connect, address, busy="Connecting {}")
+
+    def disconnect(self, address):
+        self._order(self._disconnect, address)
+
+    def forget(self, address):
+        self._order(self._forget, address)
+
+    def show(self, on):
+        """Let a phone find the Raspberry Pi for a while, or stop that."""
+        self._until = self._clock() + VISIBLE if on else 0.0
+        self._order(self._show, on)
+
+    def answer(self, yes):
+        """Whether both show the same code."""
+        if self._question:
+            self._question = ""
+            self._write("yes" if yes else "no")
+
+    def cancel(self):
+        self._stop.set()
+
+    def _order(self, act, *words, busy=""):
+        self._stop.clear()
+        self._orders.append((act, words))
+        self._busy, self._note = busy.format(self._called(words[0])) if busy else self._busy, ""
+        self._wake.set()
+
+    def close(self):
+        self._over = True
+        self._stop.set()
+        self._wake.set()
+
+    # -- the thread ------------------------------------------------------------------------------
+    def run(self):
+        if not (shutil.which(BUSCTL) and shutil.which(HELPER)):
+            return
+        said = ""
+        while not self._over:
+            try:
+                self.step()
+                said = ""
+            except Exception as error:
+                self._busy = ""
+                if repr(error) != said:     # once is enough
+                    said = repr(error)
+                    log.exception("Bluetooth could not be looked after")
+            self._wake.wait(0.5)
+            self._wake.clear()
+        self._rest()
+
+    def step(self):
+        while self._orders:
+            act, words = self._orders.popleft()
+            try:
+                act(*words)
+            finally:
+                self._busy = self._question = self._typing = ""
+                self._looked = -1e9
+        now, wanted = self._clock(), self.wanted
+        if now - self._looked > (EAGER if wanted else CALM) and (wanted or now - self._watched < STAYS):
+            self._refresh()
+        if self._until and not self.visible:
+            self._show(False)
+        if wanted and self._radio:
+            self._search()
+        elif self._helper:
+            self._rest()
+
+    @property
+    def wanted(self):
+        return self._clock() - self._reading < STAYS or self.visible > 0
+
+    # -- what there is -----------------------------------------------------------------------------
+    def _refresh(self):
+        self._looked, known = self._clock(), objects()
+        radios = sorted((path for path, its in known.items() if ADAPTER in its), key=lambda path: (_built_in(path), path))
+        self._radio = radios[0] if radios else ""
+        if not radios:
+            self._devices, self._paths = (), {}
+            return
+        facts = known[self._radio][ADAPTER]
+        self._name = facts.get("Alias", "")
+        if self.wanted and not facts.get("Powered") and not self._set(self._radio, ADAPTER, "Powered", True):
+            self._say("Bluetooth is off, and cannot be switched on.", good=False)
+        found, before = [], {device.address for device in self._devices if device.paired}
+        for path, its in known.items():
+            device = its.get(DEVICE)
+            # One without a name is a device of somebody else that does not want to be found.
+            if device is None or not path.startswith(f"{self._radio}/") or not (device.get("Name") or device.get("Paired")):
+                continue
+            address = device["Address"]
+            self._met.setdefault(address, len(self._met))
+            self._paths[address] = path
+            found.append(Device(address, device.get("Alias") or device.get("Name") or address, kind_of(device), bool(device.get("Paired")), bool(device.get("Connected")),
+                                its.get(BATTERY, {}).get("Percentage")))
+        # Nothing changes its place while somebody chooses, so what is near does not matter.
+        self._devices = tuple(sorted(found, key=lambda device: (not device.connected, not device.paired, ORDER.index(device.kind), self._met[device.address])))
+        fresh = next((device for device in found if device.paired and device.address not in before), None)
+        if fresh is not None and self.visible:  # a phone has found the Raspberry Pi
+            self._set(self._paths[fresh.address], DEVICE, "Trusted", True)
+            self._show(False)
+            self._say(f"{fresh.name} is paired.")
+
+    def _called(self, address):
+        return next((device.name for device in self._devices if device.address == address), "the device")
+
+    def _is(self, address, what):
+        """"paired" or "connected"."""
+        self._refresh()
+        return any(getattr(device, what) for device in self._devices if device.address == address)
+
+    @staticmethod
+    def _set(path, interface, name, value):
+        kind, text = ("b", str(value).lower()) if isinstance(value, bool) else ("u", str(value))
+        return ask("set-property", SERVICE, path, interface, name, kind, text) is not None
+
+    def _say(self, note, good=True):
+        self._busy, self._note, self._good = "", note, good
+
+    # -- the helper ------------------------------------------------------------------------------------
+    def _search(self):
+        """Keep the search going."""
+        if self._helper is None or self._helper.poll() is not None:
+            self._rest()
+            self._helper = helper()
+            threading.Thread(target=self._hear, args=(self._helper,), daemon=True, name="pairing").start()
+            self._write("default-agent")
+        if not self._searching:
+            self._write("scan on")
+            self._searching = True
+
+    def _pause(self):
+        """Nothing connects well while the radio searches."""
+        if self._searching:
+            self._write("scan off")
+            self._searching = False
+            time.sleep(0.3)
+
+    def _rest(self):
+        old, self._helper, self._searching = self._helper, None, False
+        if old is not None:
+            old.kill()          # BlueZ ends a search together with the program that wanted it
+            old.wait()
+            old.stdin.close()
+            if self._radio:
+                self._set(self._radio, ADAPTER, "Pairable", False)
+
+    def _write(self, line):
+        try:
+            self._helper.stdin.write(f"{line}\n")
+            self._helper.stdin.flush()
+        except (OSError, ValueError, AttributeError) as error:
+            log.debug("the helper is gone: %s", error)
+
+    def _hear(self, process):
+        """What the helper says. A question has no end of the line."""
+        text = ""
+        try:
+            while piece := process.stdout.read(1):
+                text = (text + piece)[-300:]
+                if piece in ":\n" and self._understand(COLORS.sub("", text)):
+                    text = ""
+        except (OSError, ValueError):
+            pass    # it has been closed
+        finally:
+            process.stdout.close()
+
+    def _understand(self, text):
+        """Returns whether there was something in it."""
+        if found := ASKS.search(text):
+            if self.wanted:
+                self._question = found[1]
+            else:
+                self._write("no")
+        elif ALLOWS.search(text):
+            # Nobody gets in without being asked for.
+            self._write("yes" if self._busy or self.visible else "no")
+        elif WANTS.search(text):
+            self._write("0000")     # what all old devices without keys have
+        elif found := TELLS.search(text):
+            self._typing = found[1]
+        elif ENDS.search(text):
+            self._question = self._typing = ""
+        else:
+            return False
+        return True
+
+    # -- changes ------------------------------------------------------------------------------------------
+    def _wait_for(self, address, what, seconds):
+        """Returns what went wrong, or nothing."""
+        path = self._paths.get(address)
+        if path is None:
+            return "gone"
+        with begin(path, what, seconds) as asked:
+            while asked.poll() is None:
+                if self._stop.wait(0.1):
+                    asked.kill()
+                    return "stopped"
+            return "" if not asked.returncode else asked.stderr.read().strip() or "no answer"
+
+    def _pair(self, address):
+        self._search()              # for its questions
+        self._pause()
+        name = self._called(address)
+        wrong = self._wait_for(address, "Pair", PAIRING)
+        if wrong and "Already" not in wrong and not self._is(address, "paired"):
+            log.warning("%s cannot be paired: %s", name, wrong)
+            self._say("" if wrong == "stopped" else f"{name} has not answered. Put it into pairing mode again." if "imeout" in wrong
+                      else f"Pairing {name} did not work. Put it into pairing mode again.", good=False)
+            return
+        self._set(self._paths[address], DEVICE, "Trusted", True)    # so that it may come back by itself
+        kind = next((device.kind for device in self._devices if device.address == address), "")
+        if kind == "phone" or self._join(address):
+            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.")
+        else:
+            self._say(f"{name} is paired. Press one of its buttons to connect it.")
+
+    def _join(self, address):
+        for _ in range(2):          # right after the pairing, some need a moment
+            wrong = self._wait_for(address, "Connect", JOINING)
+            if not wrong or self._is(address, "connected"):
+                return True
+            if self._stop.wait(1.0):
+                break
+        log.warning("%s does not connect: %s", self._called(address), wrong)
+        return False
+
+    def _connect(self, address):
+        self._pause()
+        name = self._called(address)
+        if self._join(address):
+            self._say(f"{name} is connected.")
+        elif not self._stop.is_set():
+            self._say(f"{name} does not answer. Switch it on, or forget it and pair it again.", good=False)
+
+    def _disconnect(self, address):
+        name = self._called(address)
+        self._wait_for(address, "Disconnect", JOINING)
+        self._say(f"{name} is not connected any more.")
+
+    def _forget(self, address):
+        name, path = self._called(address), self._paths.pop(address, None)
+        if path is not None and ask("call", SERVICE, self._radio, ADAPTER, "RemoveDevice", "o", path) is not None:
+            self._say(f"{name} is forgotten.")
+
+    def _show(self, on):
+        if not self._radio:
+            self._refresh()
+        if not on or not self._radio:
+            self._until = 0.0
+        if not self._radio:
+            self._say("There is no Bluetooth in this Raspberry Pi.", good=False)
+        else:
+            if on:
+                self._set(self._radio, ADAPTER, "DiscoverableTimeout", int(VISIBLE))
+                self._set(self._radio, ADAPTER, "Pairable", True)
+            self._set(self._radio, ADAPTER, "Discoverable", on)

@@ -74,6 +74,7 @@ class Keeper(threading.Thread):
         self._hoping = None                                             # since when something is connecting
         self._joined = None                                             # the radio that was in a Wi-Fi last, and when
         self._told = None
+        self._signal = None                                             # of the Wi-Fi. It jumps, so this follows it slowly
 
     # -- for other threads ------------------------------------------------------------------
     def join(self, ssid, password="", *, hidden=False):
@@ -199,6 +200,17 @@ class Keeper(threading.Thread):
         if fresh or now - self._counted > 5:
             self._guests, self._counted = nm.guests(hot.name), now
         return self._guests
+
+    def _hears(self, joined):
+        """How well the Wi-Fi is received, in percent."""
+        if joined is None:
+            self._signal = None
+            return 0
+        fresh = nm.signal_of(joined.name)
+        if fresh is None:       # then the last look at all Wi-Fis has to do
+            fresh = next((place.signal for place in self._places if nm.readable(place.ssid) == self._called(joined.uuid)), 50)
+        self._signal = fresh if self._signal is None else self._signal + (fresh - self._signal) * 0.4
+        return round(self._signal)
 
     def _called(self, uuid):
         return next((known.name for known in self._saved if known.uuid == uuid), "Wi-Fi")
@@ -511,6 +523,7 @@ class Keeper(threading.Thread):
                 cable="" if cable is None else "on" if cable.on and cable.gateway else "direct" if cable.on else "waiting" if cable.plugged else "off",
                 cable_address=cable.address.split("/")[0] if cable is not None and cable.on else "",
                 wifi=self._called(joined.uuid) if joined else "", wifi_address=joined.address.split("/")[0] if joined else "",
+                signal=self._hears(joined),
                 places=tuple(place for place in self._places if place.ssid != self._own["ssid"]), known=frozenset(known.name for known in self._saved),
                 can_look=hot is None or hot.name == nm.TWIN or len(self._radios) > 1, limit=self._limit if len(self._radios) == 1 else "", bluetooth=nm.bluetooth(),
             )

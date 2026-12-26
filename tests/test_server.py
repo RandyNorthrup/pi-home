@@ -75,7 +75,7 @@ def test_other_websites_cannot_choose(page):
 
 
 def test_a_phone_that_joins_the_wifi_gets_the_page(page, monkeypatch):
-    monkeypatch.setattr(network, "address", lambda _now: "192.168.4.1")
+    monkeypatch.setattr(network, "address", lambda _now, _own: "192.168.4.1")
     for path in sorted(server.PROBES):
         code, _, headers = page.ask("GET", path, headers={"Host": "captive.example.com"})
         assert (code, headers["Location"]) == (302, "http://192.168.4.1/")

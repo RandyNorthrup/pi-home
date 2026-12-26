@@ -75,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in APPLE and self.client_address[0] in page.seen:
                 self.send(SUCCESS, "text/html")
             else:
-                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address(page.net.now)}/")])
+                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address(page.net.now, self.connection.getsockname()[0])}/")])
         elif path in FILES:
             page.seen.add(self.client_address[0])
             file, kind = FILES[path]

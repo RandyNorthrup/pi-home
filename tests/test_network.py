@@ -1,5 +1,6 @@
 """Looking after the network, with a stand-in for NetworkManager."""
 
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -626,9 +627,14 @@ def test_networkmanager_comes_later_and_may_go(start, caplog):
 # -- how a phone gets here ------------------------------------------------------------------------------------------
 def test_codes_for_phones():
     both = network.Now(ready=True, hotspot=True, ssid="My;Pi", password="a:b", wifi="Home", wifi_address="192.168.1.20")  # noqa: S106 - invented
-    ((_, wifi, name), (_, address, below)), line = network.codes(both)
+    (_, wifi, name), (_, address, below) = network.codes(replace(both, wifi="", wifi_address=""))[0]
     assert (wifi, name, address, below) == (r"WIFI:T:WPA;S:My\;Pi;P:a\:b;;", "My;Pi", "http://192.168.4.1", "192.168.4.1")
-    assert line == "Already in Home? Then open 192.168.1.20:8080"
+    found, line = network.codes(both)
+    assert [text for _, text, _ in found] == ["http://192.168.1.20:8080", wifi, "http://192.168.4.1"], "the address depends on where the phone is"
+    assert found[0][0] == "Phone in Home" and "Home only needs the first code" in line
+    assert len(network.codes(replace(both, wifi="", wifi_address="", cable="direct", cable_address="169.254.3.4"))[0]) == 2, "no phone is at a cable to a laptop"
+    assert network.address(both) == "192.168.4.1" and network.address(both, "192.168.1.20") == "192.168.1.20:8080" and network.address(both, "192.168.4.1") == "192.168.4.1"
+    assert replace(both, cable="on", cable_address="10.0.0.2").lan == ["192.168.1.20:8080", "10.0.0.2:8080"], "phones are in the Wi-Fi"
     modules = network.qr(wifi)
     assert modules.shape[0] == modules.shape[1] >= 21
     network.REDIRECT.write_text("")
@@ -637,10 +643,19 @@ def test_codes_for_phones():
     assert network.address(network.Now()).endswith(".local:8080")
 
 
-def test_without_networkmanager_the_file_of_the_old_scripts_counts():
+def test_which_addresses_are_here():
+    assert network.is_here("127.0.0.1") and not network.is_here("192.0.2.1")
+
+
+def test_without_networkmanager_the_file_of_the_old_scripts_counts(monkeypatch):
+    there = ["192.168.4.1"]
+    monkeypatch.setattr(network, "is_here", lambda own: own in there)
     network.HOTSPOT.write_text(json.dumps({"ssid": "Old", "password": "12345678", "portal_url": "http://192.168.4.1/", "ap_enabled": True}), encoding="utf-8")
     now = network.Plain().now
     assert (now.ready, now.hotspot, now.ssid, now.portal) == (False, True, "Old", "192.168.4.1")
+    there.clear()
+    assert not network.Plain().now.hotspot, "the file stays while the hotspot is off"
+    there.append("192.168.4.1")
     for wrong in "[]", "{", '{"ssid": "Old"}':
         network.HOTSPOT.write_text(wrong, encoding="utf-8")
         assert not network.Plain().now.hotspot

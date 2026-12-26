@@ -333,7 +333,7 @@ class Care:
         return self._open("Apps", rows(), back=self._to_settings, update=update, focus=focus)
 
     def _to_settings(self):
-        self.screen.settings_panel(focus=4)
+        self.screen.settings_panel("Apps")
         return True
 
     def _look(self):

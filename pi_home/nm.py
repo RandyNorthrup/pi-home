@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 HOTSPOT = "pi-hotspot"                  # the connection that network.sh has made
 NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
+LEVELS = Path("/proc/net/wireless")
 TWIN = "ap0"
 BRIDGE, BLUETOOTH = "btnet", "192.168.5.1"      # where devices that come over Bluetooth meet, and the address there. network.sh has made it
 PATIENCE = 40                           # seconds that a connection may take
@@ -254,6 +255,24 @@ def channel_now(radio):
     except (OSError, subprocess.TimeoutExpired):
         return 0
     return next((int(line.split()[1]) for line in answer.stdout.splitlines() if line.strip().startswith("channel ")), 0)
+
+
+def signal_of(radio):
+    """How well a radio receives its Wi-Fi, in percent, or None. The kernel tells that for free."""
+    try:
+        lines = LEVELS.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        name, _, numbers = line.partition(":")
+        fields = numbers.split()
+        if name.strip() == radio and len(fields) > 2:
+            try:
+                level = float(fields[2])
+            except ValueError:
+                return None
+            return max(0, min(100, round(2 * (level + 100)))) if level < 0 else None
+    return None
 
 
 def is_linked(radio):

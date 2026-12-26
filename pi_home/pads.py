@@ -5,6 +5,10 @@ real keyboard then gives letters instead of words.
 """
 
 import logging
+from pathlib import Path
+import re
+import sys
+import time
 
 import pygame
 from pygame._sdl2 import controller
@@ -23,12 +27,33 @@ KEYS = {
 WAYS = {"left", "right", "up", "down"}
 FIRST, AGAIN = 0.38, 0.13               # seconds until a held direction counts again
 FULL = 32767
+INPUTS = Path("/proc/bus/input/devices")
+NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
+REST = 3.0                              # seconds until a mouse that does not move is not shown any more
+
+
+def has_mouse():
+    """Whether there is a real mouse. Some controllers have a touchpad, or say that they are a mouse as well."""
+    if sys.platform != "linux":
+        return True
+    try:
+        blocks = INPUTS.read_text(encoding="utf-8", errors="replace").split("\n\n")
+    except OSError:
+        return True
+    for block in blocks:
+        name, kinds = re.search(r'Name="(.*)"', block), re.search(r"EV=([0-9a-f]+)", block)
+        if re.search(r"Handlers=.*\bmouse\d", block) and kinds and int(kinds[1], 16) & 4 and not (name and NOT_MICE.search(name[1])):     # 4: it tells how far it has moved
+            return True
+    return False
 
 
 class Pads:
     def __init__(self):
         self.pads, self.words, self._held = {}, [], {}
         self.pointer, self.click, self.idle = None, False, 0.0
+        self.moved = self._moved = False        # whether the mouse has moved in this frame, and since the last ``take``
+        self._still = REST                      # seconds since it has moved
+        self._mouse, self._checked = False, -1e9
         self.typing, self.letters = False, ""   # whether a text is wanted, and what a keyboard has typed since the last ``read``
         controller.init()
 
@@ -48,10 +73,13 @@ class Pads:
             self._held.pop(KEYS.get(event.key), None)
             if event.key == pygame.K_BACKSPACE:
                 self._held.pop("erase", None)
-        elif kind == pygame.MOUSEMOTION:
-            self.pointer, self.idle = event.pos, 0.0
-        elif kind == pygame.MOUSEBUTTONDOWN:
-            self.pointer, self.idle = event.pos, 0.0
+        elif kind in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
+            touch = getattr(event, "touch", False)
+            if not touch and not self._has_mouse():
+                return
+            self.pointer, self.idle, self._moved, self._still = event.pos, 0.0, True, REST if touch else 0.0    # a finger needs no pointer
+            if kind == pygame.MOUSEMOTION:
+                return
             if event.button == 1:
                 self.click = True
             elif event.button == 3:
@@ -62,8 +90,19 @@ class Pads:
             self.pads.pop(event.instance_id, None)
             self._held.clear()
 
+    def _has_mouse(self):
+        now = time.monotonic()
+        if now - self._checked > 2:
+            self._mouse, self._checked = has_mouse(), now
+        return self._mouse
+
+    @property
+    def pointing(self):
+        """Whether the pointer is shown: only while somebody uses a mouse."""
+        return self.pointer is not None and self._still < REST
+
     def _press(self, word):
-        self.idle = 0.0
+        self.idle, self._still = 0.0, REST
         if word:
             self.words.append(word)
             if word in WAYS or word == "erase":
@@ -80,6 +119,7 @@ class Pads:
     def update(self, dt):
         """Repeat what is held, and let the left stick press directions."""
         self.idle += dt
+        self._still += dt
         for axis, less, more in (pygame.CONTROLLER_AXIS_LEFTX, "left", "right"), (pygame.CONTROLLER_AXIS_LEFTY, "up", "down"):
             much = max((pad.get_axis(axis) / FULL for pad in self.pads.values()), key=abs, default=0.0)
             for word, push in (less, -much), (more, much):
@@ -99,6 +139,7 @@ class Pads:
         """(the words since the last call, whether the mouse has been clicked)"""
         news = self.words, self.click
         self.words, self.click = [], False
+        self.moved, self._moved = self._moved, False
         return news
 
     def read(self):
