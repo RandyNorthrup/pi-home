@@ -74,6 +74,7 @@ class Keeper(threading.Thread):
         self._hoping = None                                             # since when something is connecting
         self._joined = None                                             # the radio that was in a Wi-Fi last, and when
         self._told = None
+        self._bridge, self._patience = clock() + AGAIN, AGAIN           # when the network over Bluetooth is started again if it is missing
         self._level = 0.0                                               # of the Wi-Fi, in dBm. It jumps, so this follows it slowly
 
     # -- for other threads ------------------------------------------------------------------
@@ -139,6 +140,7 @@ class Keeper(threading.Thread):
         if self._due() or ordered:
             self._refresh()
         self._tend()
+        self._tend_bluetooth()
         if self._clock() - self._reading < 6 and self._clock() - self._seen > FRESH:
             self._list()
         self._publish(busy=next((busy for _, _, busy in list(self._orders) if busy), ""))
@@ -170,6 +172,16 @@ class Keeper(threading.Thread):
         client = self._client
         if client is not None and client.on:
             self._joined = client.name, self._clock()
+
+    def _tend_bluetooth(self):
+        """NetworkManager starts this network by itself, but gives up when the Bluetooth of the system starts again."""
+        now = self._clock()
+        if not nm.misses_bluetooth():
+            self._bridge, self._patience = now + AGAIN, AGAIN
+        elif now >= self._bridge:
+            self._patience = min(2 * self._patience, AT_MOST)
+            self._bridge = now + self._patience
+            nm.switch_bluetooth(True, wait=0)
 
     # -- what there is ----------------------------------------------------------------------------
     @property
