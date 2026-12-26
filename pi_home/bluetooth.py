@@ -30,7 +30,8 @@ BUSCTL, HELPER = "busctl", "bluetoothctl"
 RADIOS, INPUTS = Path("/sys/class/bluetooth"), Path("/proc/bus/input/devices")
 VISIBLE = 120.0         # seconds in which a phone can find the Raspberry Pi
 STAYS = 3.0             # seconds that the search goes on after somebody has last looked at the list
-EAGER, CALM = 1.0, 5.0  # seconds between two looks at the devices, while somebody reads the list and otherwise
+EAGER, CALM = 1.0, 60.0 # seconds between two looks at the devices, while somebody reads the list and otherwise
+SOON = 1.5              # seconds after which it looks once more when something has come or gone
 PAIRING, JOINING = 45, 20   # seconds that these may take
 LOOPS, WITHIN = 4, 12.0     # so many new connections in so many seconds: the device has another key than the Raspberry Pi
 APPEARS = 15                # seconds that such a device gets to be found again
@@ -45,7 +46,9 @@ ALLOWS = re.compile(r"(?:Accept pairing|Authorize service \S+) \(yes/no\):")
 WANTS = re.compile(r"Enter (?:PIN code|passkey \([^)]*\)):")
 TELLS = re.compile(r"(?:Passkey|PIN code): (\w+)\s*\n")
 ENDS = re.compile(r"Request cancell?ed")
-WORDS = re.compile(r'"((?:[^"\\]|\\.)*)"|(\S+)', re.DOTALL)
+# Quotation marks inside of a name have a backslash before them, so no device can pretend to be another one with its name.
+FACTS = re.compile(r'"(Address|Name|Alias|Icon)" s "((?:[^"\\]|\\.)*)"|"(Paired|Connected|Powered)" b (true|false)|"(Percentage)" y (\d+)', re.DOTALL)
+PLACES = re.compile(r'"(/org/bluez[^"\\]*)" \d+ (?="org)|"(org\.bluez\.(?:Adapter1|Device1|Battery1))" \d+ (?=")')
 ESCAPES = re.compile(rb"\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|(.))", re.DOTALL)
 LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
 
@@ -75,58 +78,35 @@ class Now:
 
 
 def ask(*words):
-    """The answer of BlueZ, or None if there is none."""
+    """What BlueZ answers, or None if there is no answer."""
     try:
         answer = subprocess.run([BUSCTL, "--timeout=4", *words], capture_output=True, encoding="utf-8", errors="replace", timeout=8, check=False)
-        if answer.returncode:
-            log.debug("busctl %s: %s", words, answer.stderr.strip())
-            return None
-        return read(answer.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError, StopIteration) as error:
+    except (OSError, subprocess.SubprocessError) as error:
         log.debug("busctl %s: %r", words, error)
         return None
+    if answer.returncode:
+        log.debug("busctl %s: %s", words, answer.stderr.strip())
+        return None
+    return answer.stdout
 
 
 def read(text):
-    """The values that busctl writes: their types, and then one after another. It could write JSON as well, but not with what many devices tell about themselves."""
-    kinds, _, rest = text.strip().partition(" ")
-    words = (_plain(found[1]) if found[1] is not None else found[2] for found in WORDS.finditer(rest))
-    values = []
-    while kinds:
-        kind, kinds = _first(kinds)
-        values.append(_value(kind, words))
-    return values
+    """What Pi Home needs of all that BlueZ knows, as {path: {interface: {property: value}}}.
 
-
-def _first(kinds):
-    """The first complete type, and the others."""
-    end = 0
-    while kinds[end] == "a":
-        end += 1
-    depth = 0
-    while True:
-        depth += (kinds[end] in "({") - (kinds[end] in ")}")
-        end += 1
-        if not depth:
-            return kinds[:end], kinds[end:]
-
-
-def _value(kind, words):
-    if kind[0] == "v":
-        return _value(next(words), words)
-    if kind[:2] == "a{":
-        key, value = _first(kind[2:-1])
-        return {_value(key, words): _value(value, words) for _ in range(int(next(words)))}
-    if kind[0] == "a":
-        return [_value(kind[1:], words) for _ in range(int(next(words)))]
-    if kind[0] == "(":
-        found, kinds = [], kind[1:-1]
-        while kinds:
-            one, kinds = _first(kinds)
-            found.append(_value(one, words))
-        return tuple(found)
-    word = next(words)
-    return word if kind in "sog" else word == "true" if kind == "b" else float(word) if kind == "d" else int(word)
+    Beside some devices there are thirty others, and each of them tells a lot. To read
+    all of it takes a Raspberry Pi so long that the picture stutters. busctl could
+    write JSON as well, but not with what many devices tell about themselves.
+    """
+    found, its = {}, {}
+    parts = PLACES.split(text)
+    for path, interface, facts in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
+        if path:
+            its = found[path] = {}
+            continue
+        its[interface] = {}
+        for name, value, what, yes, number, count in FACTS.findall(facts):
+            its[interface][name or what or number] = _plain(value) if name else yes == "true" if what else int(count)
+    return found
 
 
 def _plain(text):
@@ -148,9 +128,7 @@ def helper():
 
 
 def objects():
-    """What BlueZ knows, as {path: {interface: {property: value}}}."""
-    data = ask("call", SERVICE, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
-    return data[0] if data else {}
+    return read(ask("call", SERVICE, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects") or "")
 
 
 def _built_in(path):
@@ -190,6 +168,14 @@ def inputs():
     return {found[1] for block in text.split("\n\n") if re.search(r"Bus=0005\b", block) and (found := re.search(r"/input(\d+)$", block, re.MULTILINE))}
 
 
+def connections():
+    """The radios, and what is connected to them. Each connection is a folder of its own."""
+    try:
+        return tuple(sorted((place.name, place.stat().st_ino) for place in RADIOS.iterdir()))
+    except OSError:
+        return ()
+
+
 def kind_of(facts):
     icon, name = facts.get("Icon", ""), facts.get("Name", "")
     return KINDS.get(icon) or ("sound" if icon.startswith("audio") else "pad" if PAD.search(name) else "")
@@ -216,6 +202,7 @@ class Bluetooth(threading.Thread):
         self._busy, self._note, self._good = "", "", True
         self._question = self._typing = ""
         self._arrived, self._loops = {}, {}                     # the last number of each device (see arrivals), and when it has changed
+        self._links, self._again = None, 0.0                    # what is connected as the kernel sees it, and when to look once more
         self._stop = threading.Event()                          # somebody does not want to wait any longer
 
     # -- for other threads --------------------------------------------------------------------
@@ -245,10 +232,10 @@ class Bluetooth(threading.Thread):
         self._order(self._connect, address, busy="Connecting {}")
 
     def disconnect(self, address):
-        self._order(self._disconnect, address)
+        self._order(self._disconnect, address, busy="Disconnecting {}")
 
     def forget(self, address):
-        self._order(self._forget, address)
+        self._order(self._forget, address, busy="Forgetting {}")
 
     def show(self, on):
         """Let a phone find the Raspberry Pi for a while, or stop that."""
@@ -303,7 +290,7 @@ class Bluetooth(threading.Thread):
                 self._looked = -1e9
         self._count_loops()
         now, wanted = self._clock(), self.wanted
-        if now - self._looked > (EAGER if wanted else CALM) and (wanted or now - self._watched < STAYS):
+        if wanted and now - self._looked > EAGER or now - self._watched < STAYS and self._is_new(now):
             self._refresh()
         if self._until and not self.visible:
             self._show(False)
@@ -311,6 +298,17 @@ class Bluetooth(threading.Thread):
             self._search()
         elif self._helper:
             self._rest()
+
+    def _is_new(self, now):
+        """Whether something has come or gone. The kernel tells that for free. The names and the batteries come a moment later."""
+        links = connections(), tuple(sorted(self._arrived.items()))
+        if links != self._links:
+            self._links, self._again = links, now + SOON
+            return True
+        if self._again and now >= self._again:
+            self._again = 0.0
+            return True
+        return now - self._looked > CALM
 
     @property
     def wanted(self):
@@ -552,6 +550,8 @@ class Bluetooth(threading.Thread):
         name, path = self._called(address), self._paths.pop(address, None)
         if path is not None and ask("call", SERVICE, self._radio, ADAPTER, "RemoveDevice", "o", path) is not None:
             self._say(f"{name} is forgotten.")
+        else:
+            self._say(f"{name} could not be forgotten.", good=False)
 
     def _show(self, on):
         if not self._radio:

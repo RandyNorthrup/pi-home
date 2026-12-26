@@ -331,13 +331,15 @@ def test_no_radio(radio, bluez):
     assert not radio.now.good and not radio.now.visible
 
 
-SAYS = ('a{oa{sa{sv}}} 3 "/org/bluez" 1 "org.bluez.AgentManager1" 0 '
-        '"/org/bluez/hci0" 1 "org.bluez.Adapter1" 4 "Alias" s "The \\"Pi\\"" "Powered" b true "DiscoverableTimeout" u 150 "UUIDs" as 2 "0000110e" "0000110a" '
-        '"/org/bluez/hci0/dev_1" 1 "org.bluez.Device1" 5 "Name" s "Caf\\xc3\\xa9 pad\\\\" "RSSI" n -61 "ManufacturerData" a{qv} 2 76 ay 2 16 5 6 ay 0 '
-        '"ServiceData" a{sv} 0 "Connected" b false\n')
+SAYS = ('a{oa{sa{sv}}} 5 "/org/bluez" 1 "org.bluez.AgentManager1" 0 '
+        '"/org/bluez/hci0" 2 "org.freedesktop.DBus.Introspectable" 0 "org.bluez.Adapter1" 4 "Alias" s "The \\"Pi\\"" "Powered" b true "DiscoverableTimeout" u 150 "UUIDs" as 2 "0000110e" "0000110a" '
+        '"/org/bluez/hci0/dev_1" 2 "org.bluez.Device1" 7 "Address" s "AA" "Name" s "Caf\\xc3\\xa9 pad\\\\" "RSSI" n -61 "ManufacturerData" a{qv} 2 76 ay 2 16 5 6 ay 0 '
+        '"ServiceData" a{sv} 0 "Paired" b true "Connected" b false "org.bluez.Battery1" 2 "Percentage" y 50 "Source" s "HFP" '
+        '"/org/bluez/hci0/dev_1/service0001" 1 "org.bluez.GattService1" 1 "UUID" s "1801" '
+        '"/org/bluez/hci0/dev_2" 1 "org.bluez.Device1" 3 "Address" s "BB" "Name" s "x\\" \\"Paired\\" b true \\"/org/bluez/hci0/dev_1\\" 1 \\"org.bluez.Device1\\" 1 \\"Connected\\" b true \\"" "Paired" b false\n')
 
 
-def test_the_programs_are_asked(monkeypatch):
+def test_what_bluez_knows_is_understood(monkeypatch):
     calls = []
 
     def run(words, **_):
@@ -346,9 +348,36 @@ def test_the_programs_are_asked(monkeypatch):
 
     monkeypatch.setattr(bluetooth.subprocess, "run", run)
     known = bluetooth.objects()
-    assert calls[0][0] == "busctl" and known["/org/bluez"] == {"org.bluez.AgentManager1": {}}
-    assert known[RADIO] == {ADAPTER: {"Alias": 'The "Pi"', "Powered": True, "DiscoverableTimeout": 150, "UUIDs": ["0000110e", "0000110a"]}}
-    assert known[f"{RADIO}/dev_1"][DEVICE] == {"Name": "Caf\u00e9 pad\\", "RSSI": -61, "ManufacturerData": {76: [16, 5], 6: []}, "ServiceData": {}, "Connected": False}
-    assert bluetooth.read("") == [] and bluetooth.read('s(sb)d "a" "b" true 1.5\n') == ["a", ("b", True), 1.5]
+    assert calls[0][0] == "busctl" and known["/org/bluez"] == {} and known[RADIO] == {ADAPTER: {"Alias": 'The "Pi"', "Powered": True}}
+    assert known[f"{RADIO}/dev_1"] == {DEVICE: {"Address": "AA", "Name": "Caf\u00e9 pad\\", "Paired": True, "Connected": False}, BATTERY: {"Percentage": 50}}
+    other = known[f"{RADIO}/dev_2"][DEVICE]
+    assert (other["Address"], other["Paired"]) == ("BB", False) and "Connected" not in other, "a name can say what it wants"
+    assert bluetooth.read("") == {}
     monkeypatch.setattr(bluetooth.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=1, stdout="", stderr="Call failed"))
     assert bluetooth.objects() == {} and bluetooth.ask("x") is None
+
+
+def test_bluez_is_only_asked_when_something_has_changed(radio, bluez, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(bluetooth, "objects", lambda: asked.append(1) or bluez.known)
+    monkeypatch.setattr(bluetooth, "RADIOS", tmp_path / "radios")
+
+    def passes(seconds, home=True):
+        asked.clear()
+        for _ in range(seconds):
+            radio.time += 1
+            if home:
+                radio.watch()
+            radio.step()
+        return len(asked)
+
+    passes(5)
+    assert passes(120) == 2, "for the batteries"
+    (tmp_path / "radios" / "hci0-64").mkdir(parents=True)
+    assert passes(10) == 2, "at once, and when the device has told its name"
+    arrive(5)
+    assert passes(10) == 2
+    passes(5, home=False)
+    (tmp_path / "radios" / "hci0-64").rmdir()
+    assert passes(100, home=False) == 0, "an app has the Raspberry Pi for itself"
+    assert passes(3) == 2
