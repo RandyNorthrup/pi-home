@@ -18,7 +18,7 @@ import threading
 
 from PIL import Image
 
-from . import guard, network, nm
+from . import guard, network, nm, presence
 from .bluetooth import Plain
 from .connect import wrong_password
 from .devices import WHAT
@@ -93,7 +93,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display()})
         elif path == "/files" and page.desk is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
         elif path == "/watch" and page.watch is not None:

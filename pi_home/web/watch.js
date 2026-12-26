@@ -411,7 +411,7 @@ $("forget").onclick = async () => {
 };
 $("retry").onclick = () => refresh().catch(() => {});
 swap(localStorage.getItem("stick") === "yes");
-$("apps").href = `http://${location.hostname}/`;
+$("apps").href = `http://${location.hostname}/?apps`;
 
 async function enterHere() {
   await enter();
