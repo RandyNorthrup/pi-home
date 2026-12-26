@@ -45,15 +45,16 @@ class Corner:
 
     def places(self):
         """[(mark, middle)]"""
-        clock = self.screen.clock()
+        clock, marks = self.screen.clock(), self.marks()
         x = W - 60 - (self.screen.pen.width(clock, 28) + 30 if clock else 0) - SIZE / 2
-        marks = self.marks()
         return [(mark, x - (len(marks) - 1 - number) * STEP) for number, mark in enumerate(marks)]
 
     @property
     def mark(self):
         """The one with the focus."""
-        marks = self.marks()
+        return self._mark(self.marks())
+
+    def _mark(self, marks):
         return next((mark for mark in marks if mark[0] == self.chosen), marks[-1])
 
     # -- what people do ------------------------------------------------------------------------
@@ -76,9 +77,10 @@ class Corner:
     def color(self, signal):
         return COLORS[self.screen.settings.theme][arcs(signal)]
 
-    def draw(self, look, focus):
-        pen, chosen = self.screen.pen, self.mark[0]
-        for (name, said, _), x in self.places():
+    def draw(self, look, places, focus):
+        """``places``: from the method of that name. It takes a moment, so once for each frame has to do."""
+        pen, chosen = self.screen.pen, self._mark([mark for mark, _ in places])[0]
+        for (name, said, _), x in places:
             if focus and name == chosen:
                 pen.ring(x, Y, 60, 60, 30, self.screen.glow(look), thick=4.0, glow=8.0)
                 pen.plate(x, Y, 60, 60, 30, look.panel)

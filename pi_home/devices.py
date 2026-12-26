@@ -7,7 +7,7 @@ HELP = (
     "PlayStation: hold Share or Create together with the PS button.",
     "Nintendo: hold the small SYNC button at the top.",
     "Steam and 8BitDo: hold the button for pairing until the light blinks.",
-    "Then the controller is in the list, and you can choose it there.",
+    "Then choose it in the list. Its light stays on when it is done.",
 )
 
 
@@ -49,7 +49,7 @@ class Devices:
         def rows():
             found = []
             for device in self.now.devices:
-                how = f"Connected, {device.battery} %" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind]
+                how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind]
                 found.append(self.choice(device.name, lambda device=device: self._chosen(device), lambda how=how: how, icon=ICON[device.kind], key=device.address))
             return [*found, self.choice("How to pair a controller", self._help), self.choice("Connect a phone", self._phone), self.choice("Back" if self.back else "Close", self._leave)]
 
@@ -64,8 +64,9 @@ class Devices:
                 panel.lines = (now.busy + self._dots(),)
             else:
                 panel.lines = (now.note or f"Hold the pairing button of your device, then choose it here{self._dots()}",)
-            if now.devices != update.seen:
-                update.seen, chosen = now.devices, panel.choices[panel.focus]
+            before, update.seen = update.seen, now.devices
+            if now.devices is not before and now.devices != before:     # comparing many devices takes time, so only after each look at them, and not in each frame
+                chosen = panel.choices[panel.focus]
                 panel.choices = rows()
                 panel.focus = next((number for number, choice in enumerate(panel.choices) if (choice.key or choice.label) == (chosen.key or chosen.label)), 0) if update.moved else 0
             update.moved = update.moved or panel.focus > 0
