@@ -3,7 +3,7 @@
 const box = document.getElementById("apps");
 const note = document.getElementById("note");
 let apps = "";
-let leaving = false;
+let leaving = false, looking = false;
 
 const send = (path, data) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Pi-Home": "1" }, body: JSON.stringify(data) });
 const wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds));
@@ -37,21 +37,26 @@ async function follow(name) {
   note.textContent = `${name} starts. This page follows.`;
   for (;;) {
     await wait(1200);
+    if (document.hidden) continue;
     const answer = await fetch("/api/apps", { cache: "no-store" }).catch(() => null);
     if (answer && !answer.ok) { location.replace("/"); return; }
     if (answer && !(await answer.json()).starting) { location.reload(); return; }
   }
 }
 
+/** A page that nobody sees asks for nothing. */
 async function look() {
-  if (leaving) return;
+  if (leaving || looking || document.hidden) return;
+  looking = true;
   const answer = await fetch("/api/apps", { cache: "no-store" }).catch(() => null);
+  looking = false;
   if (leaving) return;
   if (!answer) { note.textContent = "No connection. Is this phone still in the Wi-Fi?"; return; }
   if (!answer.ok) { location.replace("/"); return; }  // an app has been started at the Raspberry Pi
   const state = await answer.json();
   if (state.starting) { follow(state.starting); return; }
   document.getElementById("network").hidden = !state.network;
+  document.getElementById("bluetooth").hidden = !state.bluetooth;
   document.getElementById("store").hidden = !state.store;
   document.getElementById("files").hidden = !state.files;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
@@ -60,3 +65,4 @@ async function look() {
 send("/api/clock", { now: Date.now() - new Date().getTimezoneOffset() * 60000 }).catch(() => {});
 look();
 setInterval(look, 2500);
+document.addEventListener("visibilitychange", look);

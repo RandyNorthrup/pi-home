@@ -388,9 +388,13 @@ function lost(reason) {
   if (!$("folder").hidden) put("folder-error", text); else tell(text);
 }
 
-setInterval(() => { if (!$("enter").hidden && !$("covered").hidden) cover(); }, 3000);
-setInterval(() => { if (line && $("enter").hidden && $("sure").hidden && !document.hidden && now && (now.share && now.share.busy || Date.now() % 10000 < 2000)) refresh().catch(lost); }, 2000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && line && now) refresh().catch(() => {}); });
+let seen = 0;
+keep(async () => {
+  if (!$("enter").hidden) { if (!$("covered").hidden) await cover(); return; }
+  if (!line || !now || !$("sure").hidden || !(now.share && now.share.busy) && Date.now() - seen < 4000) return;
+  seen = Date.now();
+  await refresh().catch(lost);
+}, () => 2500);
 
 (async () => {
   const pass = location.hash.slice(1);

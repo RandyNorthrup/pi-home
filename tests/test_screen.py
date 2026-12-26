@@ -178,6 +178,11 @@ def test_the_mouse(show):
     assert screen.leaving[0].name == "App 1"
 
 
+def test_the_arrow_of_the_system_is_never_shown(show):
+    show()
+    assert not pygame.mouse.get_visible()
+
+
 def test_the_pointer_is_only_there_with_a_mouse(show, monkeypatch, tmp_path):
     there = []
     monkeypatch.setattr("pi_home.pads.has_mouse", lambda: bool(there))
@@ -607,7 +612,7 @@ def test_pairing_a_controller(show):
     on = replace(PAD, paired=True, connected=True, battery=80)
     radio.change(busy="", note="Xbox Wireless Controller is connected.", devices=(on, KEYS))
     run(screen, 0.05)
-    assert screen.panel.lines == ("Xbox Wireless Controller is connected.",) and screen.panel.choices[0].value() == "Connected, 80 %"
+    assert screen.panel.lines == ("Xbox Wireless Controller is connected.",) and screen.panel.choices[0].value() == "Connected, 80%"
     go(screen, PAD.name)
     assert labels(screen) == ["Disconnect", "Forget it", "Back"]
     go(screen, "Forget it")
@@ -679,3 +684,56 @@ def test_the_code_for_a_phone(show):
 def test_what_a_password_can_be():
     assert "8" in wrong_password("1234567") and "letters" in wrong_password("p\u00e4ssword")
     assert not wrong_password("12345678") and not wrong_password("a b:c;d\\e\"'")
+
+
+# -- what a frame costs -------------------------------------------------------------------------
+def test_a_list_of_wifis_is_as_quick_to_draw_as_any_other(wifis):
+    """A Raspberry Pi has 16 ms for a frame, and each plate is nine pictures."""
+    screen, net = wifis, wifis.net
+    net.change(places=tuple(Place(f"Wi-Fi {number}", 90 - number * 9, "password") for number in range(9)))
+    run(screen, 0.1)
+    screen.frame(1 / 60)
+    wifi = screen.pen._used
+    screen.pen.finish()
+    for choice in screen.panel.choices:
+        choice.signal = None
+    screen.frame(1 / 60)
+    assert wifi - screen.pen._used <= 3 * 7, "three pictures for the bars and the padlock of a Wi-Fi"
+    screen.pen.finish()
+
+
+def test_the_bars_of_a_wifi_have_the_color_of_its_icon(wifis):
+    screen, net = wifis, wifis.net
+    net.change(places=(Place("A", 90, ""), Place("B", 60, ""), Place("C", 40, "password"), Place("D", 5, "")), known=frozenset())
+    seen, rows = look(screen), screen._rows(screen.panel)
+    for (_, (x, y, w, _)), color, bars in zip(rows, ((0, 142, 84), (184, 134, 0), (214, 96, 0), (208, 40, 36)), (4, 3, 2, 1), strict=False):
+        right, bottom = round(x + w / 2 - 24), round(y) + 9
+        assert [near(seen[bottom, right - 27 + bar * 9], color) for bar in range(4)] == [bar < bars for bar in range(4)]
+    assert near(seen[round(rows[2][1][1]) + 6, right - 52], (112, 112, 118)) and near(seen[round(rows[0][1][1]) + 6, right - 52], (226, 226, 230)), "a padlock only where there is a password"
+
+
+def test_what_does_not_change_is_not_asked_for_in_each_frame(show):
+    compared, times = [], []
+
+    class Seen(tuple):
+        def __ne__(self, other):
+            compared.append(1)
+            return tuple.__ne__(self, other)
+
+    screen = show(net=Net(), radio=Radio(PAD))
+    screen.devices.show()
+    screen.known_time = lambda: times.append(1) or (20, 15)
+    for _ in range(3):
+        screen.radio.change(devices=Seen(screen.radio.now.devices))
+        run(screen, 1)
+    assert len(compared) <= 6 and 3 <= len(times) <= 4 and screen.clock() == "8:15 PM"
+
+
+def test_a_tall_panel_does_not_cut_the_icons_in_half(show):
+    screen = show(net=Net(), radio=Radio(PAD))
+    screen.known_time = lambda: (20, 15)
+    screen.connect.quick()
+    seen = look(screen)[20:50, 850:1240]
+    assert (seen == seen[0, 0]).all(), "they are not drawn"
+    screen._power()
+    assert look(screen)[20:80, 850:1240].std() > 3, "a small one leaves room for them"

@@ -19,6 +19,7 @@ NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
 LEVELS = Path("/proc/net/wireless")
 TWIN = "ap0"
+BLUETOOTH_RADIOS = Path("/sys/class/bluetooth")
 OVER_BLUETOOTH, BRIDGE, BLUETOOTH = "pi-bluetooth", "btnet", "192.168.5.1"      # where devices that come over Bluetooth meet, and the address there. network.sh has made it
 PATIENCE = 40                           # seconds that a connection may take
 AWAY, SEARCHING, ADDRESSED, CONNECTED = 20, 30, 70, 100  # states of NetworkManager: unavailable, disconnected, getting an address, connected. Above, it is ending
@@ -330,10 +331,15 @@ def bluetooth():
     return BLUETOOTH if (SYSTEM / BRIDGE).exists() else ""
 
 
-def switch_bluetooth(on):
-    """The network for paired devices. It has to be off while the radio starts again, or else NetworkManager tries to start it several times a second and never gets there."""
+def misses_bluetooth():
+    """Whether there is a radio for the network over Bluetooth, but not the network."""
+    return any(BLUETOOTH_RADIOS.glob("hci*")) and not (SYSTEM / BRIDGE).exists()
+
+
+def switch_bluetooth(on, *, wait=10):
+    """The network for paired devices. It has to be off while the radio starts again, or else NetworkManager fails with it and gives up for minutes."""
     try:
-        ask("-w", "10", "connection", "up" if on else "down", OVER_BLUETOOTH, wait=15)
+        ask("-w", str(wait), "connection", "up" if on else "down", OVER_BLUETOOTH, wait=15)
     except Trouble as error:
         log.debug("the network over Bluetooth: %s", error)
 

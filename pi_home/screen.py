@@ -13,9 +13,9 @@ from . import network
 from .adding import Adding
 from .bluetooth import Plain
 from .connect import Connect
-from .corner import Corner
+from .corner import Corner, arcs
 from .devices import Devices
-from .draw import ASSETS, H, W, Pen, rounded
+from .draw import ASSETS, H, W, Pen, far, rounded
 from .pads import Pads
 from .saver import Saver
 from .settings import OPTIONS
@@ -112,6 +112,18 @@ def cover(app):
     return plain_cover(app)
 
 
+def signs():
+    """{name: opacity} of a padlock, and of the bars for a Wi-Fi: all four, or only the first ones. Drawing them with plates took most of the time of a frame, because a plate is nine pictures."""
+    def box(width, height, x, y, w, h, radius):
+        """In a picture of this size. Everything is four times as large, for big displays."""
+        picture = np.pad(np.clip(0.5 - far(w * 4, h * 4, w * 4, h * 4, radius * 4), 0, 1), ((y * 4, (height - y - h) * 4), (x * 4, (width - x - w) * 4)))
+        return picture * 255
+
+    bars = [box(33, 26, number * 9, 18 - number * 6, 6, 8 + number * 6, 2) for number in range(4)]
+    lock = np.maximum(box(18, 25, 2, 0, 14, 18, 7) - box(18, 25, 5, 3, 8, 14, 4), box(18, 25, 0, 11, 18, 14, 3))
+    return {"lock": lock.astype(np.uint8), **{f"bars{most}": sum(bars[:most]).astype(np.uint8) for most in range(1, 5)}}
+
+
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
@@ -126,12 +138,13 @@ class Screen:
         self.at = next((number for number, app in enumerate(apps) if app.id == focus), 0)
         self.row, self.button = TILES if apps else BUTTONS, 0
         self.scroll, self.time, self.shown = self._scroll_to(self.at), 0.0, 0.0
-        self.known_time, self.saver = network.clock, None
+        self.known_time, self.saver, self._told_time = network.clock, None, (None, "")
         self.covers, self._made = [], {}
         self.renew(apps)
         with Picture.open(ASSETS / "icons.png") as sheet:
             strip = np.asarray(sheet.convert("L"))
         self.icons = {name: self.pen.image(strip[:, n * 128:n * 128 + 128]) for n, name in enumerate(ICONS)}
+        self.signs = {name: self.pen.image(picture) for name, picture in signs().items()}
         self.buttons = (("Phone", "phone", (0, 170, 110), self._phone), ("Settings", "gear", (120, 124, 134), self.settings_panel), ("Power", "power", (222, 66, 58), self._power))
         self.shop = None        # the page of the store, while it is open
         if store is not None:
@@ -435,14 +448,26 @@ class Screen:
         return [tuple(p + (q - p) * share for p, q in zip(a, b, strict=True)) for share in shares]
 
     def clock(self):
-        now = self.known_time()
-        return f"{now[0] % 12 or 12}:{now[1]:02} {'AM' if now[0] < 12 else 'PM'}" if now else ""
+        """What time it is, as people write it. The system is only asked for it once in a second."""
+        key = self.known_time, int(self.time)
+        if self._told_time[0] != key:
+            now = self.known_time()
+            self._told_time = key, f"{now[0] % 12 or 12}:{now[1]:02} {'AM' if now[0] < 12 else 'PM'}" if now else ""
+        return self._told_time[1]
+
+    def _behind(self, x):
+        """Whether a tall panel reaches this place at the top. Half a symbol above its edge would look broken."""
+        if self.panel is None or self.keys is not None:
+            return False
+        width, height = self._size(self.panel)
+        return (H - height) / 2 < 84 and abs(x - W / 2) < width / 2 + 24
 
     def _draw_top(self, look):
-        pen = self.pen
-        pen.text(self.clock(), W - 60, 58, 28, look.text, align=1.0)
-        self.corner.draw(look, self.row == CORNER_ROW and self.panel is None and self.shop is None and self.keys is None)
-        for number in range(min(4, len(self.pads.pads)) if self.shop is None else 0):
+        pen, places = self.pen, self.corner.places()
+        if not self._behind(places[0][1]):
+            pen.text(self.clock(), W - 60, 58, 28, look.text, align=1.0)
+            self.corner.draw(look, places, self.row == CORNER_ROW and self.panel is None and self.shop is None and self.keys is None)
+        for number in range(min(4, len(self.pads.pads)) if self.shop is None and not self._behind(84) else 0):
             x = 84 + number * 62
             pen.plate(x, 58, 48, 48, 24, look.accent)
             pen.draw(self.icons["pad"], x, 58, 32, 32, color=look.ground)
@@ -537,6 +562,7 @@ class Screen:
             pen.rect(W / 2 - 186 - 1, top + 96, 2, 340, look.soft, 0.35)
         for number, (x, y, w, h) in rows:
             self._draw_choice(look, panel.choices[number], number == panel.focus, x, y, w, h)
+        self._draw_signals(look, [(panel.choices[number], x + w / 2 - 24, y) for number, (x, y, w, _) in rows if panel.choices[number].signal is not None])
         for more, y in (panel.first > 0, rows[0][1][1] - 40), (rows[-1][0] < len(panel.choices) - 1, rows[-1][1][1] + 40):
             if more:  # the list goes on
                 pen.plate(W / 2, y, 64, 5, 3, look.soft, 0.7)
@@ -548,14 +574,7 @@ class Screen:
         if choice.act:
             pen.plate(x, y, w, h, 14, look.key)
         if choice.signal is not None:
-            for bar in range(4):
-                tall = 8 + bar * 6
-                pen.plate(right - 27 + bar * 9, y + 13 - tall / 2, 6, tall, 2, *((self.corner.color(choice.signal), 1.0) if choice.signal > bar * 25 else (look.text, 0.22)))
-            if choice.lock:  # a padlock
-                pen.plate(right - 52, y - 5, 14, 18, 7, look.soft)
-                pen.plate(right - 52, y - 4, 8, 14, 4, look.key)
-                pen.plate(right - 52, y + 4, 18, 14, 3, look.soft)
-            right -= 76
+            right -= 76             # see _draw_signals
         if choice.icon:
             pen.draw(self.icons[choice.icon], left + 16, y, 34, 34, color=look.text)
             left += 50
@@ -566,6 +585,17 @@ class Screen:
         wide = min(pen.width(value, 25), w * 0.62)
         pen.text(choice.label, left, y - 1, 25, look.text, align=0.0, fit=right - left - wide - 20)
         pen.text(value, right, y - 1, 25, look.accent, align=1.0, fit=w * 0.62)
+
+    def _draw_signals(self, look, places):
+        """How well each Wi-Fi is received, and a padlock where it needs a password. ``places``: (choice, right edge, middle). The same pictures come one after the other, so they need only one call."""
+        pen = self.pen
+        for _, right, y in places:
+            pen.draw(self.signs["bars4"], right - 13.5, y, 33, 26, color=look.text, alpha=0.22)
+        for choice, right, y in sorted(places, key=lambda place: place[0].signal):
+            pen.draw(self.signs[f"bars{arcs(choice.signal) + 1}"], right - 13.5, y, 33, 26, color=self.corner.color(choice.signal))
+        for choice, right, y in places:
+            if choice.lock:
+                pen.draw(self.signs["lock"], right - 52, y - 1.5, 18, 25, color=look.soft)
 
     def _tell(self, text, about):
         self.news = [text, NEWS if text else 0.0, about]

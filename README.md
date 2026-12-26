@@ -49,7 +49,9 @@ Only the login on the display goes. SSH asks for a password or key as before.
 
 The remote control of a TV works through the HDMI cable if the TV has CEC and it is switched on in the menu of the TV. Makers have their own names for it: Anynet+ (Samsung), Simplink (LG), Bravia Sync (Sony), EasyLink (Philips), Viera Link (Panasonic).
 
-**With a phone:** choose the green button. It shows a code for the Wi-Fi, if the Pi has a hotspot, and one for the page. Tap an app there, and the phone follows to the page of the app.
+**A mouse:** the pointer appears when you move a real mouse, and goes three seconds after the last move. The touchpad of a controller does not count as a mouse, so no pointer comes up while you play.
+
+**With a phone:** choose the green button. It shows codes for the camera of the phone, and they follow the network. Without a hotspot, there is one code, for the page. With a hotspot beside your Wi-Fi, the first code is for phones that are in your Wi-Fi already, and the two on the right are for all others: join the hotspot, then open the page. Tap an app there, and the phone follows to the page of the app.
 
 **Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, and the apps. After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
@@ -57,7 +59,54 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 ![The screen saver](docs/screenshots/saver.jpg)
 
- After another half hour the picture stays black. Any button brings the home screen back.
+After another half hour the picture stays black. Any button brings the home screen back.
+
+## The icons at the top
+
+Go up from the apps to reach them, or click them. Each one says what it knows and opens the menu for it.
+
+![The icons at the top](docs/screenshots/icons.jpg)
+
+- **Wi-Fi:** the arcs and their color show how well the Raspberry Pi receives your Wi-Fi. The label has the level in dBm, and a number closer to zero is better. The icon opens the list of Wi-Fis. With only a cable, it is a plug instead.
+
+  | Arcs | Color | Signal | Level |
+  |---|---|---|---|
+  | 3 | Green | Strong | −62 dBm or better |
+  | 2 | Yellow | Good | −63 to −72 dBm |
+  | 1 | Orange | Weak | −73 to −82 dBm |
+  | Only the dot | Red | Very weak | Below −82 dBm |
+
+- **Hotspot:** two linked rings, only there while the hotspot is on. They are gray while it waits for phones. Once phones are connected, they are green, with the number of phones.
+- **Bluetooth:** pale while nothing is connected. The label has the names of what is.
+
+## Controllers and Bluetooth
+
+![Pairing a controller](docs/screenshots/bluetooth.jpg)
+
+A controller at a USB cable works at once. To use one without a cable, pair it. This has to be done only once:
+
+1. Choose the Bluetooth icon at the top.
+2. Hold the button for pairing on the controller:
+   - **Xbox:** the small round button at the top, until the X blinks fast.
+   - **PlayStation:** Share or Create together with the PS button.
+   - **Nintendo:** the small SYNC button at the top.
+   - **Steam and 8BitDo:** the button for pairing, until the light blinks.
+3. Choose the controller in the list. **Its light stays on when it is done.**
+
+From then on it connects by itself when you switch it on. Keyboards and mice are paired in the same way. If a keyboard needs a code, the display shows it. In the same list you can disconnect a device or forget it.
+
+**With a phone:** the page has a link *Bluetooth*, for when there is no controller yet. As with the network, it asks for the code that the TV shows. Choose *Find devices* there. The Raspberry Pi only searches while somebody looks at the list, because Bluetooth and the built-in Wi-Fi share an antenna.
+
+![Pairing with a phone](docs/screenshots/bluetooth-phone.jpg)
+
+**Why there is a script for Bluetooth:** newer Xbox controllers use Bluetooth LE, and with the settings that Raspberry Pi OS comes with, they pair but never get ready. Their light goes on blinking, and no button works. They wait for a key that the Raspberry Pi does not hand out, and they ask for a connection that is so slow that it ends before the Raspberry Pi knows what the controller can do. `scripts/bluetooth.sh` changes both. The installer runs it, so you only need it for repairs:
+
+```bash
+sudo pi-home/scripts/bluetooth.sh             # set it up again
+sudo pi-home/scripts/bluetooth.sh --remove    # back to how it was
+```
+
+Controllers that were paired before this change have to be paired once more.
 
 ## The Pi Store
 
@@ -97,19 +146,21 @@ Uninstalling an app or Pi Home never touches these folders.
 
 ## The network
 
-The Raspberry Pi can be in your network and have a hotspot of its own at the same time. *Settings → Network* shows how things are, and changes them.
+The Raspberry Pi can be in your Wi-Fi and have a hotspot of its own at the same time, with nothing but its built-in radio. *Settings → Network* shows how things are, and changes them.
 
-![The network](docs/screenshots/network.jpg)
+| | |
+|---|---|
+| ![The network](docs/screenshots/network.jpg) | ![The list of Wi-Fis](docs/screenshots/wifis.jpg) |
 
-- **A cable** needs no settings. Plug it in.
+- **A cable** needs no settings. Plug it in. A phone or a tablet with USB tethering counts as a cable, but any other way into the internet is preferred to its mobile data.
 - **A Wi-Fi:** choose it from the list and type the password, with a keyboard or with the keys on the display. With a controller, X deletes, Y changes to capitals and Start joins. If the password is wrong, the display says so, and everything is as it was before.
 - **The hotspot** is for phones that are not in your network, and for places without any. *Automatically* means that it comes on when there has been no other network for half a minute, and that it goes when there is one and no phone is in the hotspot any more. It can also be on *always* or *never*. Phones in the hotspot reach the Raspberry Pi, but not each other and not your network.
 
 **With a phone:** the page has a link *Wi-Fi and hotspot*. It asks for a code that the TV shows, so only people in the room can change the network.
 
-**Hotspot and Wi-Fi together:** the Wi-Fi that is built into a Raspberry Pi 3 Model B+ does both at once, so it needs no adapter. Both share a channel then. With a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. If you pull the adapter out, the built-in one does both again within about 20 seconds. If the router moves to another channel, the hotspot goes there as well: it is off for some 15 seconds, and phones come back by themselves. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
+**Hotspot and Wi-Fi together:** the radio that is built into a Raspberry Pi 3 Model B+ does both at once, so it needs no adapter. Both share a channel then. With a second Wi-Fi adapter at the USB, the built-in one makes the hotspot and the other one joins your Wi-Fi. If you pull the adapter out, the built-in one does both again within about 20 seconds. If the router moves to another channel, the hotspot goes there as well: it is off for some 15 seconds, and phones come back by themselves. Where the chip or the channel does not allow that, the Raspberry Pi does one at a time and says so. Channels 52 to 144 belong to that case, because a hotspot would have to listen for radar first.
 
-**Over Bluetooth, without any Wi-Fi:** a phone or a tablet that is paired with the Raspberry Pi can join a small network over Bluetooth. The page is then at `http://192.168.5.1`, and apps such as TouchOSC reach the Raspberry Pi at the same address. Pair it in an app that allows that: in Motion Studio, that is **Connect a phone**. It leads to the Raspberry Pi and nowhere else, so the phone keeps its own way into the internet. It needs a phone that can use the internet of another device over Bluetooth.
+**Over Bluetooth, without any Wi-Fi:** a phone or a tablet that is paired with the Raspberry Pi can join a small network over Bluetooth. The page is then at `http://192.168.5.1`, and apps such as TouchOSC reach the Raspberry Pi at the same address. To pair it, choose the Bluetooth icon at the top and then *Connect a phone*. Then open Bluetooth in the settings of the phone, and choose the name that the display shows. This network leads to the Raspberry Pi and nowhere else, so the phone keeps its own way into the internet. It needs a phone that can use the internet of another device over Bluetooth.
 
 **Channels** depend on the country: `sudo raspi-config nonint do_wifi_country US`
 
@@ -171,7 +222,7 @@ def take_display():
 
 `ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. `bluetooth` is the address for paired devices, or empty. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
 
-**Files of people.** `PI_HOME_FILES` is the folder that people fill with a phone or a computer. `folders` in `pi-home.json` names the ones that your app reads. Pi Home makes them, shows them on its page, and only takes files there whose names end like one of the `types`. A `path` has up to three parts with plain letters, digits and spaces, `title` has up to 40 letters and `about` up to 80. Without `types`, everything is welcome. `Movies`, `Music` and `Pictures` are always there. If two apps name the same folder, it takes what both of them want. Names that begin with a dot are files that are still arriving, so skip those. The folder may change at any time.
+**Files of people.** `PI_HOME_FILES` is the folder that people fill with a phone or a computer. `folders` in `pi-home.json` names the ones that your app reads. Pi Home makes them, shows them on its page, and only takes files there whose names end like one of the `types`. A `path` has up to three parts with plain letters, digits and spaces, `title` has up to 40 letters and `about` up to 80. Without `types`, everything is welcome. `Movies`, `Music` and `Pictures` are always there. If two apps name the same folder, it takes what both of them want. An `about` of yours for `Movies`, `Music` or `Pictures` takes the place of the text of Pi Home, so tell there what your app can play. Names that begin with a dot are files that are still arriving, so skip those. The folder may change at any time.
 
 `PI_HOME_FILES_PAGE` is what comes behind an address of the Raspberry Pi to get to that page, such as `:8081/#...`. It works while your app is on, when port 8080 is yours. If there is nothing to play yet, show a code for `http://192.168.1.20` + `PI_HOME_FILES_PAGE`, with an address from `PI_HOME_NETWORK`. Whoever scans it is let in, so do not write it into a log.
 
@@ -182,8 +233,9 @@ pip install -r requirements-dev.txt
 PI_HOME_APPS="/path/to/your/apps/*" python -m pi_home
 python -m pytest
 ruff check .
+python scripts/bench_home.py
 ```
 
 `python scripts/bench_upload.py` measures how quickly the page for files takes a large file, and how much of the processor that needs.
 
-It runs in a window on a workstation. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).
+It runs in a window on a workstation. `bench_home.py` measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).

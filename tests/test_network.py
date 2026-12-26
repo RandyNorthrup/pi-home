@@ -546,6 +546,25 @@ def test_paired_devices_find_the_way_over_bluetooth(start):
     assert json.loads(keep.file.read_text())["bluetooth"] == "http://192.168.5.1"
 
 
+def test_the_network_over_bluetooth_is_started_again_when_it_is_gone(start, tmp_path, monkeypatch):
+    air, _, run = start()
+    monkeypatch.setattr(nm, "BLUETOOTH_RADIOS", tmp_path / "bluetooth")
+
+    def tries(seconds):
+        air.said.clear()
+        run(seconds)
+        return sum("pi-bluetooth" in words for words in air.said)
+
+    assert tries(300) == 0, "there is no radio"
+    (tmp_path / "bluetooth" / "hci0").mkdir(parents=True)
+    assert tries(15) == 0, "NetworkManager is about to do it"
+    assert tries(10) == 1 and tries(600) <= 5, "less and less often"
+    (nm.SYSTEM / nm.BRIDGE).mkdir()
+    assert tries(300) == 0
+    (nm.SYSTEM / nm.BRIDGE).rmdir()
+    assert tries(25) == 1, "at once when it goes away again"
+
+
 def test_what_is_known_already_comes_at_once(start):
     air, keep, run = start(home)
     run(4)

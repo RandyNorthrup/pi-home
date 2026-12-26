@@ -79,6 +79,14 @@ def test_an_app_names_its_folders_in_its_manifest(install, caplog):
     assert every["Music"].takes("anything.xyz"), "one of them wants everything"
 
 
+def test_an_app_knows_best_what_it_can_play(install):
+    install("Cinema", folders=[{"path": "Movies", "title": "Films", "about": "H.264 up to 1080p, H.265 only small"}])
+    install("Player", folders=[{"path": "Movies", "title": "Films", "about": "Something else"}, {"path": "Music", "title": "Music"}])
+    every = module.together(apps.find())
+    assert every["Movies"].about == "H.264 up to 1080p, H.265 only small" and every["Music"].about == "Songs and albums, with their covers"
+    assert module.together([])["Movies"].about == "Films and videos, with their subtitles", "once the app has gone"
+
+
 @pytest.mark.parametrize("path", ["", "/etc", "..", "../x", "Games/..", "Games/../..", ".hidden", "Games/.hidden", "Games//NES", "Games/", "Games\\NES", "C:/x", "~", "a/b/c/d", "con", "Games/NUL", "x\n", "x\0", "x" * 60, " x", "x ", "x.", "-x", "<b>", "é", 5, None, ["Games"]])
 def test_no_app_gets_a_folder_somewhere_else(path):
     with pytest.raises(ValueError, match="path"):

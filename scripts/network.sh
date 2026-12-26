@@ -23,6 +23,8 @@ BRIDGE=btnet
 BLUE_ADDRESS=192.168.5.1
 BLUE_NETWORK=192.168.5.0/24
 BLUE_PROFILE="/etc/NetworkManager/system-connections/$BLUE.nmconnection"
+PHONE=pi-phone
+PHONE_PROFILE="/etc/NetworkManager/system-connections/$PHONE.nmconnection"
 PROFILE="/etc/NetworkManager/system-connections/$NAME.nmconnection"
 PORTAL=/etc/NetworkManager/dnsmasq-shared.d/pi-home.conf
 RULE=/etc/polkit-1/rules.d/60-pi-home.rules
@@ -40,8 +42,9 @@ if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home-network 2>/dev/null || true
   nmcli connection delete "$NAME" >/dev/null 2>&1 || true
   nmcli connection delete "$BLUE" >/dev/null 2>&1 || true
+  nmcli connection delete "$PHONE" >/dev/null 2>&1 || true
   if [[ -e /sys/class/net/ap0 ]]; then iw dev ap0 del || true; fi
-  rm -f "$PROFILE" "$BLUE_PROFILE" "$PORTAL" "$RULE" "$RIGHTS" "$TABLE" "$UNIT"
+  rm -f "$PROFILE" "$BLUE_PROFILE" "$PHONE_PROFILE" "$PORTAL" "$RULE" "$RIGHTS" "$TABLE" "$UNIT"
   rmdir /etc/pi-home 2>/dev/null || true
   systemctl daemon-reload
   if [[ -f "$KEPT/unmanaged.conf" ]]; then
@@ -154,7 +157,7 @@ uuid=$(cat /proc/sys/kernel/random/uuid)
 type=bluetooth
 interface-name=$BRIDGE
 autoconnect=true
-autoconnect-retries=0
+autoconnect-retries=1
 
 [bluetooth]
 type=nap
@@ -173,6 +176,32 @@ EOF
   mv "$BLUE_PROFILE.new" "$BLUE_PROFILE"
 fi
 nmcli connection load "$BLUE_PROFILE" || echo "  Bluetooth stays without a network."
+# Once is enough: with more, NetworkManager tries it several times a second whenever Bluetooth starts again. Pi Home does that with patience.
+nmcli connection modify "$BLUE" connection.autoconnect-retries 1 || true
+
+# A phone or a tablet with USB tethering is a network at a cable. Whatever else leads into the internet is better than its mobile data.
+cat >"$PHONE_PROFILE.new" <<EOF
+[connection]
+id=$PHONE
+uuid=2b1c7a52-6f0e-4d0f-9d6f-5a7c0e8f3b41
+type=ethernet
+autoconnect-priority=10
+multi-connect=3
+
+[match]
+driver=rndis_host;cdc_ether;cdc_ncm;ipheth;
+
+[ipv4]
+method=auto
+route-metric=900
+
+[ipv6]
+method=auto
+route-metric=900
+EOF
+chmod 600 "$PHONE_PROFILE.new"
+mv "$PHONE_PROFILE.new" "$PHONE_PROFILE"
+nmcli connection load "$PHONE_PROFILE" || echo "  A phone at a USB cable gets the usual settings."
 
 # 3. Phones that join get the page of the Raspberry Pi: whatever they look for, this is the answer.
 mkdir -p "$(dirname "$PORTAL")" "$(dirname "$TABLE")" "$(dirname "$RULE")"

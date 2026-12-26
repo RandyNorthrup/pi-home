@@ -121,6 +121,6 @@ function lost(reason) {
   }
 }
 
-setInterval(() => { if (line && !$("state").hidden && !document.hidden) refresh().catch(lost); }, 2500);
+keep(async () => { if (line && !$("state").hidden) await refresh().catch(lost); }, () => 2500);
 if (line) refresh().then(() => open("state")).catch((reason) => { if (reason instanceof Outside) enter(); else { open("state"); lost(reason); } });
 else enter();

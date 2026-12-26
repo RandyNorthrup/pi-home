@@ -96,7 +96,7 @@ class Home:
         self.wanted = None
         self.files.prepare(apps)
         changes, desk = self.store.now.changes, self.desk if self.desk.has_door else None
-        page = Page(apps, self._want, self.port, net=self.net, door=self.door, store=self.store, desk=desk)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk)
         screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
@@ -248,7 +248,7 @@ class Home:
 
 
 def open_door():
-    """What lets a phone change the network and get apps. Without its package, that is only possible at the TV."""
+    """What lets a phone change the network, pair controllers and get apps. Without its package, that is only possible at the TV."""
     try:
         from .seal import Door
     except ImportError as error:

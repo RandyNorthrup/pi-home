@@ -119,15 +119,19 @@ def read_folders(value):
 
 
 def together(apps):
-    """Those of Pi Home and of all apps. If two name the same one, it takes what both of them want."""
-    found = {folder.path: folder for folder in OWN}
+    """Those of Pi Home and of all apps. If two name the same one, it takes what both of them want.
+
+    What an app says about its films is better than the words of Pi Home, because it knows what it can play."""
+    found, told = {folder.path: folder for folder in OWN}, set()
     for folder in (folder for app in apps for folder in app.folders):
         old = found.get(folder.path)
         if old is None:
             found[folder.path] = folder
         else:
             types = tuple(dict.fromkeys((*old.types, *folder.types))) if old.types and folder.types else ()
-            found[folder.path] = replace(old, types=types, about=old.about or folder.about)
+            found[folder.path] = replace(old, types=types, about=folder.about if folder.about and folder.path not in told else old.about)
+        if folder.about:
+            told.add(folder.path)
     return found
 
 
