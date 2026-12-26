@@ -44,12 +44,14 @@ def test_the_video_runs_only_while_somebody_sees_it():
 def test_a_button_is_held_as_long_as_the_finger_is_there():
     asked, _ = visit("watch")
     held = [(one["at"], one["with"]["down"]) for one in asked if one.get("what") == "hold" and one["at"] < 670]
+    assert held[0] == (0, []), "the controller is there before the first press, because Linux needs a moment for a new one"
+    held = held[1:]
     first = [down for at, down in held if at < 6]
     assert first[0] == ["right"] and all(down == ["a", "right"] for down in first[1:]) and len(first) >= 5 and held[1][0] == 5, "a second one goes at once, and both are told again and again, or Pi Home would let go"
     assert {tuple(down) for at, down in held if 6.2 < at < 7} == {("right",)}, "one of them is let go"
     assert [down for at, down in held if 7 < at < 600][-1] == [] and not [at for at, _ in held if 7.2 < at < 612], "everything is let go when the page is not in front, and then it is quiet"
     later = [(at, down) for at, down in held if at > 612]
-    assert len(later) == 3 and not any(down for _, down in later), "somebody who only looks for a while keeps the controller"
+    assert len(later) == 4 and not any(down for _, down in later), "somebody who only looks for a while keeps the controller"
 
 
 def test_a_short_tap_is_not_lost():
@@ -61,7 +63,7 @@ def test_a_short_tap_is_not_lost():
 
 def test_a_finger_on_the_picture_is_one_on_the_display():
     asked, _ = visit("watch")
-    fingers = [one["with"]["fingers"] for one in asked if one.get("what") == "hold" and "fingers" in one["with"]]
+    fingers = [one["with"]["fingers"] for one in asked if one.get("what") == "hold" and one["at"] > 672.5]
     lifted = fingers.index({})
     assert fingers[0] == {"5": [0.25, 0.5]} and fingers[lifted - 1] == {"5": [0.75, 0.5]} and not any(fingers[lifted:]), "it lands, and leaves where it was"
     assert 3 <= lifted <= 6, "not every step of it is told, only the newest place"
@@ -71,6 +73,9 @@ def test_the_buttons_go_while_there_is_a_real_controller():
     _, said = visit("watch")
     assert said[4:8] == [False, True, False, False], "they are there, then they are not and the page tells why, and then they are back"
     assert said[8:] == [True, False], "the same for a controller at the phone itself"
+    asked, _ = visit("watch")
+    alone = [one["with"] for one in asked if one.get("what") == "hold" and "down" not in one["with"]]
+    assert alone == [{"fingers": {}}], "and then this phone is no second player"
 
 
 def test_a_controller_at_the_phone_is_one_at_the_display():

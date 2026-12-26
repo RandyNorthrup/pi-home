@@ -195,7 +195,14 @@ async function tell() {
     last = null;
   } finally { telling = false; }
 }
-setInterval(() => { if (pads && !document.hidden && !telling && !$("look").hidden && mode !== "picture") { pending.push(state()); tell(); } }, AWAKE);
+/** Linux needs a moment for a new controller or touch screen, and the first press would be lost. So they are there as soon as the page shows them, and stay as long as it does. */
+function greet() {
+  if (document.hidden || $("look").hidden || !hands) return;
+  touches = true;
+  pads = !pad.hidden || mine > 0 || down.size > 0 || Object.keys(lean).length > 0;
+  note();
+}
+setInterval(greet, AWAKE);
 
 function press(who, words) {
   if (words.length) down.set(who, words); else down.delete(who);
@@ -334,6 +341,7 @@ function fit() {
   $("spare").hidden = !spare;
   $("swap").hidden = pad.hidden || mode !== "both";
   $("drag").hidden = $("swap").hidden || !document.body.classList.contains("sticky");
+  greet();
 }
 
 /** Somebody has plugged in a controller, or taken it away. */
