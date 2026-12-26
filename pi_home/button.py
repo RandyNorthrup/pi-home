@@ -4,10 +4,14 @@ It is the button in the middle of a game controller (Xbox, PS), or the Windows
 key of a keyboard, or "Back" on the remote control of a TV. The app has the
 display, but every program may read the devices, so this works without any help
 from the app.
+
+The volume works in the same way, with the keys for it, or with "up" and "down"
+while the home button is held.
 """
 
 import glob
 import logging
+import math
 import os
 import selectors
 import struct
@@ -19,16 +23,20 @@ from . import remote
 log = logging.getLogger(__name__)
 
 EVENT = struct.Struct("@llHHi")         # struct input_event of the kernel
-KEY = 1
+KEY, AXIS = 1, 3
 HOME = {316, 172, 125, 126}             # BTN_MODE, KEY_HOMEPAGE, KEY_LEFTMETA, KEY_RIGHTMETA
+VOLUME = {115: 5, 114: -5, 113: 0}      # KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE: percent
+CROSS = {544: -1, 545: 1}               # BTN_DPAD_UP and BTN_DPAD_DOWN. Most controllers have an axis for them
+HAT = 17                                # ABS_HAT0Y
 HOLD, LOOK = 1.0, 2.0                   # seconds
 
 
 class HomeButton(threading.Thread):
-    """``pressed`` is set when it has been held."""
+    """``pressed`` is set when it has been held. ``volume`` is called with percent to add. Zero: mute."""
 
-    def __init__(self, pattern="/dev/input/event*"):
+    def __init__(self, pattern="/dev/input/event*", volume=lambda by: None):
         super().__init__(daemon=True, name="home button")
+        self.volume = volume
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
         self._remotes = set()               # the paths that belong to a TV
@@ -85,6 +93,14 @@ class HomeButton(threading.Thread):
                     self._down[path, code] = time.monotonic()
                 elif value == 0:
                     self._down.pop((path, code), None)
+            elif kind == KEY and code in VOLUME:
+                if value and (value == 1 or VOLUME[code]):      # it repeats while it is held
+                    self.volume(VOLUME[code])
+            elif value and (kind == AXIS and code == HAT or kind == KEY and code in CROSS and value == 1):
+                held = [one for one in self._down if one[0] == path]
+                if held:
+                    self._down.update(dict.fromkeys(held, math.inf))    # it no longer leads home
+                    self.volume(-10 * (value if kind == AXIS else CROSS[code]))
 
     def close(self):
         self._over = True

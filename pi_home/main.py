@@ -27,6 +27,7 @@ from .screen import Screen, run
 from .server import Page
 from .settings import Settings
 from .share import Share
+from .sound import Sound
 from .store import Store
 from .upload import PORT as FILES_PORT, Desk
 from .watch import PORT as WATCH_PORT, Watch
@@ -44,7 +45,9 @@ class Home:
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
-        self.button = HomeButton()
+        self.sound = Sound(settings)
+        self.sound.start()
+        self.button = HomeButton(volume=self.sound.press)
         self.button.start()
         self.net, self.door = network.Plain(), None
         if network.REDIRECT.exists():  # network.sh has been here
@@ -111,7 +114,7 @@ class Home:
         self.files.prepare(apps)
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, focus=focus, message=message, hidden=self.hidden)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes

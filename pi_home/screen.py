@@ -16,6 +16,7 @@ from .connect import Connect
 from .corner import Corner, arcs
 from .devices import Devices
 from .draw import ASSETS, H, W, Pen, far, rounded
+from .hearing import Hearing
 from .looking import ROW as LOOKING, Looking
 from .pads import Pads
 from .saver import Saver
@@ -32,7 +33,8 @@ GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
-         "keyboard", "mouse", "sound", "computer", "eye")
+         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2")
+BAR = W / 2 - 180, W / 2 + 250                # where a bar in a panel begins and ends
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
 CORNER_ROW, TILES, BUTTONS = -1, 0, 1       # what somebody goes through with "up" and "down"
 
@@ -64,6 +66,9 @@ class Choice:
     lock: bool = False
     icon: str = ""
     key: str = ""               # for what may have the same name as another one
+    step: object = None         # what "left" and "right" do. It gets -1 or 1
+    share: object = None        # a function that says how much of a bar is filled, from 0 to 1
+    place: object = None        # what a click on that bar does. It gets such a number
 
 
 @dataclass
@@ -128,11 +133,12 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
+        self.sound = sound
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -151,7 +157,7 @@ class Screen:
         if store is not None:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
-        self.adding, self.looking = Adding(self, Panel, Choice), Looking(self, Panel, Choice)
+        self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -211,6 +217,7 @@ class Screen:
             *([Choice("Files", self.adding.from_settings, self.adding.short)] if self.desk is not None else []),
             Choice("Network", self.connect.show, self.connect.short),
             *([Choice("Bluetooth", self.devices.from_settings, self.devices.short)] if self.radio.now.there else []),
+            *([Choice("Sound", self.hearing.from_settings, self.hearing.short)] if self.hearing.there else []),
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             Choice("Close", lambda: False),
@@ -281,6 +288,9 @@ class Screen:
                 panel.focus = (panel.focus + (1 if word == "down" else -1)) % len(panel.choices)
                 if panel.choices[panel.focus].act:
                     break
+        elif word in ("left", "right"):
+            if panel.choices[panel.focus].step:
+                panel.choices[panel.focus].step(1 if word == "right" else -1)
         elif word == "ok" and not panel.choices[panel.focus].act():
             self.panel = None
 
@@ -295,8 +305,10 @@ class Screen:
         if self.panel is not None:
             for number, (cx, cy, w, h) in self._rows(self.panel):
                 if abs(x - cx) < w / 2 and abs(y - cy) < h / 2 and self.panel.choices[number].act:
-                    self.panel.focus = number
-                    if click:
+                    self.panel.focus, choice = number, self.panel.choices[number]
+                    if click and choice.place and x > BAR[0] - 20:
+                        choice.place(min(1.0, max(0.0, (x - BAR[0]) / (BAR[1] - BAR[0]))))
+                    elif click:
                         self._in_panel("ok")
                     return
             return
@@ -586,6 +598,12 @@ class Screen:
         if not value and choice.signal is None and choice.value is None:
             pen.text(choice.label, x, y - 1, 25, look.text, fit=w - 40)
             return
+        if choice.share:
+            pen.plate((BAR[0] + BAR[1]) / 2, y, BAR[1] - BAR[0], 10, 5, look.soft, 0.35)
+            long = (BAR[1] - BAR[0]) * choice.share()
+            if long:
+                pen.plate(BAR[0] + long / 2, y, max(10, long), 10, 5, look.accent)
+            pen.plate(BAR[0] + long, y, 26, 26, 13, look.accent)
         wide = min(pen.width(value, 25), w * 0.62)
         pen.text(choice.label, left, y - 1, 25, look.text, align=0.0, fit=right - left - wide - 20)
         pen.text(value, right, y - 1, 25, look.accent, align=1.0, fit=w * 0.62)
@@ -607,7 +625,12 @@ class Screen:
     def _hear(self, dt):
         """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went. The store has news as well."""
         now, note = self.net.now, self.store.now.note if self.store is not None else ""
-        text = now.busy or now.note
+        text, loud = now.busy or now.note, self.sound.note if self.sound is not None else ""
+        if loud:
+            self.sound.note = ""
+            if self.panel is None or self.panel.title != "Sound":      # it shows that itself
+                self._tell(loud, "sound")
+                self.news[1] = 1.5
         if note:
             self.store.forget_note()
             self._tell(note, "store")

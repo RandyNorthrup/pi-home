@@ -91,9 +91,20 @@ def mouse(pen):
 
 
 def sound(pen):
+    speaker(pen)
+    wave(24)(pen)
+    wave(44)(pen)
+
+
+def speaker(pen):
+    """The same in parts, for the volume."""
     pen.polygon([(16, 48), (38, 48), (66, 22), (66, 106), (38, 80), (16, 80)], fill=255)
-    for radius in (24, 44):
+
+
+def wave(radius):
+    def draw(pen):
         pen.arc((66 - radius, 64 - radius, 66 + radius, 64 + radius), -48, 48, width=10, fill=255)
+    return draw
 
 
 def computer(pen):
@@ -153,7 +164,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye)
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye, speaker, wave(24), wave(44))
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

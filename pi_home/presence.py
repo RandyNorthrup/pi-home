@@ -28,6 +28,19 @@ def display():
     return not known
 
 
+def speakers():
+    """Whether a display is there that can play sound. It says so itself."""
+    for place in SCREENS.glob("card*-HDMI*"):
+        try:
+            words = (place / "edid").read_bytes()
+        except OSError:
+            continue
+        # Behind the first 128 bytes there are more blocks. One of the kind 2 has a bit for sound.
+        if any(words[start] == 2 and words[start + 3] & 0x40 for start in range(128, len(words) - 127, 128)):
+            return True
+    return False
+
+
 def controllers():
     """How many real ones there are. Those of phones do not count (see hands.py)."""
     try:

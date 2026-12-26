@@ -22,12 +22,13 @@ class Settings:
         self.theme, self.start, self.saver, self.hotspot, self.watch = (options[0] for options in OPTIONS.values())
         self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
+        self.sound = ""         # the output for sound that somebody has chosen (see sound.py)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             for name, options in OPTIONS.items():
                 if data.get(name) in options:
                     setattr(self, name, data[name])
-            self.running = str(data.get("running", ""))
+            self.running, self.sound = str(data.get("running", "")), str(data.get("sound", ""))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as error:
@@ -40,7 +41,7 @@ class Settings:
             fresh = self.path.with_suffix(".new")
             try:
                 with fresh.open("w", encoding="utf-8") as file:
-                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running}, file)
+                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running, "sound": self.sound}, file)
                     file.flush()
                     os.fsync(file.fileno())
                 fresh.replace(self.path)
