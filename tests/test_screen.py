@@ -8,7 +8,8 @@ from PIL import Image
 import pygame
 import pytest
 
-from pi_home import apps, network
+from pi_home import apps, bluetooth, network
+from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
 from pi_home.gl import GLError
 from pi_home.nm import Place
@@ -112,6 +113,13 @@ def test_a_controller(show, monkeypatch):
     run(screen, 0.75)
     assert screen.at >= 3, "holding it repeats"
     run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    run(screen, 6.2)
+    screen.at = 1
+    run(screen, 0.5)
+    assert screen.at == 1, "a controller that has gone while a button was down does not press it forever"
+    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
+    screen.at = 4
     at = screen.at
     pad.axes[pygame.CONTROLLER_AXIS_LEFTX] = -30000
     run(screen, 0.1)
@@ -170,6 +178,63 @@ def test_the_mouse(show):
     assert screen.leaving[0].name == "App 1"
 
 
+def test_the_arrow_of_the_system_is_never_shown(show):
+    show()
+    assert not pygame.mouse.get_visible()
+
+
+def test_the_pointer_is_only_there_with_a_mouse(show, monkeypatch, tmp_path):
+    there = []
+    monkeypatch.setattr("pi_home.pads.has_mouse", lambda: bool(there))
+    screen = show()
+    middle = round(screen._tile_x(2))
+    before = look(screen)[ROW - 40:ROW + 40, middle - 40:middle + 40]
+    motion = SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW))
+    run(screen, 0.05, motion)
+    assert screen.at == 0 and not screen.pads.pointing and (look(screen)[ROW - 40:ROW + 40, middle - 40:middle + 40] == before).all(), "a touchpad of a controller is no mouse"
+    run(screen, 0.05, SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW), touch=True))
+    assert screen.at == 2 and not screen.pads.pointing, "a finger chooses, without a pointer"
+    there.append("mouse")
+    screen.pads._checked = -1e9
+    run(screen, 0.05, motion)
+    assert screen.pads.pointing and (look(screen)[ROW - 40:ROW + 40, middle - 40:middle + 40] != before).any()
+    press(screen, "LEFT")
+    assert screen.at == 1 and not screen.pads.pointing, "a mouse that lies still does not take the focus back"
+
+
+DEVICES = """I: Bus=0003 Vendor=045e
+N: Name="Microsoft Xbox Series S|X Controller"
+H: Handlers=kbd event1 js0
+B: EV=20000b
+
+I: Bus=0005 Vendor=054c
+N: Name="DualSense Wireless Controller Touchpad"
+H: Handlers=mouse1 event7
+B: EV=b
+
+I: Bus=0003 Vendor=28de
+N: Name="Valve Software Steam Controller"
+H: Handlers=mouse2 event8
+B: EV=17
+
+I: Bus=0000 Vendor=0000
+N: Name="vc4-hdmi"
+H: Handlers=kbd event2
+B: EV=100017
+"""
+
+
+def test_what_counts_as_a_mouse(monkeypatch, tmp_path):
+    from pi_home import pads
+    monkeypatch.setattr(pads.sys, "platform", "linux")
+    monkeypatch.setattr(pads, "INPUTS", tmp_path / "devices")
+    assert pads.has_mouse(), "nobody knows"
+    pads.INPUTS.write_text(DEVICES)
+    assert not pads.has_mouse()
+    pads.INPUTS.write_text(DEVICES + '\nN: Name="Logitech USB Optical Mouse"\nH: Handlers=mouse3 event9\nB: EV=17\n')
+    assert pads.has_mouse()
+
+
 def test_a_message_and_the_app_that_was_on(show):
     screen = show(focus="app-3", message="App 3 has stopped because of an error.")
     assert screen.at == 3 and screen.panel.lines
@@ -179,7 +244,7 @@ def test_a_message_and_the_app_that_was_on(show):
 
 def test_nothing_is_installed(show):
     screen = show([])
-    press(screen, "UP", "LEFT", "RETURN", "ESCAPE")
+    press(screen, "UP", "LEFT", "RETURN", "ESCAPE", "ESCAPE")
     assert screen.leaving is None and screen.row == 1 and look(screen).std() > 5
 
 
@@ -219,10 +284,9 @@ def test_the_clock_is_shown_only_if_it_is_right(show):
     screen = show()
     assert screen.known_time == network.clock
     screen.known_time = lambda: None
-    without = look(screen)[40:76, 1100:1240]
+    assert not screen.clock() and screen.corner.places()[-1][1] == 1200, "the icons have its place"
     screen.known_time = lambda: (0, 5)
-    with_ = look(screen)[40:76, 1100:1240]
-    assert without.std() < 1 < with_.std()
+    assert screen.clock() == "12:05 AM" and screen.corner.places()[-1][1] < 1100 and look(screen)[40:76, 1130:1240].std() > 1
 
 
 # -- the network ------------------------------------------------------------------------------
@@ -304,7 +368,7 @@ def test_how_the_network_is(show):
 
 def test_without_its_part_of_the_installer_the_row_only_tells_the_address(show):
     screen = show()
-    screen.settings_panel(focus=3)
+    screen.settings_panel("Network")
     press(screen, "RETURN")
     assert screen.panel.title == "Settings"
 
@@ -421,12 +485,173 @@ def test_the_codes_follow_the_network(show):
     assert len(screen.panel.codes) == 2 and not screen.panel.lines
     net.change(wifi="Home", wifi_address="192.168.1.20")
     run(screen, 0.05)
-    assert screen.panel.lines == ("Already in Home? Then open 192.168.1.20:8080",)
+    assert [below for _, _, below in screen.panel.codes] == ["192.168.1.20:8080", "Pi Home", "192.168.4.1"] and "Home only needs the first" in screen.panel.lines[0]
+    look(screen)
+    net.change(wifi_address="192.168.1.77")
+    run(screen, 0.05)
+    assert screen.panel.codes[0][1:] == ("http://192.168.1.77:8080", "192.168.1.77:8080"), "a new address gets a new code"
     net.change(hotspot=False)
     run(screen, 0.05)
     assert len(screen.panel.codes) == len(screen.panel.images) == 1 and "same Wi-Fi: Home" in screen.panel.lines[0]
     seen = look(screen)[262 - 100:262 + 140, 540:740]
     assert (seen.max(2) < 5).mean() > 0.2, "one code in the middle"
+
+
+# -- the icons in the corner --------------------------------------------------------------------
+def test_the_icon_of_the_wifi_shows_how_strong_it_is_and_opens_the_list(show):
+    net = Net(hotspot=False)
+    screen = show(net=net)
+    screen.known_time = lambda: None
+    dark = []
+    net.change(wifi="Home", wifi_address="192.168.1.20")
+    for signal, color in ((5, (208, 40, 36)), (40, (214, 96, 0)), (60, (184, 134, 0)), (90, (0, 142, 84))):
+        net.change(signal=signal)
+        x = round(screen.corner.places()[-1][1])
+        dark.append(int((np.abs(look(screen)[36:80, x - 22:x + 22] - color).max(2) < 12).sum()))
+    assert dark == sorted(set(dark)) and dark[0] > 5, "one arc more each time, in the color for it"
+    net.change(level=-55)
+    press(screen, "UP")
+    assert screen.row == -1 and screen.corner.mark[1] == "Wi-Fi: Home, strong (\N{MINUS SIGN}55 dBm)" and look(screen)[114, 1100:1220].std() > 5
+    press(screen, "RETURN")
+    assert screen.panel.title == "Choose a Wi-Fi"
+    go(screen, "Caf\u00e9")
+    assert net.asked == [("join", "Caf\u00e9", "", False)] and screen.panel is None, "the icon and the line at the top tell the rest"
+    net.change(busy="Joining Caf\u00e9")
+    run(screen, 0.1)
+    assert screen.news[0] == "Joining Caf\u00e9" and screen.corner.mark[1].startswith("Joining")
+    net.change(busy="", wifi="", wifi_address="", signal=0)
+    assert screen.corner.mark[1] == "Wi-Fi: not connected"
+    press(screen, "RETURN", "ESCAPE")
+    assert screen.panel is None and screen.row == -1
+    press(screen, "RETURN")
+    go(screen, "Home")
+    letters(screen, "12345678")
+    press(screen, "RETURN")
+    assert net.asked.pop() == ("join", "Home", "12345678", False) and screen.panel is None and screen.keys is None
+    press(screen, "RETURN")
+    go(screen, "Hotspot and cable")
+    assert screen.panel.title == "Network"
+    press(screen, "ESCAPE", "ESCAPE", "DOWN")
+    assert screen.panel is None and screen.row == 0
+
+
+def test_all_icons_and_the_mouse_can_choose_them(show):
+    net = Net(cable="on", cable_address="192.168.1.9", guests=2)
+    screen = show(net=net, radio=Radio(Device("AA", "Xbox Wireless Controller", "pad", paired=True, connected=True)))
+    assert [(name, said) for name, said, _ in screen.corner.marks()] == [
+        ("hotspot", "Hotspot Pi Home: 2 phones connected"), ("bluetooth", "Bluetooth: Xbox Wireless Controller"), ("network", "Cable: 192.168.1.9")]
+    press(screen, "UP", *["LEFT"] * 3)
+    assert screen.corner.chosen == "hotspot"
+    x = round(screen.corner.places()[0][1])
+    green = (np.abs(look(screen)[36:80, x - 22:x + 22] - (0, 142, 84)).max(2) < 12).sum()
+    net.change(cable="off", guests=0)
+    waiting = (np.abs(look(screen)[36:80, x - 22:x + 22] - (0, 142, 84)).max(2) < 12).sum()
+    assert green > 100 > 5 > waiting and screen.corner.mark[1] == "Hotspot Pi Home: ready, no phone connected", "it shows whether a phone is there"
+    net.change(hotspot=False)
+    look(screen)
+    assert screen.corner.mark[:2] == ("network", "Wi-Fi: not connected"), "without a hotspot there is no icon for it"
+    press(screen, "RIGHT", "RIGHT")
+    assert screen.corner.chosen == "network"
+    x = round(next(middle for mark, middle in screen.corner.places() if mark[0] == "bluetooth"))
+    run(screen, 0.05, SimpleNamespace(type=pygame.MOUSEMOTION, pos=(x, 58)), SimpleNamespace(type=pygame.MOUSEBUTTONDOWN, pos=(x, 58), button=1))
+    assert screen.panel.title == "Bluetooth"
+
+
+def test_without_its_part_of_the_installer_the_icon_says_so(show):
+    screen = show()
+    press(screen, "UP", "RETURN")
+    assert screen.panel.title == "Network" and "does not look after" in screen.panel.lines[0]
+
+
+# -- Bluetooth ------------------------------------------------------------------------------------
+class Radio:
+    """Knows devices that do not exist, and remembers what it was asked for."""
+
+    def __init__(self, *devices, **facts):
+        self.asked, self.now = [], bluetooth.Now(**{"there": True, "name": "Pi", "devices": devices, **facts})
+
+    def change(self, **facts):
+        self.now = replace(self.now, **facts)
+
+    def watch(self):
+        pass
+
+    look = cancel = watch
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *words: self.asked.append((name, *words))
+
+
+PAD, KEYS = Device("AA", "Xbox Wireless Controller", "pad"), Device("BB", "Keyboard K380", "keyboard")
+
+
+def test_pairing_a_controller(show):
+    radio = Radio()
+    screen = show(net=Net(), radio=radio)
+    press(screen, "UP", "LEFT", "RETURN")
+    assert labels(screen) == ["How to pair a controller", "Connect a phone", "Close"] and "pairing button" in screen.panel.lines[0]
+    radio.change(devices=(KEYS,))
+    run(screen, 0.05)
+    radio.change(devices=(PAD, KEYS))
+    run(screen, 0.05)
+    assert screen.panel.focus == 0 and screen.panel.choices[0].value() == "Controller", "the controller is on top, and chosen"
+    press(screen, "DOWN")
+    radio.change(devices=(PAD, Device("CC", "Keyboard K380", "keyboard"), KEYS))
+    run(screen, 0.05)
+    assert screen.panel.focus == 2, "the same one stays chosen, also beside another one with its name"
+    go(screen, PAD.name)
+    assert radio.asked == [("pair", "AA")]
+    radio.change(busy="Pairing Xbox Wireless Controller")
+    look(screen)
+    press(screen, "RETURN")
+    assert len(radio.asked) == 1 and screen.panel.lines[0].startswith("Pairing"), "one at a time"
+    press(screen, "ESCAPE")
+    assert screen.panel.title == "Bluetooth", "that only ends the pairing"
+    on = replace(PAD, paired=True, connected=True, battery=80)
+    radio.change(busy="", note="Xbox Wireless Controller is connected.", devices=(on, KEYS))
+    run(screen, 0.05)
+    assert screen.panel.lines == ("Xbox Wireless Controller is connected.",) and screen.panel.choices[0].value() == "Connected, 80%"
+    go(screen, PAD.name)
+    assert labels(screen) == ["Disconnect", "Forget it", "Back"]
+    go(screen, "Forget it")
+    assert radio.asked.pop() == ("forget", "AA") and screen.panel.title == "Bluetooth"
+    radio.change(devices=(replace(on, connected=False),), note="")
+    run(screen, 0.05)
+    go(screen, PAD.name)
+    assert "switches it on" in screen.panel.lines[0]
+    press(screen, "RETURN")
+    assert radio.asked.pop() == ("connect", "AA")
+    go(screen, "How to pair a controller")
+    assert len(screen.panel.lines) == 5 and look(screen).std() > 5
+    press(screen, "RETURN", "ESCAPE")
+    assert screen.panel is None and screen.row == -1
+
+
+def test_a_phone_and_its_code(show):
+    radio = Radio()
+    screen = show(net=Net(bluetooth="192.168.5.1"), radio=radio)
+    screen.settings_panel("Bluetooth")
+    assert screen.panel.choices[screen.panel.focus].value() == "Nothing connected"
+    press(screen, "RETURN")
+    radio.change(visible=120)
+    go(screen, "Connect a phone")
+    assert radio.asked == [("show", True)] and "choose Pi." in screen.panel.lines[0] and "192.168.5.1" in screen.panel.lines[2]
+    radio.change(question="012345")
+    run(screen, 0.05)
+    assert screen.panel.title == "012 345"
+    press(screen, "RETURN")
+    assert radio.asked.pop() == ("answer", True)
+    radio.change(question="", visible=0, note="Phone is paired.", devices=(Device("DD", "Phone", "phone", paired=True),))
+    run(screen, 0.05)
+    assert screen.panel.title == "Bluetooth" and screen.panel.lines == ("Phone is paired.",)
+    radio.change(typing="123456", busy="Pairing Keyboard K380")
+    run(screen, 0.05)
+    assert "Type 123456" in screen.panel.lines[0]
+    radio.change(typing="", busy="")
+    go(screen, "Back")
+    assert screen.panel.title == "Settings" and screen.panel.choices[screen.panel.focus].label == "Bluetooth"
 
 
 def test_the_display_tells_what_a_phone_has_done(show):
@@ -459,3 +684,56 @@ def test_the_code_for_a_phone(show):
 def test_what_a_password_can_be():
     assert "8" in wrong_password("1234567") and "letters" in wrong_password("p\u00e4ssword")
     assert not wrong_password("12345678") and not wrong_password("a b:c;d\\e\"'")
+
+
+# -- what a frame costs -------------------------------------------------------------------------
+def test_a_list_of_wifis_is_as_quick_to_draw_as_any_other(wifis):
+    """A Raspberry Pi has 16 ms for a frame, and each plate is nine pictures."""
+    screen, net = wifis, wifis.net
+    net.change(places=tuple(Place(f"Wi-Fi {number}", 90 - number * 9, "password") for number in range(9)))
+    run(screen, 0.1)
+    screen.frame(1 / 60)
+    wifi = screen.pen._used
+    screen.pen.finish()
+    for choice in screen.panel.choices:
+        choice.signal = None
+    screen.frame(1 / 60)
+    assert wifi - screen.pen._used <= 3 * 7, "three pictures for the bars and the padlock of a Wi-Fi"
+    screen.pen.finish()
+
+
+def test_the_bars_of_a_wifi_have_the_color_of_its_icon(wifis):
+    screen, net = wifis, wifis.net
+    net.change(places=(Place("A", 90, ""), Place("B", 60, ""), Place("C", 40, "password"), Place("D", 5, "")), known=frozenset())
+    seen, rows = look(screen), screen._rows(screen.panel)
+    for (_, (x, y, w, _)), color, bars in zip(rows, ((0, 142, 84), (184, 134, 0), (214, 96, 0), (208, 40, 36)), (4, 3, 2, 1), strict=False):
+        right, bottom = round(x + w / 2 - 24), round(y) + 9
+        assert [near(seen[bottom, right - 27 + bar * 9], color) for bar in range(4)] == [bar < bars for bar in range(4)]
+    assert near(seen[round(rows[2][1][1]) + 6, right - 52], (112, 112, 118)) and near(seen[round(rows[0][1][1]) + 6, right - 52], (226, 226, 230)), "a padlock only where there is a password"
+
+
+def test_what_does_not_change_is_not_asked_for_in_each_frame(show):
+    compared, times = [], []
+
+    class Seen(tuple):
+        def __ne__(self, other):
+            compared.append(1)
+            return tuple.__ne__(self, other)
+
+    screen = show(net=Net(), radio=Radio(PAD))
+    screen.devices.show()
+    screen.known_time = lambda: times.append(1) or (20, 15)
+    for _ in range(3):
+        screen.radio.change(devices=Seen(screen.radio.now.devices))
+        run(screen, 1)
+    assert len(compared) <= 6 and 3 <= len(times) <= 4 and screen.clock() == "8:15 PM"
+
+
+def test_a_tall_panel_does_not_cut_the_icons_in_half(show):
+    screen = show(net=Net(), radio=Radio(PAD))
+    screen.known_time = lambda: (20, 15)
+    screen.connect.quick()
+    seen = look(screen)[20:50, 850:1240]
+    assert (seen == seen[0, 0]).all(), "they are not drawn"
+    screen._power()
+    assert look(screen)[20:80, 850:1240].std() > 3, "a small one leaves room for them"

@@ -32,9 +32,14 @@ def hotspot(now):
     return "Off" if not now.hotspot else f"On, {now.guests} phone{'s' if now.guests != 1 else ''} in it" if now.guests else f"On, called {readable(now.ssid)}"
 
 
+def bluetooth(now):
+    return f"{now.bluetooth}, for paired devices"
+
+
 class Connect:
     def __init__(self, screen, panel, choice):
         self.screen, self.panel, self.choice = screen, panel, choice
+        self.brief = False      # whether somebody has come from the icon, and wants to go back to the apps
 
     @property
     def now(self):
@@ -52,8 +57,25 @@ class Connect:
         self.screen.panel.update(self.screen.panel)
         return True
 
+    # -- from the icons in the corner ---------------------------------------------------------
+    def quick(self):
+        """The list of Wi-Fis, without anything before it."""
+        self.brief = True
+        return self.places()
+
+    def explain(self):
+        self.screen.say("Network", "Pi Home does not look after the network here. Its installer sets that up.")
+
+    def _back(self):
+        """From the list: to where somebody has come from."""
+        if not self.brief:
+            return self.show()
+        self.screen.keys = self.screen.panel = None
+        return True
+
     # -- the first panel ---------------------------------------------------------------------
-    def show(self, focus=3):
+    def show(self):
+        self.brief = False
         now, settings = self.now, self.screen.settings
         if not now.ready:
             return True
@@ -67,16 +89,17 @@ class Connect:
             now = self.now
             panel.lines = (now.busy + "." * (1 + int(self.screen.time * 2) % 3) if now.busy else now.note or now.limit or HOW[settings.hotspot][1],)
 
-        rows = [self.choice(name, None, lambda what=what: what(self.now)) for name, what in (("Cable", cable), ("Wi-Fi", wifi), ("Hotspot", hotspot)) if name != "Cable" or now.cable]
+        rows = [self.choice(name, None, lambda what=what: what(self.now)) for name, what in (("Cable", cable), ("Wi-Fi", wifi), ("Hotspot", hotspot), ("Bluetooth", bluetooth))
+                if name == "Cable" and now.cable or name == "Bluetooth" and now.bluetooth or name in ("Wi-Fi", "Hotspot")]
         return self._open("Network", [
             *rows,
             self.choice("Choose a Wi-Fi", self.places),
             self.choice("Use the hotspot", turn, lambda: HOW[settings.hotspot][0]),
             self.choice("Back", self._to_settings),
-        ], back=self._to_settings, update=update, width=800, focus=focus, tells=True)
+        ], back=self._to_settings, update=update, width=800, focus=len(rows), tells=True)
 
     def _to_settings(self):
-        self.screen.settings_panel(focus=3)
+        self.screen.settings_panel("Network")
         return True
 
     # -- the Wi-Fis ----------------------------------------------------------------------------
@@ -86,7 +109,7 @@ class Connect:
         def rows():
             now, found = self.now, []
             if not now.radios:
-                return [self.choice("Back", self.show)]
+                return [self.choice("Close" if self.brief else "Back", self._back)]
             order = sorted(now.places, key=lambda place: (readable(place.ssid) != now.wifi, readable(place.ssid) not in now.known, -place.signal))
             for place in order:
                 how = "Connected" if readable(place.ssid) == now.wifi else "Saved" if readable(place.ssid) in now.known else "Needs a login" if place.lock == "other" else ""
@@ -94,12 +117,16 @@ class Connect:
             found.append(self.choice("Another Wi-Fi", self._another))
             if not now.can_look:
                 found.append(self.choice("Look around again", self._pause))
-            return [*found, self.choice("Back", self.show)]
+            if self.brief:
+                found.append(self.choice("Hotspot and cable", self.show))
+            return [*found, self.choice("Close" if self.brief else "Back", self._back)]
 
         def update(panel):
             now = self.now
             self.screen.net.look()
-            if now.busy:
+            if not now.radios:
+                line = "There is no Wi-Fi in this Raspberry Pi."
+            elif now.busy:
                 line = now.busy + "." * (1 + int(self.screen.time * 2) % 3)
             elif not now.places:
                 line = "Looking for Wi-Fis" + "." * (1 + int(self.screen.time * 2) % 3) if now.can_look else "The hotspot has to pause for a moment to look for them."
@@ -114,7 +141,7 @@ class Connect:
             update.moved = update.moved or panel.focus > 0
 
         update.seen, update.moved = None, False
-        return self._open("Choose a Wi-Fi", rows(), back=self.show, update=update, width=800, tells=True)
+        return self._open("Choose a Wi-Fi", rows(), back=self._back, update=update, width=800, tells=True)
 
     def _pause(self):
         """Phones lose the hotspot for some seconds, so this happens only when somebody wants it."""
@@ -135,7 +162,7 @@ class Connect:
 
     def _join(self, ssid, password="", hidden=False):
         self.screen.net.join(ssid, password, hidden=hidden)
-        return self.show()
+        return self._back()     # among the apps, the icon and a line at the top tell how it goes
 
     def _forget(self, ssid):
         self.screen.net.forget(ssid)

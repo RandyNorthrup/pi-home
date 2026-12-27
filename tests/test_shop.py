@@ -231,7 +231,7 @@ def test_the_row_follows_what_is_installed(show, fake, install):
     screen.renew([])
     assert screen.row == 1
     look(screen)
-    press(screen, "UP", "RETURN")
+    press(screen, "RETURN")
     assert screen.shop is not None, "without apps the store has the focus"
 
 

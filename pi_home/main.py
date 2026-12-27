@@ -18,6 +18,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 import pygame
 
 from . import apps as shelf, console, network, remote, system
+from .bluetooth import Bluetooth
 from .button import HomeButton
 from .keeper import Keeper
 from .screen import Screen, run
@@ -43,6 +44,8 @@ class Home:
         if network.REDIRECT.exists():  # network.sh has been here
             self.net = Keeper(settings)
             self.net.start()
+        self.radio = Bluetooth()
+        self.radio.start()
         self.door = open_door()
         self.store = Store()
         self.store.start()
@@ -87,8 +90,8 @@ class Home:
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
         changes = self.store.now.changes
-        page = Page(apps, self._want, self.port, net=self.net, door=self.door, store=self.store)
-        screen = Screen(apps, self.settings, net=self.net, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
@@ -233,7 +236,7 @@ class Home:
 
 
 def open_door():
-    """What lets a phone change the network and get apps. Without its package, that is only possible at the TV."""
+    """What lets a phone change the network, pair controllers and get apps. Without its package, that is only possible at the TV."""
     try:
         from .seal import Door
     except ImportError as error:

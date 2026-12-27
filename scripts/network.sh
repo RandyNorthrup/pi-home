@@ -7,6 +7,7 @@
 # install.sh calls it. The hotspot of Motion Studio or Motion Games keeps its name
 # and its password, but NetworkManager runs it from now on instead of hostapd.
 # The cable is not touched, so nobody who is connected through it is cut off.
+# Paired phones and tablets also get a small network over Bluetooth, for the page and for TouchOSC.
 #
 # HOME_USER chooses another user than the one who calls this.
 # HOTSPOT_NAME and HOTSPOT_PASSWORD are for a hotspot that does not exist yet.
@@ -17,6 +18,13 @@ WHO="${HOME_USER:-${SUDO_USER:-$(id -un 1000)}}"
 NAME=pi-hotspot
 ADDRESS=192.168.4.1
 NETWORK=192.168.4.0/24
+BLUE=pi-bluetooth
+BRIDGE=btnet
+BLUE_ADDRESS=192.168.5.1
+BLUE_NETWORK=192.168.5.0/24
+BLUE_PROFILE="/etc/NetworkManager/system-connections/$BLUE.nmconnection"
+PHONE=pi-phone
+PHONE_PROFILE="/etc/NetworkManager/system-connections/$PHONE.nmconnection"
 PROFILE="/etc/NetworkManager/system-connections/$NAME.nmconnection"
 PORTAL=/etc/NetworkManager/dnsmasq-shared.d/pi-home.conf
 RULE=/etc/polkit-1/rules.d/60-pi-home.rules
@@ -33,8 +41,10 @@ export LC_ALL=C.UTF-8
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home-network 2>/dev/null || true
   nmcli connection delete "$NAME" >/dev/null 2>&1 || true
+  nmcli connection delete "$BLUE" >/dev/null 2>&1 || true
+  nmcli connection delete "$PHONE" >/dev/null 2>&1 || true
   if [[ -e /sys/class/net/ap0 ]]; then iw dev ap0 del || true; fi
-  rm -f "$PROFILE" "$PORTAL" "$RULE" "$RIGHTS" "$TABLE" "$UNIT"
+  rm -f "$PROFILE" "$BLUE_PROFILE" "$PHONE_PROFILE" "$PORTAL" "$RULE" "$RIGHTS" "$TABLE" "$UNIT"
   rmdir /etc/pi-home 2>/dev/null || true
   systemctl daemon-reload
   if [[ -f "$KEPT/unmanaged.conf" ]]; then
@@ -138,16 +148,74 @@ if [[ "$(nmcli -g 802-11-wireless.mode connection show "$NAME" 2>/dev/null)" != 
   exit 1
 fi
 
+# A paired device joins this one over Bluetooth. NetworkManager offers it whenever there is a Bluetooth radio.
+if [[ ! -f "$BLUE_PROFILE" ]]; then
+  cat >"$BLUE_PROFILE.new" <<EOF
+[connection]
+id=$BLUE
+uuid=$(cat /proc/sys/kernel/random/uuid)
+type=bluetooth
+interface-name=$BRIDGE
+autoconnect=true
+autoconnect-retries=1
+
+[bluetooth]
+type=nap
+
+[bridge]
+stp=false
+
+[ipv4]
+method=shared
+address1=$BLUE_ADDRESS/24
+
+[ipv6]
+method=disabled
+EOF
+  chmod 600 "$BLUE_PROFILE.new"
+  mv "$BLUE_PROFILE.new" "$BLUE_PROFILE"
+fi
+nmcli connection load "$BLUE_PROFILE" || echo "  Bluetooth stays without a network."
+# Once is enough: with more, NetworkManager tries it several times a second whenever Bluetooth starts again. Pi Home does that with patience.
+nmcli connection modify "$BLUE" connection.autoconnect-retries 1 || true
+
+# A phone or a tablet with USB tethering is a network at a cable. Whatever else leads into the internet is better than its mobile data.
+cat >"$PHONE_PROFILE.new" <<EOF
+[connection]
+id=$PHONE
+uuid=2b1c7a52-6f0e-4d0f-9d6f-5a7c0e8f3b41
+type=ethernet
+autoconnect-priority=10
+multi-connect=3
+
+[match]
+driver=rndis_host;cdc_ether;cdc_ncm;ipheth;
+
+[ipv4]
+method=auto
+route-metric=900
+
+[ipv6]
+method=auto
+route-metric=900
+EOF
+chmod 600 "$PHONE_PROFILE.new"
+mv "$PHONE_PROFILE.new" "$PHONE_PROFILE"
+nmcli connection load "$PHONE_PROFILE" || echo "  A phone at a USB cable gets the usual settings."
+
 # 3. Phones that join get the page of the Raspberry Pi: whatever they look for, this is the answer.
 mkdir -p "$(dirname "$PORTAL")" "$(dirname "$TABLE")" "$(dirname "$RULE")"
 cat >"$PORTAL" <<EOF
 # Made by Pi Home. NetworkManager uses it for its hotspot.
 no-resolv
 address=/#/$ADDRESS
-dhcp-option=3,$ADDRESS
-dhcp-option=6,$ADDRESS
+dhcp-option=tag:!$BRIDGE,3,$ADDRESS
+dhcp-option=tag:!$BRIDGE,6,$ADDRESS
 # RFC 8910: phones open this page at once.
-dhcp-option=114,http://$ADDRESS/
+dhcp-option=tag:!$BRIDGE,114,http://$ADDRESS/
+# Over Bluetooth there is no way into the internet. So a phone keeps the one that it has.
+dhcp-option=tag:$BRIDGE,3
+dhcp-option=tag:$BRIDGE,6
 EOF
 
 cat >"$TABLE" <<EOF
@@ -160,11 +228,11 @@ table ip pi_home {
     ip saddr $NETWORK tcp dport { 80, 443 } redirect to :8080
     fib daddr type local tcp dport 80 redirect to :8080
   }
-  # Whoever is in the hotspot reaches the Raspberry Pi, but not the network behind it.
+  # Whoever is in the hotspot or comes over Bluetooth reaches the Raspberry Pi, but not the network behind it.
   chain pass {
     type filter hook forward priority filter; policy accept;
-    ip saddr $NETWORK drop
-    ip daddr $NETWORK drop
+    ip saddr { $NETWORK, $BLUE_NETWORK } drop
+    ip daddr { $NETWORK, $BLUE_NETWORK } drop
   }
 }
 EOF

@@ -94,6 +94,6 @@ function lost(reason) {
   }
 }
 
-setInterval(() => { if (line && $("enter").hidden && !document.hidden) refresh().catch(lost); }, 1500);
+keep(async () => { if (line && $("enter").hidden) await refresh().catch(lost); }, () => (shop?.doing || shop?.looking ? 1500 : 4000));     // a download is worth looking at
 if (line) refresh().then(() => open("shelf")).catch((reason) => { if (reason instanceof Outside) enter(); else { open("shelf"); lost(reason); } });
 else enter();

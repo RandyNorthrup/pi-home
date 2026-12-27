@@ -1,5 +1,6 @@
 """What the installer sets up, as far as that can be tested without a Raspberry Pi."""
 
+from configparser import ConfigParser
 import os
 from pathlib import Path
 import re
@@ -39,6 +40,27 @@ def test_somebody_is_asked_to_help_only_if_it_does_not_work(monkeypatch, code):
     system.renew(said.append).join(5)
     assert asked[0][:2] == ["/usr/bin/sudo", "-n"] and asked[0][-1].endswith("scripts/install.sh") and "--setenv=NO_RESTART=1" in asked[0]
     assert said == [system.BY_HAND if code else ""]
+
+
+def _bluetooth(tmp_path, text):
+    """Runs the part of bluetooth.sh that writes the settings of BlueZ."""
+    code = re.search(r"<<'PYTHON'\n(.*?)\nPYTHON\n", (SCRIPTS / "bluetooth.sh").read_text(encoding="utf-8"), re.S)[1]
+    (tmp_path / "main.conf").write_text(text, encoding="utf-8")
+    return subprocess.run([sys.executable, "-I", "-", str(tmp_path / "main.conf")], input=code, capture_output=True, encoding="utf-8", check=True).stdout
+
+
+def test_the_settings_of_bluetooth(tmp_path):
+    """An Xbox controller needs these. What somebody else has set stays, and so do the comments."""
+    text = _bluetooth(tmp_path, "[General]\nClass = 0x200414\n#Name = BlueZ\n# Privacy = off, or device\n#Privacy = off\n\n[LE]\n#MinConnectionInterval=\nMaxConnectionInterval=400\n\n[Policy]\n#Privacy = of others\n")
+    found = ConfigParser()
+    found.read_string(text)
+    assert dict(found["General"]) == {"class": "0x200414", "privacy": "device"}
+    assert dict(found["LE"]) == {"minconnectioninterval": "9", "maxconnectioninterval": "12", "connectionlatency": "0", "connectionsupervisiontimeout": "300"}
+    assert "#Name = BlueZ\n" in text and text.endswith("[Policy]\n#Privacy = of others\n")
+    assert _bluetooth(tmp_path, text) == text, "a second time changes nothing"
+    found.clear()
+    found.read_string(_bluetooth(tmp_path, ""))
+    assert found["General"]["Privacy"] == "device" and len(found["LE"]) == 4
 
 
 def test_the_installer_finds_the_level():

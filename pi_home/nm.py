@@ -17,7 +17,10 @@ log = logging.getLogger(__name__)
 HOTSPOT = "pi-hotspot"                  # the connection that network.sh has made
 NMCLI, IW, SUDO = "nmcli", "/usr/sbin/iw", "/usr/bin/sudo"
 SYSTEM = Path("/sys/class/net")
+LEVELS = Path("/proc/net/wireless")
 TWIN = "ap0"
+BLUETOOTH_RADIOS = Path("/sys/class/bluetooth")
+OVER_BLUETOOTH, BRIDGE, BLUETOOTH = "pi-bluetooth", "btnet", "192.168.5.1"      # where devices that come over Bluetooth meet, and the address there. network.sh has made it
 PATIENCE = 40                           # seconds that a connection may take
 AWAY, SEARCHING, ADDRESSED, CONNECTED = 20, 30, 70, 100  # states of NetworkManager: unavailable, disconnected, getting an address, connected. Above, it is ending
 RADAR = range(52, 145)                  # channels on which a hotspot has to listen for radar first, for a minute or more
@@ -255,6 +258,23 @@ def channel_now(radio):
     return next((int(line.split()[1]) for line in answer.stdout.splitlines() if line.strip().startswith("channel ")), 0)
 
 
+def level_of(radio):
+    """How well a radio receives its Wi-Fi, in dBm, or 0 if nobody knows. The kernel tells that for free."""
+    try:
+        lines = LEVELS.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return 0
+    for line in lines:
+        name, _, numbers = line.partition(":")
+        fields = numbers.split()
+        if name.strip() == radio and len(fields) > 2:
+            try:
+                return min(0, round(float(fields[2])))
+            except ValueError:
+                break
+    return 0
+
+
 def is_linked(radio):
     """Whether the kernel has a link there. NetworkManager still hopes for some seconds after it has gone."""
     try:
@@ -304,6 +324,24 @@ def twin_address(mac):
     """An address for the second interface, made from that of the first one."""
     first, *rest = (int(part, 16) for part in mac.split(":"))
     return ":".join(f"{part:02X}" for part in ((first | 2) ^ 4, *rest))
+
+
+def bluetooth():
+    """The address for devices that are connected over Bluetooth, or "" without that way."""
+    return BLUETOOTH if (SYSTEM / BRIDGE).exists() else ""
+
+
+def misses_bluetooth():
+    """Whether there is a radio for the network over Bluetooth, but not the network."""
+    return any(BLUETOOTH_RADIOS.glob("hci*")) and not (SYSTEM / BRIDGE).exists()
+
+
+def switch_bluetooth(on, *, wait=10):
+    """The network for paired devices. It has to be off while the radio starts again, or else NetworkManager fails with it and gives up for minutes."""
+    try:
+        ask("-w", str(wait), "connection", "up" if on else "down", OVER_BLUETOOTH, wait=15)
+    except Trouble as error:
+        log.debug("the network over Bluetooth: %s", error)
 
 
 def guests(radio):

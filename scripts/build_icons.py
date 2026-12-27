@@ -31,11 +31,76 @@ def power(pen):
     pen.rounded_rectangle((58, 14, 70, 64), 6, fill=255)
 
 
-def wifi(pen):
-    for radius in (84, 57, 30):
-        pen.pieslice((64 - radius, 104 - radius, 64 + radius, 104 + radius), 225, 315, fill=255)
-        pen.pieslice((64 - radius + 14, 104 - radius + 14, 64 + radius - 14, 104 + radius - 14), 220, 320, fill=0)
-    pen.pieslice((48, 88, 80, 120), 225, 315, fill=255)
+def dot(pen):
+    """The parts of the icon for the Wi-Fi are drawn one by one, as many as its signal is strong."""
+    pen.ellipse((53, 87, 75, 109), fill=255)
+
+
+def arc(radius):
+    def draw(pen):
+        pen.pieslice((64 - radius, 102 - radius, 64 + radius, 102 + radius), 225, 315, fill=255)
+        pen.pieslice((64 - radius + 13, 102 - radius + 13, 64 + radius - 13, 102 + radius - 13), 220, 320, fill=0)
+    return draw
+
+
+def cut(pen):
+    """The room around the line through an icon."""
+    pen.line([(18, 22), (106, 110)], width=26, fill=255)
+
+
+def slash(pen):
+    pen.line([(20, 24), (104, 108)], width=9, fill=255)
+
+
+def bluetooth(pen):
+    pen.line([(36, 40), (90, 88), (63, 112), (63, 16), (90, 40), (36, 88)], width=10, fill=255, joint="curve")
+    for x, y in ((36, 40), (36, 88)):
+        pen.ellipse((x - 5, y - 5, x + 5, y + 5), fill=255)
+
+
+def link(pen):
+    """Two rings that hold each other, for the hotspot and its phones."""
+    pen.rounded_rectangle((6, 42, 76, 86), 22, outline=255, width=11)
+    pen.rounded_rectangle((52, 42, 122, 86), 22, outline=0, width=21)
+    pen.rounded_rectangle((52, 42, 122, 86), 22, outline=255, width=11)
+    pen.rectangle((58, 75, 72, 90), fill=0)
+    pen.rounded_rectangle((44, 75, 70, 86), 4, fill=255)
+
+
+def cable(pen):
+    pen.rounded_rectangle((44, 14, 84, 48), 6, fill=255)
+    pen.rounded_rectangle((12, 80, 52, 114), 6, fill=255)
+    pen.rounded_rectangle((76, 80, 116, 114), 6, fill=255)
+    pen.rectangle((60, 46, 68, 68), fill=255)
+    pen.rectangle((28, 60, 100, 68), fill=255)
+    pen.rectangle((28, 62, 36, 82), fill=255)
+    pen.rectangle((92, 62, 100, 82), fill=255)
+
+
+def keyboard(pen):
+    pen.rounded_rectangle((8, 32, 120, 96), 12, fill=255)
+    for y, xs in ((44, range(20, 106, 15)), (58, range(20, 106, 15))):
+        for x in xs:
+            pen.rectangle((x, y, x + 8, y + 7), fill=0)
+    pen.rectangle((36, 74, 92, 82), fill=0)
+
+
+def mouse(pen):
+    pen.rounded_rectangle((36, 12, 92, 116), 28, fill=255)
+    pen.rounded_rectangle((60, 28, 68, 52), 4, fill=0)
+
+
+def sound(pen):
+    pen.polygon([(16, 48), (38, 48), (66, 22), (66, 106), (38, 80), (16, 80)], fill=255)
+    for radius in (24, 44):
+        pen.arc((66 - radius, 64 - radius, 66 + radius, 64 + radius), -48, 48, width=10, fill=255)
+
+
+def computer(pen):
+    pen.rounded_rectangle((12, 20, 116, 90), 8, fill=255)
+    pen.rectangle((22, 30, 106, 80), fill=0)
+    pen.rectangle((54, 88, 74, 102), fill=255)
+    pen.rounded_rectangle((38, 100, 90, 110), 4, fill=255)
 
 
 def pad(pen):
@@ -80,7 +145,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, wifi, pad, bag, back)
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

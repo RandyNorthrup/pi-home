@@ -29,6 +29,7 @@ if [[ "${1:-}" == --remove ]]; then
   rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
   rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
+  "$FOLDER/scripts/bluetooth.sh" --remove
   for file in cmdline.txt config.txt; do
     if [[ -f "$BOOT/$file.before-pi-home" ]]; then mv "$BOOT/$file.before-pi-home" "$BOOT/$file"; fi
   done
@@ -89,7 +90,7 @@ visudo -cqf "$DRAFT"
 install -m 440 -o root -g root "$DRAFT" "$RIGHTS"
 rm -f "$DRAFT"
 
-echo "[4/7] The network..."
+echo "[4/7] The network and Bluetooth..."
 install -d -m 755 "$STATE"
 if [[ "${KEEP_NETWORK:-}" == 0 ]]; then
   rm -f "$STATE/keep-network"
@@ -101,6 +102,7 @@ if [[ -e "$STATE/keep-network" ]]; then
 elif ! HOME_USER="$WHO" "$FOLDER/scripts/network.sh"; then
   echo "  The network stays as it was. Everything else works. To try it again: sudo $FOLDER/scripts/network.sh"
 fi
+"$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
 
 echo "[5/7] The service..."
 sed "s|@USER@|${WHO}|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"

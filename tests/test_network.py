@@ -1,5 +1,6 @@
 """Looking after the network, with a stand-in for NetworkManager."""
 
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -521,6 +522,49 @@ def test_the_only_radio_looks_for_the_usual_wifi_now_and_then(start):
     assert now.wifi == "Home" and not now.hotspot
 
 
+def test_when_the_radio_of_the_wifi_is_pulled_out_the_built_in_one_does_both_at_once(start):
+    def prepare(air):
+        air.net("Home", "12345678", channel=36)
+        air.cons["h"] = {"id": "Home", "ssid": "Home", "mode": "sta", "psk": "12345678", "auto": True, "hidden": False}
+
+    air, _, run = start(prepare, how="always")
+    now = run(60)
+    assert air.joined == {"wlan1": "Home"} and air.hotspot == "wlan0" and now.hotspot
+    del air.radios["wlan1"]
+    (nm.SYSTEM / "wlan1" / "operstate").unlink()
+    air.guests = 2          # they come back by themselves
+    now = run(30)
+    assert air.joined == {"wlan0": "Home"} and air.hotspot == "ap0" and now.wifi == "Home" and now.hotspot
+
+
+def test_paired_devices_find_the_way_over_bluetooth(start):
+    air, keep, run = start()
+    assert run(5).bluetooth == ""
+    (nm.SYSTEM / nm.BRIDGE).mkdir()
+    keep._looked = -1e9
+    assert run(3).bluetooth == "192.168.5.1"
+    assert json.loads(keep.file.read_text())["bluetooth"] == "http://192.168.5.1"
+
+
+def test_the_network_over_bluetooth_is_started_again_when_it_is_gone(start, tmp_path, monkeypatch):
+    air, _, run = start()
+    monkeypatch.setattr(nm, "BLUETOOTH_RADIOS", tmp_path / "bluetooth")
+
+    def tries(seconds):
+        air.said.clear()
+        run(seconds)
+        return sum("pi-bluetooth" in words for words in air.said)
+
+    assert tries(300) == 0, "there is no radio"
+    (tmp_path / "bluetooth" / "hci0").mkdir(parents=True)
+    assert tries(15) == 0, "NetworkManager is about to do it"
+    assert tries(10) == 1 and tries(600) <= 5, "less and less often"
+    (nm.SYSTEM / nm.BRIDGE).mkdir()
+    assert tries(300) == 0
+    (nm.SYSTEM / nm.BRIDGE).rmdir()
+    assert tries(25) == 1, "at once when it goes away again"
+
+
 def test_what_is_known_already_comes_at_once(start):
     air, keep, run = start(home)
     run(4)
@@ -550,7 +594,7 @@ def test_somebody_wants_to_look_around(start):
 def test_the_file_for_apps(start):
     air, keep, run = start(home)
     run(5)
-    assert json.loads(keep.file.read_text()) == {"ssid": "Pi; Home", "password": "hot: pass", "portal_url": "http://192.168.4.1", "ap_enabled": True, "addresses": [], "wifi": ""}
+    assert json.loads(keep.file.read_text()) == {"ssid": "Pi; Home", "password": "hot: pass", "portal_url": "http://192.168.4.1", "ap_enabled": True, "addresses": [], "wifi": "", "bluetooth": ""}
     if os.name == "posix":
         assert keep.file.stat().st_mode & 0o777 == 0o600
     network.REDIRECT.write_text("")
@@ -602,9 +646,14 @@ def test_networkmanager_comes_later_and_may_go(start, caplog):
 # -- how a phone gets here ------------------------------------------------------------------------------------------
 def test_codes_for_phones():
     both = network.Now(ready=True, hotspot=True, ssid="My;Pi", password="a:b", wifi="Home", wifi_address="192.168.1.20")  # noqa: S106 - invented
-    ((_, wifi, name), (_, address, below)), line = network.codes(both)
+    (_, wifi, name), (_, address, below) = network.codes(replace(both, wifi="", wifi_address=""))[0]
     assert (wifi, name, address, below) == (r"WIFI:T:WPA;S:My\;Pi;P:a\:b;;", "My;Pi", "http://192.168.4.1", "192.168.4.1")
-    assert line == "Already in Home? Then open 192.168.1.20:8080"
+    found, line = network.codes(both)
+    assert [text for _, text, _ in found] == ["http://192.168.1.20:8080", wifi, "http://192.168.4.1"], "the address depends on where the phone is"
+    assert found[0][0] == "Phone in Home" and "Home only needs the first code" in line
+    assert len(network.codes(replace(both, wifi="", wifi_address="", cable="direct", cable_address="169.254.3.4"))[0]) == 2, "no phone is at a cable to a laptop"
+    assert network.address(both) == "192.168.4.1" and network.address(both, "192.168.1.20") == "192.168.1.20:8080" and network.address(both, "192.168.4.1") == "192.168.4.1"
+    assert replace(both, cable="on", cable_address="10.0.0.2").lan == ["192.168.1.20:8080", "10.0.0.2:8080"], "phones are in the Wi-Fi"
     modules = network.qr(wifi)
     assert modules.shape[0] == modules.shape[1] >= 21
     network.REDIRECT.write_text("")
@@ -613,10 +662,19 @@ def test_codes_for_phones():
     assert network.address(network.Now()).endswith(".local:8080")
 
 
-def test_without_networkmanager_the_file_of_the_old_scripts_counts():
+def test_which_addresses_are_here():
+    assert network.is_here("127.0.0.1") and not network.is_here("192.0.2.1")
+
+
+def test_without_networkmanager_the_file_of_the_old_scripts_counts(monkeypatch):
+    there = ["192.168.4.1"]
+    monkeypatch.setattr(network, "is_here", lambda own: own in there)
     network.HOTSPOT.write_text(json.dumps({"ssid": "Old", "password": "12345678", "portal_url": "http://192.168.4.1/", "ap_enabled": True}), encoding="utf-8")
     now = network.Plain().now
     assert (now.ready, now.hotspot, now.ssid, now.portal) == (False, True, "Old", "192.168.4.1")
+    there.clear()
+    assert not network.Plain().now.hotspot, "the file stays while the hotspot is off"
+    there.append("192.168.4.1")
     for wrong in "[]", "{", '{"ssid": "Old"}':
         network.HOTSPOT.write_text(wrong, encoding="utf-8")
         assert not network.Plain().now.hotspot

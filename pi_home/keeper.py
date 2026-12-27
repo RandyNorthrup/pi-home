@@ -7,6 +7,10 @@ be joined, everything is as before a moment later.
 
 With two radios, the built-in one runs the hotspot and the other one joins the
 Wi-Fi. With a single one, both share it if the chip and the channel allow that.
+If the radio of the Wi-Fi is pulled out, the other one takes its place at once.
+
+A paired phone or tablet can also come in over Bluetooth, without any Wi-Fi.
+NetworkManager keeps that way open by itself, and this only tells about it.
 
 All of this happens in one thread, so that no two changes get into each other's
 way. Others read ``now`` and call ``join``, ``forget``, ``choose`` and ``look``.
@@ -35,6 +39,7 @@ AGAIN = 20.0            # seconds until a hotspot that does not start is tried a
 AT_MOST = 300.0
 SEARCHES = 120, 240, 480, 900   # seconds until a hotspot on the only radio pauses to look for a known Wi-Fi
 APART = 4.0             # seconds that hotspot and Wi-Fi may be on two channels of the same radio
+ORPHAN = 60.0           # seconds after which it does not matter any more that the radio of the Wi-Fi has been pulled out
 FRESH = 10.0            # seconds between two looks for Wi-Fis while somebody reads the list
 PROC = Path("/proc/net/route")
 SAY = {
@@ -67,7 +72,10 @@ class Keeper(threading.Thread):
         self._both, self._limit = None, ""                              # whether one radio can do both. None: nobody knows yet
         self._guests, self._counted = 0, -1e9                           # phones in the hotspot, and when they have been counted
         self._hoping = None                                             # since when something is connecting
+        self._joined = None                                             # the radio that was in a Wi-Fi last, and when
         self._told = None
+        self._bridge, self._patience = clock() + AGAIN, AGAIN           # when the network over Bluetooth is started again if it is missing
+        self._level = 0.0                                               # of the Wi-Fi, in dBm. It jumps, so this follows it slowly
 
     # -- for other threads ------------------------------------------------------------------
     def join(self, ssid, password="", *, hidden=False):
@@ -132,6 +140,7 @@ class Keeper(threading.Thread):
         if self._due() or ordered:
             self._refresh()
         self._tend()
+        self._tend_bluetooth()
         if self._clock() - self._reading < 6 and self._clock() - self._seen > FRESH:
             self._list()
         self._publish(busy=next((busy for _, _, busy in list(self._orders) if busy), ""))
@@ -160,6 +169,19 @@ class Keeper(threading.Thread):
         if any(radio.state < nm.SEARCHING for radio in self._radios) and nm.wake():
             time.sleep(1.5)         # a radio needs a moment
             self._devices = nm.devices()
+        client = self._client
+        if client is not None and client.on:
+            self._joined = client.name, self._clock()
+
+    def _tend_bluetooth(self):
+        """NetworkManager starts this network by itself, but gives up when the Bluetooth of the system starts again."""
+        now = self._clock()
+        if not nm.misses_bluetooth():
+            self._bridge, self._patience = now + AGAIN, AGAIN
+        elif now >= self._bridge:
+            self._patience = min(2 * self._patience, AT_MOST)
+            self._bridge = now + self._patience
+            nm.switch_bluetooth(True, wait=0)
 
     # -- what there is ----------------------------------------------------------------------------
     @property
@@ -190,6 +212,15 @@ class Keeper(threading.Thread):
         if fresh or now - self._counted > 5:
             self._guests, self._counted = nm.guests(hot.name), now
         return self._guests
+
+    def _hears(self, joined):
+        """How well the Wi-Fi is received, in percent and in dBm."""
+        fresh = nm.level_of(joined.name) if joined is not None else 0
+        if not fresh:           # then the last look at all Wi-Fis has to do
+            self._level = 0.0
+            return next((place.signal for place in self._places if nm.readable(place.ssid) == self._called(joined.uuid)), 50) if joined is not None else 0, 0
+        self._level = self._level + (fresh - self._level) * 0.4 if self._level else fresh
+        return max(0, min(100, round(2 * (self._level + 100)))), round(self._level)
 
     def _called(self, uuid):
         return next((known.name for known in self._saved if known.uuid == uuid), "Wi-Fi")
@@ -348,8 +379,13 @@ class Keeper(threading.Thread):
         """On the only radio, the hotspot hides that the usual Wi-Fi is back. So it pauses now and then, if nobody is in it.
 
         Beside it, NetworkManager joins the Wi-Fi by itself, but gives up after a few failures. So this helps there as well."""
-        now = self._clock()
+        now, pulled = self._clock(), self._pulled()
         if len(self._radios) > 1 or not self._saved or self._linked or self._client is not None or self.settings.hotspot == "always" and self._both is False:
+            return
+        if pulled:              # the Wi-Fi is still there, so phones wait some seconds for a hotspot that has both again
+            log.info("the radio of the Wi-Fi is gone, and %s takes its place", hot.name)
+            self._search = None
+            self._search_now(back=True)
             return
         if self._search is None:
             self._search = now + SEARCHES[min(self._searches, len(SEARCHES) - 1)]
@@ -357,6 +393,13 @@ class Keeper(threading.Thread):
             return
         self._searches, self._search = self._searches + 1, None
         self._search_now(back=True)
+
+    def _pulled(self):
+        """Whether somebody has just pulled out the radio that was in a Wi-Fi. True only once."""
+        if self._joined is None or any(radio.name == self._joined[0] for radio in self._radios):
+            return False
+        since, self._joined = self._joined[1], None
+        return self._clock() - since < ORPHAN
 
     def _usual(self, places=None):
         """The known Wi-Fis that are in the air."""
@@ -484,14 +527,15 @@ class Keeper(threading.Thread):
             cable = max((device for device in self._devices if device.kind == "ethernet"), key=lambda device: (bool(device.gateway), device.state), default=None)
             hot, client = self._hot, self._client
             joined = client if client is not None and client.on else None
-            on = hot is not None and hot.on
+            on, (signal, level) = hot is not None and hot.on, self._hears(joined)
             facts.update(
                 ready=True, radios=len(self._radios), hotspot=on, guests=self._count(), ssid=self._own["ssid"], password=self._own["password"],
                 cable="" if cable is None else "on" if cable.on and cable.gateway else "direct" if cable.on else "waiting" if cable.plugged else "off",
                 cable_address=cable.address.split("/")[0] if cable is not None and cable.on else "",
                 wifi=self._called(joined.uuid) if joined else "", wifi_address=joined.address.split("/")[0] if joined else "",
+                signal=signal, level=level,
                 places=tuple(place for place in self._places if place.ssid != self._own["ssid"]), known=frozenset(known.name for known in self._saved),
-                can_look=hot is None or hot.name == nm.TWIN or len(self._radios) > 1, limit=self._limit if len(self._radios) == 1 else "",
+                can_look=hot is None or hot.name == nm.TWIN or len(self._radios) > 1, limit=self._limit if len(self._radios) == 1 else "", bluetooth=nm.bluetooth(),
             )
         self.now = Now(**facts)
         if self._own is not None:
@@ -502,7 +546,7 @@ class Keeper(threading.Thread):
         now = self.now
         facts = {
             "ssid": now.ssid, "password": now.password, "portal_url": f"http://{now.portal}", "ap_enabled": now.hotspot,
-            "addresses": [f"http://{address}" for address in now.lan], "wifi": now.wifi,
+            "addresses": [f"http://{address}" for address in now.lan], "wifi": now.wifi, "bluetooth": f"http://{now.bluetooth}" if now.bluetooth else "",
         }
         if facts == self._told:
             return

@@ -1,10 +1,10 @@
 """The page for phones: the same row of apps, to start one of them.
 
-Whoever is in the Wi-Fi of the Raspberry Pi may choose. Two more pages change the
-network and get apps from the Pi Store, for people who can read the code on the TV
-(see seal.py). Everything else, such as turning it off, is only possible at the
-Raspberry Pi itself. While an app is on, these pages are gone and the app has the
-address for its own.
+Whoever is in the Wi-Fi of the Raspberry Pi may choose. Three more pages change the
+network, pair controllers and get apps from the Pi Store, for people who can read the
+code on the TV (see seal.py). Everything else, such as turning it off, is only possible
+at the Raspberry Pi itself. While an app is on, these pages are gone and the app has
+the address for its own.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +18,9 @@ import threading
 from PIL import Image
 
 from . import network, nm
+from .bluetooth import Plain
 from .connect import wrong_password
+from .devices import WHAT
 from .screen import cover
 from .settings import OPTIONS
 from .store import SELF, cover_file, kept, losses, places, size_of
@@ -30,6 +32,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/": (WEB / "index.html", "text/html; charset=utf-8"), "/home.css": (WEB / "home.css", "text/css; charset=utf-8"),
     "/home.js": (WEB / "home.js", "text/javascript; charset=utf-8"),
     "/network": (WEB / "network.html", "text/html; charset=utf-8"), "/network.js": (WEB / "network.js", "text/javascript; charset=utf-8"),
+    "/bluetooth": (WEB / "bluetooth.html", "text/html; charset=utf-8"), "/bluetooth.js": (WEB / "bluetooth.js", "text/javascript; charset=utf-8"),
     "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
     "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
@@ -47,6 +50,8 @@ APPLE = {"/hotspot-detect.html", "/library/test/success.html"}
 SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
 OWN = re.compile(r"localhost|[\w-]+\.local|raspberrypi|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
 LARGEST = 2000
+NEAR = "devices", "pair", "connect", "disconnect", "unpair", "answer", "cancel"     # what the page about Bluetooth asks for
+MOST = 40               # Wi-Fis or devices in a list
 RETRY = 3.0             # seconds until the port is tried again
 
 
@@ -75,13 +80,13 @@ class Handler(BaseHTTPRequestHandler):
             if path in APPLE and self.client_address[0] in page.seen:
                 self.send(SUCCESS, "text/html")
             else:
-                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address(page.net.now)}/")])
+                self.send(b"", "text/plain", 302, [("Location", f"http://{network.address(page.net.now, self.connection.getsockname()[0])}/")])
         elif path in FILES:
             page.seen.add(self.client_address[0])
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "store": page.can_shop})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop})
         elif path == "/api/hello" and page.has_door:
             self.json({"key": page.door.public, "shown": page.door.visible})
         elif match := re.fullmatch(r"/cover/(\d{1,3})\.jpg", path):
@@ -123,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def change(self, page, data):
-        """What the pages about the network and the store ask for."""
+        """What the pages about the network, Bluetooth and the store ask for."""
         if not page.has_door:
             self.json({"error": "That is not possible here"}, 404)
         elif self.path == "/api/code":
@@ -161,9 +166,9 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, door=None, store=None):
+    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None):
         self.apps, self.want, self.starting = apps, want, ""
-        self.net, self.door, self.store = net or network.Plain(), door, store
+        self.net, self.radio, self.door, self.store = net or network.Plain(), radio or Plain(), door, store     # radio: Bluetooth
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -207,17 +212,23 @@ class Page:
         return self.door is not None and self.net.now.ready
 
     @property
+    def can_pair(self):
+        return self.door is not None and self.radio.now.there
+
+    @property
     def can_shop(self):
         return self.door is not None and self.store is not None
 
     @property
     def has_door(self):
-        return self.can_change or self.can_shop
+        return self.can_change or self.can_pair or self.can_shop
 
     def do(self, what, words, client):
         """{"value"} or {"error"}."""
         if what in ("shop", "check", "get", "remove"):
             return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
+        if what in NEAR:
+            return self._near(what, words) if self.can_pair else {"error": "There is no Bluetooth at the moment."}
         return self._network(what, words, client) if self.can_change else {"error": "That is not possible here."}
 
     def _shop(self, what, words):
@@ -256,6 +267,31 @@ class Page:
         except OSError:
             return b""
 
+    def _near(self, what, words):
+        """Bluetooth. Only a page that is open asks again and again with ``find``. So the search ends by itself a moment after the page is gone."""
+        radio, now = self.radio, self.radio.now
+        if what in ("pair", "connect", "disconnect", "unpair"):
+            device = next((device for device in now.devices if device.address == words.get("id")), None)
+            if now.busy:
+                return {"error": "Only one thing at a time. Please wait a moment."}
+            if device is None or device.paired == (what == "pair"):
+                return {"error": "That is not possible any more."}
+            {"pair": radio.pair, "connect": radio.connect, "disconnect": radio.disconnect, "unpair": radio.forget}[what](device.address)
+        elif what == "answer":
+            if not now.question or words.get("code") != now.question:   # the answer to a question before this one
+                return {"error": "It does not ask for that any more."}
+            radio.answer(words.get("yes") is True)
+        elif what == "cancel":
+            radio.cancel()
+        if words.get("find") is True or self.radio.now.busy.startswith("Pairing"):  # BlueZ may want to know something, and somebody has to be there for that
+            radio.look()
+        now = self.radio.now
+        return {"value": {
+            "busy": now.busy, "note": now.note, "good": now.good, "question": now.question, "typing": now.typing,
+            "devices": [{"id": device.address, "name": device.name, "kind": WHAT[device.kind], "paired": device.paired, "connected": device.connected, "battery": device.battery}
+                        for device in now.devices[:MOST]],
+        }}
+
     def _network(self, what, words, client):
         ssid = words.get("ssid")
         if what == "look":
@@ -282,7 +318,7 @@ class Page:
             "hotspot": now.hotspot, "guests": now.guests, "name": nm.readable(now.ssid), "how": self.net.settings.hotspot,
             "here": "hotspot" if client.rpartition(".")[0] == now.portal.rpartition(".")[0] else "network",
             "places": [{"ssid": place.ssid, "name": nm.readable(place.ssid), "signal": place.signal, "lock": place.lock, "saved": nm.readable(place.ssid) in now.known,
-                        "joined": nm.readable(place.ssid) == now.wifi} for place in now.places[:40]],
+                        "joined": nm.readable(place.ssid) == now.wifi} for place in now.places[:MOST]],
         }
 
     def cover(self, number):
