@@ -22,6 +22,8 @@ Restart=always
 RestartSec=1
 # An app gets time to end by itself before the system goes on.
 TimeoutStopSec=30
+# An app with a sound mixer of its own may put that before everything else, or it would have gaps.
+LimitRTPRIO=20
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal

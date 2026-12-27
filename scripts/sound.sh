@@ -15,12 +15,14 @@ WHO="${HOME_USER:-${SUDO_USER:-$(id -un 1000)}}"
 NUMBER="$(id -u "$WHO")"
 RULES=/etc/wireplumber/wireplumber.conf.d/50-pi-home.conf
 MORE=/etc/pipewire/pipewire.conf.d/50-pi-home.conf
+LIMITS=/etc/systemd/system/user@$NUMBER.service.d/50-pi-home.conf
 STATE=/etc/pi-home
 theirs() { sudo -u "$WHO" XDG_RUNTIME_DIR="/run/user/$NUMBER" systemctl --user "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
-  rm -f "$RULES" "$MORE"
-  rmdir -p "$(dirname "$RULES")" "$(dirname "$MORE")" 2>/dev/null || true
+  rm -f "$RULES" "$MORE" "$LIMITS"
+  rmdir -p "$(dirname "$RULES")" "$(dirname "$MORE")" "$(dirname "$LIMITS")" 2>/dev/null || true
+  systemctl daemon-reload
   if [[ -f "$STATE/linger" ]]; then
     loginctl disable-linger "$(cat "$STATE/linger")" 2>/dev/null || true
     rm -f "$STATE/linger"
@@ -38,7 +40,9 @@ if ((${#missing[@]})); then
 fi
 
 # A new output starts with 80 percent. Cameras are not a matter for this program, and
-# phones that play over Bluetooth belong to Motion Studio.
+# phones that play over Bluetooth belong to Motion Studio. The chips of the jack and of
+# HDMI only tell every 10 or 20 milliseconds how far they are. Without some room for that
+# they run dry about once a second as soon as both of them play.
 changed=""
 # Writes a file, and notes whether that made a difference.
 write() {
@@ -61,6 +65,10 @@ wireplumber.profiles = {
     monitor.alsa-midi = disabled
   }
 }
+monitor.alsa.rules = [
+  { matches = [ { node.name = "~alsa_output.*(hdmi|mailbox).*" } ]
+    actions = { update-props = { api.alsa.headroom = 1024 } } }
+]
 END
 # One more output, which plays through the TV and the jack at the same time. It costs nothing while nobody uses it.
 write "$MORE" <<'END'
@@ -83,6 +91,16 @@ context.modules = [
 ]
 END
 
+# The sound has to come first, or it has gaps whenever a game or a light show needs all of the
+# processor. PipeWire asks rtkit for that, but rtkit says no, because nobody is logged in here.
+write "$LIMITS" <<'END'
+# Made by Pi Home (scripts/sound.sh)
+[Service]
+LimitRTPRIO=88
+LimitNICE=31
+END
+systemctl daemon-reload
+
 if [[ "$(loginctl show-user "$WHO" --property=Linger --value 2>/dev/null)" != yes ]]; then
   install -d -m 755 "$STATE"
   echo "$WHO" >"$STATE/linger"
@@ -93,5 +111,8 @@ for _ in {1..50}; do
   sleep 0.2
 done
 theirs daemon-reload
+# The same for the session that is there already.
+MANAGER="$(systemctl show --property=MainPID --value "user@$NUMBER.service")"
+[[ "$MANAGER" == 0 ]] || prlimit --pid "$MANAGER" --rtprio=88:88 --nice=31:31
 theirs start pipewire.socket pipewire.service wireplumber.service
 if [[ -n "$changed" ]]; then theirs restart pipewire.service wireplumber.service; fi
