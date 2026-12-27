@@ -190,6 +190,36 @@ def test_pairing_trusts_and_connects(radio, bluez):
     assert radio.now.note == "Pad is forgotten." and not radio.now.devices
 
 
+def test_headphones_say_where_the_sound_is_and_nothing_disturbs_them(radio, bluez):
+    """A search takes the radio away from them for moments, so that the first thing to hear would be gaps."""
+    bluez.add(PHONE, "My Headphones", "audio-headphones")
+    later(radio)
+    radio.pair(PHONE)
+    later(radio)
+    assert radio.now.note == "My Headphones is connected. All sound comes out there now." and bluez.known[bluez.path(PHONE)][DEVICE]["Trusted"]
+    for _ in range(4):
+        later(radio)
+        assert not radio.now.searching, "although somebody still looks at the list"
+    later(radio, 4)
+    assert radio.now.searching
+    later(radio, 5, look=False)
+    radio.connect(PHONE)
+    later(radio)
+    assert radio.now.note.endswith("All sound comes out there now.") and not radio.now.searching
+    radio.show(True)
+    later(radio)
+    assert radio.now.searching, "a phone needs the helper for its code"
+
+
+def test_headphones_that_do_not_connect(radio, bluez):
+    bluez.add(PHONE, "My Headphones", "audio-headset")
+    later(radio)
+    bluez.wrong["Connect"] = "Call failed: br-connection-profile-unavailable"
+    radio.pair(PHONE)
+    later(radio)
+    assert "off and on again" in radio.now.note and not radio.now.good and radio.now.searching
+
+
 @pytest.mark.parametrize(("wrong", "says"), [("Call failed: Page Timeout", "has not answered"), ("Call failed: Authentication Failed", "did not work")])
 def test_pairing_that_fails_says_what_to_do(radio, bluez, wrong, says):
     bluez.add(PAD, "Pad", "input-gaming")

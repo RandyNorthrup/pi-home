@@ -2,6 +2,8 @@
 
 import io
 import json
+import math
+import subprocess
 import time
 
 import numpy as np
@@ -38,7 +40,8 @@ def ear(monkeypatch):
     def ear(changes=ALL, speakers=True):
         one = Sound(Settings(), speakers=lambda: one.tv if made else speakers)
         made.append(one)
-        one.tv, one.told = speakers, []
+        one.tv, one.told, one.really = speakers, [], ""
+        monkeypatch.setattr(one, "_ask", lambda: one.really)
         monkeypatch.setattr(one, "_tell", lambda *command, data=None: one.told.append(command if data is None else (command[0], len(data))))
         one._worker.start()
         one._listen(io.StringIO("".join(json.dumps(part, indent=2) + "\n" for part in (changes[:3], changes[3:]))))
@@ -127,6 +130,101 @@ def test_it_chooses_by_itself_and_somebody_else_may_do_that(ear):
     one._take([uses(JACK)])
     one.use("")
     assert soon(lambda: len(one.told) == 5) and one.told[4] == chooses(HDMI)
+
+
+HEADPHONES, BOX = "bluez_output.AA_00_00_00_00_11.1", "bluez_output.AA_00_00_00_00_12.1"
+
+
+def with_bluetooth(number, node, name, loud=0.512):
+    return {**output(number, 90, node, name, loud), "id": number}
+
+
+@pytest.mark.parametrize("before", ["", JACK, sound.BOTH])
+def test_headphones_take_over_and_what_was_chosen_comes_back(ear, before):
+    """Whether somebody has chosen something else, both the TV and the jack, or nothing at all."""
+    one = ear([*ALL, {**output(37, None, sound.BOTH, None, 1.0), "id": 37}])
+    one.use(before)
+    usual = chooses(before or HDMI)
+    assert soon(lambda: one.told[-1:] == [usual])
+    one.settings.change(met=[HEADPHONES])
+    one._take([uses(before or HDMI)])
+    for number in 90, 91:       # each time they are switched on
+        one._take([with_bluetooth(number, HEADPHONES, "My Headphones")])
+        assert soon(lambda: one.told[-1] == chooses(HEADPHONES)) and one.chosen.node == HEADPHONES
+        one._take([uses(HEADPHONES)])
+        one._take([{"id": number, "info": None}])
+        assert soon(lambda: one.told[-1] == usual) and one.settings.sound == before and (one.chosen.node if one.chosen else "") == before
+        one._take([uses(before or HDMI)])
+    assert not [words for words in one.told if words[0] in ("wpctl", "pw-cat")], "they have been here before, so their level is theirs and nothing chimes"
+
+
+def test_somebody_may_choose_another_output_while_headphones_are_on(ear):
+    one = ear()
+    one.settings.change(met=[HEADPHONES, BOX], sound=JACK)
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones"), uses(JACK)])
+    assert soon(lambda: one.told[-1:] == [chooses(HEADPHONES)])
+    one._take([uses(HEADPHONES)])
+    one.use(HDMI)
+    assert soon(lambda: one.told[-1] == chooses(HDMI)) and one.chosen.node == HDMI
+    one._take([uses(HDMI)])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.3)])
+    assert one.wanted.node == HDMI, "somebody turns them up, which does not bring the sound back"
+    one.use(HEADPHONES)
+    assert soon(lambda: one.told[-1] == chooses(HEADPHONES)) and one.settings.sound == HDMI, "and what comes back afterwards stays the same"
+    one._take([with_bluetooth(92, BOX, "Box"), uses(HEADPHONES)])
+    assert one.wanted.node == BOX, "whoever came last"
+    one._take([{"id": 92, "info": None}])
+    assert one.wanted.node == HEADPHONES
+    one.use("")
+    assert one.chosen is None and one.wanted.node == HEADPHONES, "this program chooses them as well"
+
+
+def test_a_change_that_pipewire_has_told_to_somebody_else(ear, monkeypatch):
+    """Or else the home screen shows the headphones that are off, and does nothing when they come back."""
+    monkeypatch.setattr(sound, "SURE", 0.05)
+    one = ear()
+    one.settings.change(met=[HEADPHONES])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones"), uses(HEADPHONES)])
+    one.really = HDMI
+    one._take([{"id": 90, "info": None}])
+    assert soon(lambda: one.now.on == HDMI) and one.now.current.name == "TV or monitor (HDMI)" and one._check == math.inf, "asked once, and then no more"
+    one._take([with_bluetooth(91, HEADPHONES, "My Headphones")])
+    assert soon(lambda: one.told[-1] == chooses(HEADPHONES))
+    one.really = HEADPHONES
+    assert soon(lambda: one.now.on == HEADPHONES)
+
+
+@pytest.mark.parametrize(("says", "node"), [
+    ("Found \"default\" metadata 45\nupdate: id:0 key:'default.audio.sink' value:'{\"name\":\"bluez_output.AA.1\"}' type:'Spa:String:JSON'\n", "bluez_output.AA.1"),
+    ("", ""), ("update: id:0 key:'default.audio.sink' value:'{x}' type:'Spa'\n", ""), (None, ""),
+])
+def test_asking_where_the_sound_is(monkeypatch, says, node):
+    def run(*_, **__):
+        if says is None:
+            raise FileNotFoundError("pw-metadata")
+        return subprocess.CompletedProcess((), 0, says)
+
+    monkeypatch.setattr(sound.subprocess, "run", run)
+    assert Sound(Settings(), speakers=lambda: True)._ask() == node
+
+
+def test_new_headphones_are_not_loud(ear):
+    """They are close to an ear, and tell their own level a moment after they have come."""
+    one = ear([*ALL[:-1], uses(HDMI)])
+    softer = "wpctl", "set-volume", "90", "0.40"
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 1.0)])
+    assert soon(lambda: ("pw-cat", len(sound.chime())) in one.told)
+    assert [words for words in one.told if words[0] != "pw-cat"][-2:] == [softer, chooses(HEADPHONES)], "first softer, and then the sound goes there"
+    one._take([uses(HEADPHONES)])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.8)])
+    assert soon(lambda: one.told[-1] == softer), "what they say themselves"
+    count = len(one.told)
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.064)])
+    one.press(5)
+    assert soon(lambda: len(one.told) == count + 1) and one.told[-1] == ("wpctl", "set-volume", "90", "0.45")
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.8)])
+    time.sleep(0.05)
+    assert len(one.told) == count + 1 and Settings().met == [HEADPHONES], "whoever wants it louder gets that"
 
 
 def test_a_display_comes_and_goes(ear, monkeypatch):

@@ -1,4 +1,4 @@
-"""The panels about Bluetooth: pairing a controller, a keyboard, a mouse or a phone."""
+"""The panels about Bluetooth: pairing a controller, headphones, a keyboard, a mouse or a phone."""
 
 WHAT = {"pad": "Controller", "keyboard": "Keyboard", "mouse": "Mouse", "phone": "Phone", "sound": "Speaker or headphones", "computer": "Computer", "": ""}
 ICON = {"pad": "pad", "keyboard": "keyboard", "mouse": "mouse", "phone": "phone", "sound": "sound", "computer": "computer", "": "bluetooth"}
@@ -7,8 +7,10 @@ HELP = (
     "PlayStation: hold Share or Create together with the PS button.",
     "Nintendo: hold the small SYNC button at the top.",
     "Steam and 8BitDo: hold the button for pairing until the light blinks.",
+    "Headphones, speakers: hold their button until a light blinks fast.",
     "Then choose it in the list. Its light stays on when it is done.",
 )
+LATE = "Films stay in time. In games you hear everything a moment late: that is how Bluetooth works."
 
 
 class Devices:
@@ -51,7 +53,7 @@ class Devices:
             for device in self.now.devices:
                 how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind]
                 found.append(self.choice(device.name, lambda device=device: self._chosen(device), lambda how=how: how, icon=ICON[device.kind], key=device.address))
-            return [*found, self.choice("How to pair a controller", self._help), self.choice("Connect a phone", self._phone), self.choice("Back" if self.back else "Close", self._leave)]
+            return [*found, self.choice("How to pair something", self._help), self.choice("Connect a phone", self._phone), self.choice("Back" if self.back else "Close", self._leave)]
 
         def update(panel):
             self.screen.radio.look()
@@ -117,12 +119,13 @@ class Devices:
             return do
 
         first = self.choice("Disconnect", then(radio.disconnect)) if device.connected else self.choice("Connect", then(radio.connect))
-        lines = () if device.connected or device.kind != "pad" else ("It connects by itself as soon as somebody switches it on.",)
+        sound = device.kind == "sound"
+        lines = ((LATE,) if sound else ()) if device.connected else ("It connects by itself as soon as somebody switches it on.",) if sound or device.kind == "pad" else ()
         return self._open(device.name, [first, self.choice("Forget it", then(radio.forget)), self.choice("Back", self._list)], lines,
                           back=self._list, update=lambda panel: radio.look(), width=800)
 
     def _help(self):
-        return self._open("How to pair a controller", [self.choice("Back", self._list)], HELP, back=self._list, update=lambda panel: self.screen.radio.look(), width=900)
+        return self._open("How to pair something", [self.choice("Back", self._list)], HELP, back=self._list, update=lambda panel: self.screen.radio.look(), width=900)
 
     # -- phones ------------------------------------------------------------------------------------
     def _phone(self):

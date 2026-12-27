@@ -51,7 +51,9 @@ function show(now) {
   if (!device) { if (!$("one").hidden || !$("sure").hidden) open("near"); return; }
   put("name", device.name);
   put("facts", [device.kind, how(device)].filter(Boolean).join(" \u00b7 "));
-  $("itself").hidden = device.connected || device.kind !== "Controller";
+  const sound = device.kind === "Speaker or headphones";
+  $("itself").hidden = device.connected || !(sound || device.kind === "Controller");
+  $("late").hidden = !(sound && device.connected);
   $("connect").textContent = device.connected ? "Disconnect" : "Connect";
   $("sure-title").textContent = `Forget ${device.name}?`;
 }

@@ -19,7 +19,7 @@ LIST = Path("/var/lib/pi-home/packages")            # what get-packages.sh has b
 STATES = Path("/var/lib/apt/extended_states")       # what apt knows about who wanted a package
 SLOW = 180                                          # seconds for a question
 OWN = frozenset("""git ca-certificates python3-numpy python3-pil python3-pygame python3-qrcode python3-nacl iw nftables dnsmasq-base polkitd wireless-regdb
-pipewire pipewire-bin pipewire-alsa wireplumber rtkit samba wsdd2""".split())      # those of Pi Home itself. storage.sh has the same ones
+pipewire pipewire-bin pipewire-alsa wireplumber rtkit libspa-0.2-bluetooth samba wsdd2""".split())      # those of Pi Home itself. storage.sh has the same ones
 COMES = re.compile(r"^Inst (\S+) (\[\S*\] )?\((\S+)", re.M)
 GOES = re.compile(r"^Remv (\S+)", re.M)
 

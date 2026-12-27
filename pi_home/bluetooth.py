@@ -1,4 +1,4 @@
-"""Bluetooth: finds controllers, keyboards, mice and phones, and pairs them.
+"""Bluetooth: finds controllers, headphones, keyboards, mice and phones, and pairs them.
 
 BlueZ, a part of Raspberry Pi OS, does the work. ``busctl`` asks it what there is
 and tells it what to change. Its own program ``bluetoothctl`` runs beside that while
@@ -37,7 +37,9 @@ PAIRING, JOINING = 45, 20   # seconds that these may take
 LOOPS, WITHIN = 4, 12.0     # so many new connections in so many seconds: the device has another key than the Raspberry Pi
 APPEARS = 15                # seconds that such a device gets to be found again
 WAKES = 10.0                # seconds until a connected controller has told which buttons it has
+HUSH = 10.0                 # seconds without a search after headphones have connected. The sound would have gaps from the beginning
 KINDS = {"input-gaming": "pad", "input-keyboard": "keyboard", "input-mouse": "mouse", "input-tablet": "mouse", "phone": "phone", "computer": "computer"}
+PLAYS = " All sound comes out there now."
 ORDER = "pad", "keyboard", "mouse", "phone", "sound", "computer", ""
 PAD = re.compile(r"controller|gamepad|joy-?con|joystick|dualsense|dualshock|xbox|8bitdo|stadia|\bpad\b", re.IGNORECASE)
 NUMBER = re.compile(r"(?:[0-9A-F]{2}[:-]?){6}", re.IGNORECASE)      # some say their address instead of a name
@@ -206,6 +208,7 @@ class Bluetooth(threading.Thread):
         self._arrived, self._loops = {}, {}                     # the last number of each device (see arrivals), and when it has changed
         self._links, self._again = None, 0.0                    # what is connected as the kernel sees it, and when to look once more
         self._stop = threading.Event()                          # somebody does not want to wait any longer
+        self._quiet = 0.0                                       # until when nothing is searched for
 
     # -- for other threads --------------------------------------------------------------------
     @property
@@ -296,7 +299,7 @@ class Bluetooth(threading.Thread):
             self._refresh()
         if self._until and not self.visible:
             self._show(False)
-        if wanted and self._radio:
+        if wanted and self._radio and (self.visible or now > self._quiet):
             self._search()
         elif self._helper:
             self._rest()
@@ -349,6 +352,9 @@ class Bluetooth(threading.Thread):
 
     def _called(self, address):
         return next((device.name for device in self._devices if device.address == address), "the device")
+
+    def _kind(self, address):
+        return next((device.kind for device in self._devices if device.address == address), "")
 
     def _is(self, address, what):
         """"paired" or "connected"."""
@@ -491,19 +497,23 @@ class Bluetooth(threading.Thread):
                       else f"Pairing {name} did not work. Put it into pairing mode again.", good=False)
             return
         self._set(self._paths[address], DEVICE, "Trusted", True)    # so that it may come back by itself
-        kind = next((device.kind for device in self._devices if device.address == address), "")
+        kind = self._kind(address)
         if kind == "phone" or self._join(address):
-            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.{' Now unplug its cable.' if kind == 'pad' and is_wired() else ''}")
+            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.{' Now unplug its cable.' if kind == 'pad' and is_wired() else PLAYS if kind == 'sound' else ''}")
+        elif kind == "sound":
+            self._say(f"{name} is paired, but does not connect. Switch it off and on again.", good=False)
         else:
             self._say(f"{name} is paired. Press one of its buttons to connect it.")
 
     def _join(self, address):
-        kind = next((device.kind for device in self._devices if device.address == address), "")
+        kind = self._kind(address)
         for _ in range(3):          # right after the pairing, some need a moment
             before = inputs()
             wrong = self._wait_for(address, "Connect", JOINING)
             if not wrong or self._is(address, "connected"):
                 if kind not in ("pad", "keyboard", "mouse") or self._works(address, before):
+                    if kind == "sound":
+                        self._quiet = self._clock() + HUSH
                     return True
                 wrong = "its buttons do not arrive"
                 self._wait_for(address, "Disconnect", JOINING)
@@ -536,7 +546,7 @@ class Bluetooth(threading.Thread):
         self._pause()
         name = self._called(address)
         if self._join(address):
-            self._say(f"{name} is connected.")
+            self._say(f"{name} is connected.{PLAYS if self._kind(address) == 'sound' else ''}")
         elif not self._stop.is_set():
             self._say(f"{name} does not answer. Switch it on, or forget it and pair it again.", good=False)
 

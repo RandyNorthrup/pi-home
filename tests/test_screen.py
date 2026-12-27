@@ -9,7 +9,7 @@ from PIL import Image
 import pygame
 import pytest
 
-from pi_home import apps, bluetooth, network, screen as module, sound
+from pi_home import apps, bluetooth, devices, network, screen as module, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
 from pi_home.draw import Pen, far
@@ -641,7 +641,7 @@ def test_pairing_a_controller(show):
     radio = Radio()
     screen = show(net=Net(), radio=radio)
     press(screen, "UP", "LEFT", "RETURN")
-    assert labels(screen) == ["How to pair a controller", "Connect a phone", "Close"] and "pairing button" in screen.panel.lines[0]
+    assert labels(screen) == ["How to pair something", "Connect a phone", "Close"] and "pairing button" in screen.panel.lines[0]
     radio.change(devices=(KEYS,))
     run(screen, 0.05)
     radio.change(devices=(PAD, KEYS))
@@ -673,10 +673,25 @@ def test_pairing_a_controller(show):
     assert "switches it on" in screen.panel.lines[0]
     press(screen, "RETURN")
     assert radio.asked.pop() == ("connect", "AA")
-    go(screen, "How to pair a controller")
-    assert len(screen.panel.lines) == 5 and look(screen).std() > 5
+    go(screen, "How to pair something")
+    assert len(screen.panel.lines) == 6 and look(screen).std() > 5
     press(screen, "RETURN", "ESCAPE")
     assert screen.panel is None and screen.row == -1
+
+
+def test_headphones(show):
+    radio = Radio()
+    screen = show(net=Net(), radio=radio)
+    box = Device("EE", "My Headphones", "sound", paired=True)
+    radio.change(devices=(box,))
+    press(screen, "UP", "LEFT", "RETURN")
+    go(screen, box.name)
+    assert "switches it on" in screen.panel.lines[0]
+    press(screen, "ESCAPE")
+    radio.change(devices=(replace(box, connected=True),))
+    run(screen, 0.05)
+    go(screen, box.name)
+    assert screen.panel.lines == (devices.LATE,) and look(screen).std() > 5, "only here, and not at each start"
 
 
 def test_a_phone_and_its_code(show):
@@ -806,6 +821,10 @@ class Loud:
         self.settings, self.note, self.tested = settings, "", 0
         self.now = sound.Now((sound.Output("a", 1, "jack", "Audio jack"), sound.Output("b", 2, "hdmi", "TV or monitor (HDMI)"), sound.Output("c", 3, "usb", "USB Speakers")), "b")
         self.state, self.there = (60, False), True
+
+    @property
+    def chosen(self):
+        return next((output for output in self.now.outputs if output.node == self.settings.sound), None)
 
     def put(self, level):
         self.state = min(100, max(0, level)), False

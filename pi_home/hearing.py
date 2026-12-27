@@ -81,11 +81,7 @@ class Hearing:
 
         def rows():
             def how(node):
-                return lambda: "Chosen" if chosen() == node else ""
-
-            def chosen():
-                """What somebody has chosen counts only while it is there."""
-                return sound.settings.sound if any(output.node == sound.settings.sound for output in sound.now.outputs) else ""
+                return lambda: "Chosen" if (sound.chosen.node if sound.chosen else "") == node else ""
 
             return [self.choice("Automatic", use(""), how("")),
                     *(self.choice(output.name, use(output.node), how(output.node), icon=ICON.get(output.kind, "sound"), key=output.node) for output in sound.now.outputs),
