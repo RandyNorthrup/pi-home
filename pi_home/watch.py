@@ -38,7 +38,7 @@ CHUNK = 65_536
 FRAME = 4               # bytes of the sound that belong together: two sides with 16 bits
 KEPT = 96 * 1024        # bytes that the system may hold back for a slow phone. More would only make the video late
 PAGES = {
-    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/hear.js": (WEB / "hear.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
+    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/hear.js": (WEB / "hear.js", "text/javascript; charset=utf-8"), "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
     "/home.css": (WEB / "home.css", "text/css; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -48,6 +48,10 @@ class Viewing(Handler):
     policy = Handler.policy + "; media-src blob:"       # that is how a page gives a video to the player
     sealed = *Handler.sealed, "/api/return"
 
+    @staticmethod
+    def supply_words(watch):
+        return watch.supply.help() if watch.supply is not None and watch.supply.is_news else []
+
     def do_GET(self):
         watch, (path, _, words) = self.server.page, self.path.partition("?")
         if not self._host:
@@ -56,7 +60,7 @@ class Viewing(Handler):
             file, kind = PAGES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/hello":
-            self.hello(watch.door, on=watch.on, app=watch.playing, hands=watch.hands.there, controllers=presence.controllers(), display=presence.display())
+            self.hello(watch.door, on=watch.on, app=watch.playing, hands=watch.hands.there, controllers=presence.controllers(), display=presence.display(), supply=self.supply_words(watch))
         elif path in ("/live.mp4", "/live.pcm") and self.command == "GET":
             if self._may(watch, dict(word.partition("=")[::2] for word in words.split("&"))):
                 (self._show if path == "/live.mp4" else self._play)(watch)
@@ -182,8 +186,8 @@ def pressed(words):
 class Watch:
     """Serves until ``close``."""
 
-    def __init__(self, settings, door, *, phones=None, hands=None, sound=None, copy=Copy, eye=EYE, port=PORT, host=""):
-        self.sound, self.copy = sound, copy     # how loud it is, and what gives a copy of it
+    def __init__(self, settings, door, *, phones=None, hands=None, sound=None, supply=None, copy=Copy, eye=EYE, port=PORT, host=""):
+        self.sound, self.copy, self.supply = sound, copy, supply        # how loud it is, what gives a copy of it, and whether there is enough power
         self.settings, self.door, self.playing = settings, door, ""       # playing: the app that is on. The display then cannot show a code
         self.phones, self.hands, self._eye = Phones() if phones is None else phones, hands or Hands(), eye
         self.address, self._server, self.watching = (host, port), None, 0

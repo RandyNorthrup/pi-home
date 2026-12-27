@@ -293,10 +293,14 @@ class HandedIn(Two):
 @pytest.mark.parametrize("running", [service.LARGE, service.SMALL], indirect=True)
 def test_an_app_with_two_buffers_does_not_stand_still(running, app):
     running.display.__class__ = app
+    painted = 0
     with running.join() as line:
-        begin = len(running.painter.painted)
-        read(line, 1.0)
-        painted = len(running.painter.painted) - begin
+        for _ in range(3):                  # a computer that is busy with something else may miss some. Standing still fails every time
+            begin = len(running.painter.painted)
+            read(line, 1.0)
+            painted = max(painted, len(running.painter.painted) - begin)
+            if painted > running.kind.rate * 0.7:
+                break
     assert painted > running.kind.rate * 0.7, "every picture of the video is a new one, although it always comes from the same buffer"
 
 

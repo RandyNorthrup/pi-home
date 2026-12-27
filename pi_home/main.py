@@ -30,6 +30,7 @@ from .share import Share
 from .sound import Sound
 from .storage import Storage
 from .store import Store
+from .supply import Supply
 from .upload import PORT as FILES_PORT, Desk
 from .watch import PORT as WATCH_PORT, Watch
 
@@ -48,6 +49,8 @@ class Home:
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.sound = Sound(settings)
         self.sound.start()
+        self.supply, self.weak, self.told = Supply(), None, False      # weak: (app, seconds without enough power, seconds) of the last app, until somebody has seen it
+        self.supply.start()
         self.button = HomeButton(volume=self.sound.press)
         self.button.start()
         self.net, self.door = network.Plain(), None
@@ -62,7 +65,7 @@ class Home:
         self.files, self.share = Files(), Share()
         self.storage = Storage(self.store, self.files)      # it starts with the first home screen, because it has to know the folders of the apps
         self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
-        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound)     # so does this one
+        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound, supply=self.supply)     # so does this one
         if self.door is not None:
             self.door.free = self._is_free
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
@@ -117,8 +120,8 @@ class Home:
         if self.storage.ident is None:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
-        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, storage=self.storage)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, focus=focus, message=message, hidden=self.hidden)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, storage=self.storage, supply=self.supply)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
@@ -131,6 +134,9 @@ class Home:
             if self.notice and screen.panel is None and screen.shop is None and screen.leaving is None:
                 screen.say("Almost done", self.notice)
                 self.notice = ""
+            if self.weak and screen.panel is None and screen.shop is None and screen.leaving is None:
+                screen.supplying.tell(*self.weak)
+                self.weak, self.told = None, True
             if self.wanted is not None:
                 screen.start(self.wanted)
                 if screen.leaving is None:  # the store is busy with it
@@ -210,6 +216,10 @@ class Home:
         code, seconds = self.child.returncode, time.monotonic() - began
         self.child = None
         log.info("%s has ended after %.0f s with %s", app.name, seconds, code)
+        short = self.supply.suffered(began)
+        if short:
+            log.info("%s did not get enough power for %.0f s", app.name, short)
+            self.weak = None if self.told else (app.name, short, seconds)     # once is enough. After that, the icon tells it
         if self.over.is_set():
             return ""  # the power goes, or the service restarts. It goes on with this app if the settings say so
         self.settings.change(running="")

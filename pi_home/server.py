@@ -38,7 +38,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/bluetooth": (WEB / "bluetooth.html", "text/html; charset=utf-8"), "/bluetooth.js": (WEB / "bluetooth.js", "text/javascript; charset=utf-8"),
     "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
     "/storage": (WEB / "storage.html", "text/html; charset=utf-8"), "/storage.js": (WEB / "storage.js", "text/javascript; charset=utf-8"),
-    "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
+    "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
 HEADERS = ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer")
@@ -109,7 +109,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "room": page.storage.now.line if page.storage is not None else ""})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "room": page.storage.now.line if page.storage is not None else "", "supply": page.short_of_power})
         elif path == "/files" and page.desk is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
         elif path == "/watch" and page.watch is not None:
@@ -202,10 +202,10 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None, storage=None):
+    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None, storage=None, supply=None):
         self.apps, self.want, self.starting = apps, want, ""
         self.net, self.radio, self.door, self.store = net or network.Plain(), radio or Plain(), door, store     # radio: Bluetooth
-        self.desk, self.watch, self.storage = desk, watch, storage      # the pages for files and for the display have servers of their own
+        self.desk, self.watch, self.storage, self.supply = desk, watch, storage, supply      # the pages for files and for the display have servers of their own
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -241,6 +241,11 @@ class Page:
             self.starting = app.name
             self.want(app)
         return app is not None
+
+    @property
+    def short_of_power(self):
+        """What helps, sentence by sentence, or nothing if there is enough."""
+        return self.supply.help() if self.supply is not None and self.supply.is_news else []
 
     # -- for pages that know the code ------------------------------------------------------
     @property

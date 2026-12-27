@@ -173,6 +173,10 @@ def down(pen):
     pen.polygon([(18, 50), (30, 38), (64, 72), (98, 38), (110, 50), (64, 96)], fill=255)
 
 
+def bolt(pen):
+    pen.polygon([(74, 8), (24, 72), (58, 72), (48, 120), (104, 50), (68, 50)], fill=255)
+
+
 class Large:
     """Draws at a larger scale. All shapes are given for a square of 128."""
 
@@ -191,7 +195,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye, speaker, wave(24), wave(44), card, check, folder, up, down)
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye, speaker, wave(24), wave(44), card, check, folder, up, down, bolt)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

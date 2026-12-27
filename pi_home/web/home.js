@@ -63,6 +63,7 @@ async function look() {
   document.getElementById("storage").hidden = !state.storage;
   document.getElementById("storage").textContent = state.room ? `Storage: ${state.room[0].toLowerCase()}${state.room.slice(1)}` : "Storage";
   document.getElementById("watch").hidden = !state.watch;
+  showWeak(state.supply);
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
 

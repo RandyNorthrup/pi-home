@@ -68,6 +68,7 @@ function close() {
 async function start() {
   close();
   const hello = await stillHere();
+  showWeak(hello.supply);
   if (!hello.on) { fail("Somebody has turned this off at the display: Settings, Watch from elsewhere."); return; }
   if (!Source) { fail("This browser cannot play the video. Please try another one, or a newer version."); return; }
   const answer = await askAgain("look");
@@ -463,7 +464,12 @@ function stir() {
 for (const what of ["pointerdown", "pointermove", "keydown"]) document.addEventListener(what, stir, { passive: true });
 
 /* Whether a controller has come or gone. The video itself does not tell. */
-keep(async () => { if (!$("look").hidden) count((await stillHere()).controllers); }, () => 2500);
+keep(async () => {
+  if ($("look").hidden) return;
+  const now = await stillHere();
+  count(now.controllers);
+  showWeak(now.supply);
+}, () => 2500);
 
 /* A page that nobody sees needs no video. */
 document.addEventListener("visibilitychange", () => { if (document.hidden) { close(); deaf(); } else if (!$("look").hidden) refresh(); });

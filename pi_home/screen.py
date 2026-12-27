@@ -23,6 +23,7 @@ from .saver import Saver
 from .settings import OPTIONS
 from .shop import ORANGE, WHITE, Care, Shop
 from .storing import ROW as STORING, Storing
+from .supplying import TITLE as SUPPLYING, Supplying
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
-         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down")
+         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down", "bolt")
 BAR = W / 2 - 180, W / 2 + 250                # where a bar in a panel begins and ends
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
 SPACE, ARROW = 12, 60                       # above the choices that always stay in sight, and beside a long list for its arrows
@@ -162,12 +163,12 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
-        self.sound, self.storage = sound, storage
+        self.sound, self.storage, self.supply = sound, storage, supply
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -187,7 +188,7 @@ class Screen:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
         self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
-        self.storing = Storing(self, Panel, Choice)
+        self.storing, self.supplying = Storing(self, Panel, Choice), Supplying(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -251,6 +252,7 @@ class Screen:
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             *([Choice(STORING, self.storing.from_settings, self.storing.short)] if self.storage is not None else []),
+            *([Choice(SUPPLYING, self.supplying.from_settings, self.supplying.short)] if self.supplying.there else []),
             Choice("Close", lambda: False),
         ]
         self.panel = Panel("Settings", choices, focus=next((number for number, choice in enumerate(choices) if choice.label == focus), 0))

@@ -21,6 +21,12 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 a { color: var(--accent); }
 [hidden] { display: none !important; }
 
+/* too little power, on the pages that everybody sees first */
+.weak { max-width: 860px; margin: 0 auto 22px; padding: 4px 16px; border-left: 4px solid #e8641f; border-radius: 12px; background: var(--key); }
+.weak summary { padding: 10px 0; font-weight: 700; cursor: pointer; }
+.watch .weak summary { color: var(--text); }
+.weak p { margin: 0 0 10px; color: var(--text); font-size: 15px; }
+
 /* the page about the network */
 .net { max-width: 600px; margin-inline: auto; }     /* 560 between the edges */
 .net main { display: block; max-width: 560px; }
