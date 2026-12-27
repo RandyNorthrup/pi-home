@@ -174,7 +174,7 @@ class Storing:
         between = (wide - sum(rooms)) / (len(rooms) - 1)
         for number, (name, part) in enumerate(zip(PARTS, parts, strict=True)):
             x = left + sum(rooms[:number]) + number * between
-            pen.plate(x + SQUARE / 2, top + BAR + 24, SQUARE, SQUARE, 4, colors[number] if number < len(colors) else look.key)
+            pen.rect(x, top + BAR + 17, SQUARE, SQUARE, colors[number] if number < len(colors) else look.key)
             pen.text(name, x + SQUARE + 8, top + BAR + 23, 19, look.soft, align=0.0)
             pen.text(amount(part) if now.known or number == len(PARTS) - 1 else "\N{HORIZONTAL ELLIPSIS}", x + SQUARE + 8, top + BAR + 49, 22, look.text, align=0.0, bold=True)
 

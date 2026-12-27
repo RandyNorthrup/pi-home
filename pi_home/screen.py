@@ -658,7 +658,7 @@ class Screen:
         if choice.signal is not None:
             right -= 76             # see _draw_signals
         if choice.color is not None:
-            pen.plate(left + 7, y, 14, 14, 4, choice.color())
+            pen.rect(left, y - 7, 14, 14, choice.color())
             left += 28
         if choice.mark is not None:
             marked = choice.mark()
