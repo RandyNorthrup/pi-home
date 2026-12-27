@@ -3,7 +3,7 @@
 from .supply import SLOW, WEAK, draws, minutes
 
 TITLE = "Power supply"
-ROW, TIP = 46, 44       # how high a line about a device and one about what helps are
+ROW, TIP, NOTE = 46, 44, 32     # how high a line about a device is, one about what helps, and the small one below that
 
 
 class Supplying:
@@ -51,7 +51,7 @@ class Supplying:
             panel.lines = (supply.found if supply.found and supply.testing is None else supply.state() if supply.testing is None
                            else f"Everything is busy now, for {round(supply.left)} seconds \N{HORIZONTAL ELLIPSIS}",)
             found[:] = seen(self.screen.time) if weak else []
-            panel.high = 74 + ROW * len(found) + TIP * len(supply.tips(found)) + 34 if weak else 0
+            panel.high = 74 + ROW * len(found) + TIP * len(supply.tips(found)) + NOTE + 2 if weak else 0
             panel.paint = paint if weak else None
 
         def seen(now, kept=[None, []]):  # noqa: B006  something may be plugged in while people read this
@@ -73,8 +73,10 @@ class Supplying:
                 pen.plate(left + 16, y, 30, 30, 15, look.accent)
                 pen.text(str(number), left + 16, y - 1, 19, look.panel, bold=True)
                 pen.text(tip, left + 44, y - 1, 23, look.text, bold=True, align=0.0, fit=width - 48)
+                if number == 1:         # it belongs to the advice about the power supply
+                    pen.text(WEAK, left + 44, y + 29, 20, look.soft, align=0.0, fit=width - 48)
+                    y += NOTE
                 y += TIP
-            pen.text(WEAK, left + 44, y - 10, 20, look.soft, align=0.0, fit=width - 48)
 
         def test():
             supply.test()

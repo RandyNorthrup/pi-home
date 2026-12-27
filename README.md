@@ -130,7 +130,8 @@ With too little power a Raspberry Pi slows down to less than half. Shows and gam
 
 Nothing appears in front of an app that is running.
 
-**A charger that is fine for the Raspberry Pi alone can be too weak for what is plugged into it.** A webcam or an audio interface may each draw 500 mA. Give them a USB hub with its own power supply. A thin or long cable costs voltage as well.
+1. **Begin with the power supply.** Use one that is made for your Raspberry Pi. With the good charger of a tablet, a 3 B+ came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. A long or thin cable takes voltage away as well, so try *Test the power* after each change.
+2. **Then give webcams, audio interfaces and disks a USB hub with its own power supply.** Each of them may draw 500 mA or more.
 
 | Model | Power supply | For all USB devices together |
 |---|---|---|

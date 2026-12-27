@@ -27,7 +27,7 @@ SHARE = 0.05            # of the time of an app, from which on it has suffered
 MUCH = 100              # milliamperes of a device that count. Every device may have as much without asking
 TRIAL = 15.0            # seconds of the test
 SLOW = "The Raspberry Pi then slows down: games and shows stutter, cameras and sound drop out."
-WEAK = "Many chargers for phones and tablets are too weak."
+WEAK = "Many chargers for phones and tablets are too weak, and a long or thin cable takes some of it."
 BUILT_IN = {("0424", "1-1"), ("0424", "1-1.1"), ("2109", "1-1")}     # maker and place of the hubs on the boards of Raspberry Pis
 
 
@@ -85,7 +85,7 @@ class Supply:
         self.low, self.last = False, None       # last: the time of the day when the power was short, for people
         self.began = time.monotonic()
         self.testing, self.found = None, ""     # testing: when the test began. found: what it has shown
-        self._fine = 0.0                        # when a test has last shown that there is enough. What was before is no news any more
+        self._fine = float("-inf")                        # when a test has last shown that there is enough. What was before is no news any more
         self._spells, self._lock = [], threading.Lock()       # [from, to] of each time without enough power. to is None while it lasts
         self._over = threading.Event()
 
@@ -139,7 +139,7 @@ class Supply:
             del self._spells[:-500]
         log.info("too little power" if low else "enough power again")
 
-    def short(self, since=0.0, now=None):
+    def short(self, since=float("-inf"), now=None):
         """For how many seconds there was not enough power after ``since``."""
         now = time.monotonic() if now is None else now
         with self._lock:
@@ -168,15 +168,19 @@ class Supply:
 
     @staticmethod
     def tips(found):
-        """[sentence], the best one first. ``found``: from draws()"""
-        hub = f"Put {'it' if len(found) == 1 else 'them'} on a USB hub with its own power supply"
-        return [*([hub] if found else []), f"{'Or use' if found else 'Use'} a power supply with 5.1 V and {ampere()} or more"]
+        """[sentence], in the order to try them. ``found``: from draws()
+
+        The supply comes first: a charger that is too weak often is so for the Raspberry Pi alone, as soon as it has to work hard.
+        """
+        hub = f"Still too little? Put {'it' if len(found) == 1 else 'them'} on a USB hub with its own supply"
+        return [f"Use a power supply made for it: 5.1 V, {ampere()} or more", *([hub] if found else [])]
 
     def help(self):
         """[sentence] for the pages. They do not tell what is plugged in, because everybody in the network can read them."""
         found = draws()
         draw = [f"What is plugged in at the USB may draw up to {sum(draw.most for draw in found)} mA."] if found else []
-        return [SLOW, *draw, *(f"{tip}." for tip in self.tips(found)), WEAK]
+        supply, *hub = (f"{tip}." for tip in self.tips(found))
+        return [SLOW, supply, WEAK, *draw, *hub]
 
     # -- the test ----------------------------------------------------------------------------------
     @property
