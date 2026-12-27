@@ -61,6 +61,7 @@ FORMAT = 1                                          # of the list. A later one m
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 CODE = re.compile(r"https://github\.com/[\w-][\w.-]*/[\w-][\w.-]*")
 COMMIT, VERSION = re.compile(r"[0-9a-f]{40}"), re.compile(r"\d{1,4}(\.\d{1,4}){1,3}")
+UNUSED = r"[\\/](\.git|tests|scripts|docs)[\\/]"      # what an app does not need while it runs
 CACHES = "__pycache__", "*.pyc", ".pytest_cache", ".mypy_cache", ".ruff_cache"    # nobody misses these
 WAYS = "https"                                      # how Git may get something
 LIST_MOST, COVER_MOST = 1_000_000, 3_000_000        # bytes
@@ -445,6 +446,15 @@ def _swap(fresh, target):
     _sync()
 
 
+def _translate(folder):
+    """Let Python translate an app right now, which it would do at the first start otherwise. On a Raspberry Pi 3 that takes up to five seconds, and the display is black that long. It runs nothing of the app."""
+    calm = ["/usr/bin/nice", "-n", "10"] if sys.platform == "linux" else []
+    try:
+        subprocess.run([*calm, sys.executable, "-I", "-m", "compileall", "-q", "-x", UNUSED, str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=SLOW)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log.info("%s is translated at its first start: %s", folder.name, error)
+
+
 def _carry(old, fresh):
     """Files that Git has been told to ignore come along: they are somebody's own, for example settings in the folder of the app."""
     def link(source, target):
@@ -547,6 +557,7 @@ def fetch(offer, target, tell=lambda words, share: None, *, packages=True):
                 check()     # a download can take long
                 _carry(target, fresh)
                 _swap(fresh, target)
+                _translate(target)
             finally:
                 tidy(target.parent)
     except PermissionError as error:
@@ -624,6 +635,9 @@ def _put_together(offer, fresh, old, tell, *, packages):
             if extra := debian.cost(app.packages):      # now it is known for sure what it needs, and the app itself is here
                 _check_room(offer, Cost(0, 0, needed := sum(extra) + SPARE, max(0, needed - _free(fresh))))
             get_packages(app.packages, offer.name)
+    exclude = fresh / ".git" / "info" / "exclude"        # what Python leaves behind is no change that somebody has made
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("".join(f"{cache}\n" for cache in CACHES), encoding="utf-8")
     (fresh / ".git" / MARK).write_text(json.dumps({"version": offer.version, "commit": offer.commit}), encoding="utf-8")
 
 

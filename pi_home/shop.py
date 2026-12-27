@@ -13,6 +13,7 @@ from .store import SELF, cover_file, farewell, kept, losses, places
 log = logging.getLogger(__name__)
 
 LEFT, TOP, WIDE, HIGH, GAP = 60, 112, 560, 196, 40  # of the cards
+ALL = "Update everything"
 LINE = HIGH + 24                                    # from one row of cards to the next
 COVER, LARGE, CORNER, PIXELS = 148, 400, 0.085, 384
 TEXT = LEFT + LARGE + 50                            # where the words about an app begin
@@ -325,7 +326,11 @@ class Care:
     def show(self, focus=0):
         def rows():
             now = self.now
-            found = [self.choice("Update everything", self._all, lambda: self.short())] if now.updates and not now.waiting else []
+            found = []
+            if now.updates and not now.waiting:
+                found.append(self.choice(ALL, self._all, lambda: self.short()))
+            elif set(now.updates) & set(now.waiting):       # stays where it is, so that one press too many does not open the app below it
+                found.append(self.choice(ALL, lambda: True, lambda: "Under way"))
             if now.lacking and self.screen.storage is not None:
                 found.insert(0, self.choice("Make room", self.screen.storing.from_settings, lambda: f"{amount(self.now.lacking)} are missing"))
             for number, mine in sorted(now.mine.items(), key=lambda item: (item[0] == SELF, item[1].name.lower())):
@@ -340,6 +345,7 @@ class Care:
             if seen != update.seen:
                 update.seen, label = seen, panel.choices[panel.focus].label
                 panel.choices = rows()
+                label = "Look for updates" if label == ALL and not now.updates else label
                 panel.focus = next((at for at, choice in enumerate(panel.choices) if choice.label == label), 0)
 
         self.screen.store.look()
