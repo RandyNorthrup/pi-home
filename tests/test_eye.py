@@ -135,6 +135,7 @@ class Encode:
 
     def __init__(self, width, height, targets, rate, bitrate):
         self.free, self.sizes, self.again, self._done, self._at = list(range(len(targets))), [], 0, [], 0
+        self.made = width, height, rate, bitrate
         self.fd, self._bell = socket.socketpair()
 
     def put(self, number, when):
@@ -167,10 +168,10 @@ class Encode:
 
 
 @pytest.fixture()
-def running(monkeypatch):
+def running(monkeypatch, request):
     monkeypatch.setattr(service, "PATIENCE", 0.3)
     line = socket.create_server(("127.0.0.1", 0))
-    it = service.Service(line, Screen(), painter=Paint, encoder=Encode)
+    it = service.Service(line, Screen(), painter=Paint, encoder=Encode, kind=getattr(request, "param", service.LARGE))
     thread = threading.Thread(target=it.run, daemon=True)
     thread.start()
     it.thread = thread
@@ -212,6 +213,15 @@ def test_everybody_gets_a_video_from_its_beginning(running):
         size.append(struct.unpack(">I", start[size[0]:size[0] + 4])[0])
         assert times(start[:sum(size)])[2], "and the first picture is one that a player can begin with"
     assert running.encoder.again >= 2
+
+
+@pytest.mark.parametrize("running", [service.SMALL], indirect=True)
+def test_the_small_video_leaves_the_graphics_chip_to_the_app(running):
+    with running.join() as line:
+        facts, _, film = read(line, 1).partition(b"\n")
+    assert (json.loads(facts)["width"], json.loads(facts)["height"]) == (640, 360) == running.encoder.made[:2]
+    assert running.encoder.made[3] <= service.LARGE.best / 4
+    assert 10 <= [kind for kind, _ in boxes(whole(film))].count("moof") <= 18, "15 pictures a second, however fast the display is"
 
 
 def codecs():
