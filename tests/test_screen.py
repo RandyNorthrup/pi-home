@@ -149,8 +149,14 @@ def test_a_controller(show, monkeypatch):
     screen = show()
     pad = SimpleNamespace(name="Xbox Wireless Controller", axes={}, as_joystick=lambda: SimpleNamespace(get_instance_id=lambda: 3))
     pad.get_axis = lambda axis: pad.axes.get(axis, 700)
-    monkeypatch.setattr("pi_home.pads.controller.Controller", lambda _index: pad)
-    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=0))
+    closed = []
+    pad.quit = lambda: closed.append("pad")
+    again = SimpleNamespace(name=pad.name, as_joystick=pad.as_joystick, quit=lambda: closed.append("the second one"))
+    given = [again, pad]
+    monkeypatch.setattr("pi_home.pads.controller.Controller", lambda _index: given.pop())
+    for _ in range(2):      # SDL tells about those that were there at the start twice
+        run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=0))
+    assert closed == ["the second one"] and list(screen.pads.pads.values()) == [pad]
     assert screen.pads.names == ("A", "B", "Xbox button")
     run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT))
     assert screen.at == 1
@@ -175,7 +181,7 @@ def test_a_controller(show, monkeypatch):
     pad.name = "Valve Steam Deck Controller"
     assert screen.pads.names == ("A", "B", "Steam button")
     run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERDEVICEREMOVED, instance_id=3))
-    assert screen.pads.names[0] == "Enter"
+    assert screen.pads.names[0] == "Enter" and closed[1:] == ["pad"], "otherwise its file stays open for good"
 
 
 def test_settings_power_and_the_codes_for_phones(show):
