@@ -11,7 +11,7 @@ A home screen for the Raspberry Pi. The Pi starts straight into it, without a lo
 ## What you need
 
 - A Raspberry Pi with Raspberry Pi OS Lite. It is tested on a 3 Model B+ with version 13.
-- A TV, a monitor or a projector.
+- A TV, a monitor or a projector. Or none: a phone, a tablet or a computer can be the display and the controller, see [below](#on-a-phone-a-tablet-or-a-computer).
 - One of these: a game controller (Xbox, PlayStation and others that SDL knows), a keyboard, a mouse, the remote control of the TV, or a phone in the same network.
 
 ## Installation
@@ -107,6 +107,29 @@ sudo pi-home/scripts/bluetooth.sh --remove    # back to how it was
 ```
 
 Controllers that were paired before this change have to be paired once more.
+
+## Sound
+
+All sound of all apps comes out of one place, and Pi Home finds it by itself: speakers at USB first, then a TV or monitor that has speakers, then the round audio jack. To choose another one, open *Settings → Sound → Play through*. *TV and audio jack together* plays through both at the same moment. *Play a test sound* tells whether it works.
+
+The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down.
+
+`scripts/sound.sh` sets up PipeWire for this. The installer runs it.
+
+## On a phone, a tablet or a computer
+
+The page at port 8082 shows what is on the display, with the sound, and it is a controller and a touch screen at the same time. It works in every app and every game. So a Raspberry Pi needs no display at all: give it power, take a phone or a tablet, and begin.
+
+1. **Get there.** With a display: choose the green button at the top and scan the code. Without one: join the hotspot, which the Raspberry Pi makes while it has no other network, and open `http://192.168.4.1`. The installer tells its name and its password at the end, so write them down. In a Wi-Fi of your own the address is the one of the Raspberry Pi, with `:8082` behind it.
+2. **Prove that you may.** The display shows a code of six letters and digits, once for each phone. Without a display nobody could read one, so a phone in the Wi-Fi of the Raspberry Pi needs none. In another network, the first one that opens the page within 15 minutes after the power came needs none either.
+3. **Play.** Touch the picture like a touch screen, or use the buttons below it. *Both*, *Picture* and *Buttons* choose what the page shows, and four phones can be four controllers. Turn a phone on its side, and the picture fills it.
+
+- **Buttons on the glass go by themselves** as soon as a real controller is connected, at the Raspberry Pi or at the phone, and they come back when it is gone.
+- **Sound here** plays the sound on the phone as well. Without a display that is on from the beginning. Browsers only play something after you have touched the page once. *How loud the Raspberry Pi is* changes the volume of its own speakers, and nothing on the phone.
+- **More screens:** every phone, tablet or computer that opens the page shows the same picture, about a fifth of a second late. For OBS or VLC, the page has an address that needs no code.
+- **To turn it off:** *Settings → Watch from elsewhere*. An eye in the corner of the display tells how many are watching.
+
+The picture has 1280 × 720 points and 30 pictures a second. The Raspberry Pi packs it with its video chip, and only while somebody looks. An app like Motion Studio that needs all of the graphics chip gets a smaller video for its own page. `scripts/eye.sh` sets all of this up, and the installer runs it.
 
 ## The Pi Store
 

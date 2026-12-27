@@ -146,3 +146,10 @@ echo "[7/7] Starting..."
 python3 -I -c 'import re, sys; print(re.search(r"^LEVEL = (\d+)", open(sys.argv[1]).read(), re.M)[1])' "$FOLDER/pi_home/system.py" >"$STATE/level"
 [[ -n "${NO_RESTART:-}" ]] || systemctl restart pi-home
 echo "Done. After a restart the Pi comes straight to the home screen."
+if NAME="$(nmcli -g 802-11-wireless.ssid connection show pi-hotspot 2>/dev/null)" && [[ -n "$NAME" ]]; then      # somebody without a display would never see it
+  echo
+  echo "Without a display, use a phone or a tablet: while there is no other network, it finds"
+  echo "  the Wi-Fi    $NAME"
+  echo "  password     $(nmcli -s -g 802-11-wireless-security.psk connection show pi-hotspot)"
+  echo "  and then     http://192.168.4.1"
+fi

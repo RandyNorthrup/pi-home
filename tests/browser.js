@@ -40,7 +40,7 @@ function part(id = "") {
   its.style = {};
   its.events = {};
   its.addEventListener = (what, work) => { its.events[what] = work; };
-  its.removeAttribute = its.load = its.blur = () => {};
+  its.setAttribute = its.removeAttribute = its.load = its.blur = () => {};
   its.play = async () => {};
   its.focus = () => {};
   its.previousElementSibling = {};
