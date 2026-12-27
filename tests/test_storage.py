@@ -20,7 +20,7 @@ class Shop:
     def __init__(self, folder):
         self.home, self.rooms, self.busy, self.swept = folder / "pi-home", {folder / "apps"}, (), 0
         self.home.mkdir()
-        (self.home / "code").write_bytes(b"x" * 3000)
+        (self.home / "code").write_bytes(b"x" * 30_000)
 
     @property
     def now(self):
@@ -118,12 +118,21 @@ def test_everything_has_its_line(pi):
     assert not pi.now.known and not pi.now.things and pi.now.free == 50 * GB, "how much is free is known at once"
     now = look(pi)
     assert now.known and [(thing.kind, thing.name) for thing in now.things] == [
-        ("app", "Arcade"), ("folder", "Games"), ("folder", "Saves"), ("home", "Pi Home"), ("rest", "Other files"), ("folder", "Movies"), ("folder", "Music"), ("folder", "Pictures")]
-    arcade, games, saves, _, rest, *_ = now.things
+        ("app", "Arcade"), ("folder", "Games"), ("home", "Pi Home"), ("folder", "Saves"), ("rest", "Other files"), ("folder", "Movies"), ("folder", "Music"), ("folder", "Pictures")]
+    arcade, games, _, saves, rest, *_ = now.things
     assert arcade.code >= 200_000 and 50_000 <= arcade.data < 60_000 and 2_030_000 <= arcade.cache < 2_050_000 and arcade.size == arcade.code + arcade.data
     assert games.files == 4 and games.size >= 805_000 and (saves.files, rest.files) == (1, 1), "a folder of an app in another one counts only once"
     assert sum(now.parts) == now.total == 100 * GB and now.parts[4] == now.free and all(part >= 0 for part in now.parts)
     assert now.thing("folder", "Games") is games and now.thing("folder", "x") is None
+
+
+def test_things_that_take_the_same_room_have_a_fixed_order(pi, blocks):
+    things = [storage.Thing(kind, number, name, 4096) for kind, number, name in (("home", "pi-home", "Pi Home"), ("rest", "", "Other files"), ("folder", "arcade", "arcade"), ("app", "arcade", "Arcade"))]
+    wanted = ["app:arcade", "folder:arcade", "rest:", "home:pi-home"]
+    assert [thing.key for thing in Storage._sorted(things)] == [thing.key for thing in Storage._sorted(things[::-1])] == wanted
+    for number, name in enumerate(("c.nes", "B.nes", "a.nes", "small.nes")):
+        put(pi.home / "Files" / "Games" / name, 100 + number)
+    assert names(do(pi, ("open", "Games")).listings["Games"]) == ["big.nes", "Many", "a.nes", "B.nes", "c.nes", "small.nes"]
 
 
 def test_what_is_known_is_there_at_once_after_a_restart(pi, tmp_path):

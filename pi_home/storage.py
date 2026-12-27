@@ -329,7 +329,7 @@ class Storage(threading.Thread):
 
     @staticmethod
     def _sorted(things):
-        return tuple(sorted(things, key=lambda thing: (-thing.size - thing.cache, thing.name.casefold(), thing.id)))
+        return tuple(sorted(things, key=lambda thing: (-thing.size - thing.cache, thing.name.casefold(), thing.key)))       # a card gives room in pieces, so many are of the same size
 
     def _things(self, everything, ask):
         """Everything in the list, one after the other. Without ``ask``, only what is remembered."""
@@ -527,7 +527,7 @@ class Storage(threading.Thread):
                 size, count = size + item.size, count + 1
                 yield item
         try:
-            largest = heapq.nlargest(ITEMS, counted(), key=lambda item: (item.size, item.name))
+            largest = heapq.nsmallest(ITEMS, counted(), key=lambda item: (-item.size, item.name.casefold(), item.name))
         except (OSError, Refused):
             self._put(Listing(path, gone=True))
             return
