@@ -38,6 +38,7 @@ BROKEN=3 MORE=4
 names() { tr -s ' \t' '\n' | grep -Ex '[a-z0-9][a-z0-9+.-]*[a-z0-9+]' | sort -u || true; }
 
 # Those that are installed.
+# shellcheck disable=SC2016  # dpkg-query fills in ${Package} itself, the shell must not
 installed() { xargs -r dpkg-query -W -f '${Package} ${db:Status-Status}\n' 2>/dev/null | sed -n 's/ installed$//p' | sort -u || true; }
 
 # The system looks for updates by itself, often just after the start. It then holds a lock for a while.
