@@ -1,0 +1,27 @@
+import sys; sys.path.insert(0, "/rig")
+from lab import *
+import statistics
+def default(node): subprocess.run(["pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": node})], stdout=subprocess.DEVNULL)
+HDMI, BT = "alsa_output.platform-3f902000.hdmi.hdmi-stereo", "bluez_output.AA_00_00_00_00_11.1"
+lab = Lab()
+default(HDMI)
+app = lab.start("python3", "/rig/alsaclick.py", "11", "/tmp/clicks.json", log="app.log")
+time.sleep(2)
+print("before:", [line for line in lab.links().splitlines() if "alsa_playback" in line or "ALSA" in line or "python" in line][:4])
+lab.ask("on", "phones"); lab.wait(lambda: BT in lab.sinks())
+default(BT); began = time.monotonic()
+lab.wait(lambda: lab.ask("stats", "phones")["packets"]); print("moved after", round(time.monotonic() - began, 3), "s, a stream that was running")
+time.sleep(3)
+lab.ask("delay", "phones", 300); time.sleep(3)
+stats = lab.ask("stats", "phones")
+lab.ask("off", "phones"); began = time.monotonic()
+lab.wait(lambda: BT not in lab.sinks()); time.sleep(0.3)
+print("after off:", [line for line in lab.links().splitlines() if "hdmi" in line][:6], round(time.monotonic() - began, 2))
+app.wait()
+sent, clicks = [one for one in json.load(open("/tmp/clicks.json")) if one[0] != "gap"], stats.pop("clicks")
+print("gaps in the app", len(json.load(open("/tmp/clicks.json"))) - len(sent))
+print(stats)
+for at in clicks:
+    given = max((one for one in sent if one[0] < at), default=None)
+    print(f"click arrives at the radio {1000 * (at - given[0]):6.1f} ms after the app gave it, and ALSA had said {1000 * given[1]:6.1f} ms until it is heard, so {1000 * (given[1] - at + given[0]):6.1f} ms were counted for the headphones")
+lab.close()
