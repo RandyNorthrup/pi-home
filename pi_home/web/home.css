@@ -7,7 +7,7 @@ body { min-height: 100dvh; padding: calc(28px + env(safe-area-inset-top)) 20px c
   font: 500 17px/1.4 "Home", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 header, main, #note, footer { max-width: 860px; margin-inline: auto; }
 h1 { font-size: 24px; font-weight: 700; margin-bottom: 20px; }
-main { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 18px; }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-items: start; gap: 22px 18px; }
 button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button img { display: block; width: 100%; aspect-ratio: 1; border-radius: 9%; box-shadow: var(--shade); outline: 4px solid transparent; outline-offset: 4px; transition: outline-color .15s; }
 button:focus-visible, button:focus { outline: none; }
@@ -20,6 +20,12 @@ footer { display: flex; flex-wrap: wrap; gap: 0 28px; margin-top: 24px; }
 footer a { display: inline-flex; align-items: center; min-height: 44px; }
 a { color: var(--accent); }
 [hidden] { display: none !important; }
+
+/* too little power, on the pages that everybody sees first */
+.weak { max-width: 860px; margin: 0 auto 22px; padding: 4px 16px; border-left: 4px solid #e8641f; border-radius: 12px; background: var(--key); }
+.weak summary { padding: 10px 0; font-weight: 700; cursor: pointer; }
+.watch .weak summary { color: var(--text); }
+.weak p { margin: 0 0 10px; color: var(--text); font-size: 15px; }
 
 /* the page about the network */
 .net { max-width: 600px; margin-inline: auto; }     /* 560 between the edges */

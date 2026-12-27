@@ -1,6 +1,7 @@
 """The home screen: a row of apps, a few round buttons, and panels for the rest."""
 
 from dataclasses import dataclass, field
+import functools
 import logging
 import math
 import zlib
@@ -23,6 +24,7 @@ from .saver import Saver
 from .settings import OPTIONS
 from .shop import ORANGE, WHITE, Care, Shop
 from .storing import ROW as STORING, Storing
+from .supplying import TITLE as SUPPLYING, Supplying
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +36,7 @@ GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
-         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down")
+         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down", "bolt")
 BAR = W / 2 - 180, W / 2 + 250                # where a bar in a panel begins and ends
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
 SPACE, ARROW = 12, 60                       # above the choices that always stay in sight, and beside a long list for its arrows
@@ -147,6 +149,14 @@ def cover(app):
     return plain_cover(app)
 
 
+@functools.cache
+def icons():
+    """All of them in a row, as opacity."""
+    with Picture.open(ASSETS / "icons.png") as sheet:
+        return np.asarray(sheet.convert("L"))
+
+
+@functools.cache
 def signs():
     """{name: opacity} of a padlock, and of the bars for a Wi-Fi: all four, or only the first ones. Drawing them with plates took most of the time of a frame, because a plate is nine pictures."""
     def box(width, height, x, y, w, h, radius):
@@ -162,12 +172,13 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, pictures=None, focus="", message="", hidden=False):
+        """``pictures`` are the covers as the graphics chip takes them. Whoever shows a screen again and again keeps them for the next one. Covers that are missing there come one by one while the screen is seen."""
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
-        self.sound, self.storage = sound, storage
+        self.sound, self.storage, self.supply = sound, storage, supply
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -175,11 +186,10 @@ class Screen:
         self.row, self.button = TILES if apps else BUTTONS, 0
         self.scroll, self.time, self.shown = self._scroll_to(self.at), 0.0, 0.0
         self.known_time, self.saver, self._told_time = network.clock, None, (None, "")
-        self.covers, self._made = [], {}
+        self.covers, self._made, self._missing = [], {}, []     # missing: (key, app) of those that are not loaded yet
+        self._pictures, self._patient = {} if pictures is None else pictures, pictures is not None
         self.renew(apps)
-        with Picture.open(ASSETS / "icons.png") as sheet:
-            strip = np.asarray(sheet.convert("L"))
-        self.icons = {name: self.pen.image(strip[:, n * 128:n * 128 + 128]) for n, name in enumerate(ICONS)}
+        self.icons = {name: self.pen.image(icons()[:, n * 128:n * 128 + 128]) for n, name in enumerate(ICONS)}
         self.signs = {name: self.pen.image(picture) for name, picture in signs().items()}
         self.buttons = (("Phone", "phone", (0, 170, 110), self._phone), ("Settings", "gear", (120, 124, 134), self.settings_panel), ("Power", "power", (222, 66, 58), self._power))
         self.shop = None        # the page of the store, while it is open
@@ -187,7 +197,7 @@ class Screen:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
         self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
-        self.storing = Storing(self, Panel, Choice)
+        self.storing, self.supplying = Storing(self, Panel, Choice), Supplying(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -198,16 +208,35 @@ class Screen:
     def renew(self, apps):
         """Show these apps from now on. One may have come, gone or changed."""
         focus, before = self.apps[self.at].id if self.apps else "", self._made
-        self._made = {}
-        for app in apps:
-            key = app.id, app.name, str(app.cover), app.cover.stat().st_mtime_ns if app.cover is not None and app.cover.exists() else 0
-            self._made[key] = before.pop(key, None) or self.pen.image(rounded(cover(app), CORNER))
-        for image in before.values():
-            self.pen.forget(image)
-        self.apps, self.covers = apps, list(self._made.values())
         self.at = next((number for number, app in enumerate(apps) if app.id == focus), min(self.at, max(0, len(apps) - 1)))
+        keys = [(app.id, app.name, str(app.cover), app.cover.stat().st_mtime_ns if app.cover is not None and app.cover.exists() else 0) for app in apps]
+        self._made = {key: before.pop(key, None) or (self.pen.image(self._pictures[key]) if key in self._pictures else None) for key in keys}
+        for image in before.values():
+            if image is not None:
+                self.pen.forget(image)
+        for key in self._pictures.keys() - self._made.keys():
+            del self._pictures[key]
+        self.apps = apps
+        self._missing = sorted(((key, app) for key, app in zip(keys, apps, strict=True) if self._made[key] is None), key=lambda it: abs(keys.index(it[0]) - self.at), reverse=True)
+        self.covers = list(self._made.values())
+        while self._missing and (not self._patient or self.covers[self.at] is None):
+            self._load()
         if not apps and self.row == TILES:
             self.row = BUTTONS
+
+    def _load(self):
+        """The missing cover that is nearest to what is chosen."""
+        key, app = self._missing.pop()
+        self._pictures[key] = rounded(cover(app), CORNER)
+        self._made[key] = self.pen.image(self._pictures[key])
+        self.covers = list(self._made.values())
+
+    def _tile(self, number, x, y, side, alpha=1.0):
+        """The cover of an app, or a plain tile until it is loaded."""
+        if self.covers[number] is not None:
+            self.pen.draw(self.covers[number], x, y, side, side, alpha=alpha)
+        else:
+            self.pen.plate(x, y, side, side, side * CORNER, LOOKS[self.settings.theme].shade, 0.045 * alpha)
 
     # -- panels ---------------------------------------------------------------------
     def _shop(self):
@@ -251,6 +280,7 @@ class Screen:
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             *([Choice(STORING, self.storing.from_settings, self.storing.short)] if self.storage is not None else []),
+            *([Choice(SUPPLYING, self.supplying.from_settings, self.supplying.short)] if self.supplying.there else []),
             Choice("Close", lambda: False),
         ]
         self.panel = Panel("Settings", choices, focus=next((number for number, choice in enumerate(choices) if choice.label == focus), 0))
@@ -413,6 +443,8 @@ class Screen:
 
     def frame(self, dt, events=()):
         """Draw one. The caller finishes it with ``pen.finish()``."""
+        if self._missing and self.shown >= 1:       # the first pictures do not wait for them
+            self._load()
         if self.door is not None and self.door.visible or self.store is not None and self.store.now.waiting:
             self.pads.idle = min(self.pads.idle, 5.0)   # somebody has to read the code, or waits for an app
         self.radio.watch()
@@ -486,7 +518,7 @@ class Screen:
         if app in self.apps:
             number = self.apps.index(app)
             side = SIDE + (W * 1.12 - SIDE) * t
-            self.pen.draw(self.covers[number], self._tile_x(number) + (W / 2 - self._tile_x(number)) * t, ROW + (H / 2 - ROW) * t, side, side)
+            self._tile(number, self._tile_x(number) + (W / 2 - self._tile_x(number)) * t, ROW + (H / 2 - ROW) * t, side)
         self.pen.rect(0, 0, W, H, (0, 0, 0), ease(min(1.0, max(0.0, seconds - GROW * 0.35) / (GROW * 0.65))))
         if seconds > GROW + 0.05:
             self.result = "start", app
@@ -498,7 +530,7 @@ class Screen:
         pen, there = self.pen, ease(min(1.0, max(0.0, seconds - GROW - 0.2) / 0.4))
         pen.begin((0, 0, 0))
         if app in self.apps:
-            pen.draw(self.covers[self.apps.index(app)], W / 2, H / 2 - 30, SIDE, SIDE, alpha=there)
+            self._tile(self.apps.index(app), W / 2, H / 2 - 30, SIDE, there)
         for number in range(3):
             light = 0.25 + 0.75 * max(0.0, math.sin(seconds * 4 - number * 0.8))
             pen.plate(W / 2 + (number - 1) * 30, H / 2 + SIDE / 2 + 34, 12, 12, 6, (255, 255, 255), there * light)
@@ -544,7 +576,7 @@ class Screen:
             if number < len(self.apps):
                 if number == self.at and self.row == TILES and self.panel is None:
                     pen.ring(x, ROW, SIDE + 10, SIDE + 10, radius + 5, self.glow(look))
-                pen.draw(self.covers[number], x, ROW, SIDE, SIDE)
+                self._tile(number, x, ROW, SIDE)
             else:
                 pen.plate(x, ROW, SIDE, SIDE, radius, look.shade, 0.045)
         if not self.apps:
@@ -585,7 +617,7 @@ class Screen:
         pen, (ok, back, home) = self.pen, self.pads.names
         pen.rect(34, 640, W - 68, 1, look.text, 0.35)
         app = self.apps[self.at] if self.apps and self.row == TILES and self.shop is None else None
-        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 640       # it lies on some of this. Half a word beside it would look broken
+        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 660       # it lies on some of the words, which begin at 664. Half a word beside it would look broken
         if app and not tall:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60

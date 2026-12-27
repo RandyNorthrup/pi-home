@@ -1,6 +1,6 @@
 """The icons in the upper right corner, for the hotspot, Bluetooth and the network. They tell who is connected, and open the panel for that.
 
-If there is something to say about the room on the card, it is a line in front of them.
+If there is something to say about the power or the room on the card, it is a line in front of them.
 """
 
 import math
@@ -34,6 +34,8 @@ class Corner:
         """(name, what to say about it, what it opens), from the left to the right."""
         screen, now, near = self.screen, self.screen.net.now, self.screen.radio.now
         found = []
+        if screen.supply is not None and screen.supply.is_news:
+            found.append(("bolt", "The Raspberry Pi gets too little power. See what helps", screen.supplying.from_corner))
         if screen.storage is not None and screen.storage.now.line:
             found.append(("card", f"{screen.storage.now.line}. See what takes the room", screen.storing.from_corner))
         if screen.watch is not None and screen.watch.watching:
@@ -79,12 +81,18 @@ class Corner:
 
     def point(self, x, y):
         """Whether the mouse is at one of them. It then has the focus."""
-        for (name, _, _), middle in self.places():
-            words = self.screen.pen.width(self.screen.storage.now.line, 22) + 44 if name == "card" else 0
+        places = self.places()
+        first = places[0][0][0]
+        for (name, _, _), middle in places:
+            words = self.screen.pen.width(self._line(name), 22) + 44 if name == first and self._line(name) else 0
             if -STEP / 2 - words < x - middle < STEP / 2 and abs(y - Y) < 32:
                 self.chosen = name
                 return True
         return False
+
+    def _line(self, name):
+        """What stands beside an icon at the left end."""
+        return {"bolt": "Too little power", "card": self.screen.storage.now.line if self.screen.storage is not None else ""}.get(name, "")
 
     # -- how it looks ------------------------------------------------------------------------------
     def color(self, signal):
@@ -93,6 +101,9 @@ class Corner:
     def draw(self, look, places, focus):
         """``places``: from the method of that name. It takes a moment, so once for each frame has to do."""
         pen, chosen = self.screen.pen, self._mark([mark for mark, _ in places])[0]
+        line = self._line(places[0][0][0])      # only the icon at the left end has room for one
+        if line:
+            pen.text(line, places[0][1] - 44, Y - 1, 22, look.soft, align=1.0)
         for (name, said, _), x in places:
             if focus and name == chosen:
                 pen.ring(x, Y, 60, 60, 30, self.screen.glow(look), thick=4.0, glow=8.0)
@@ -107,7 +118,8 @@ class Corner:
                 self._draw_sound(look, x, look.panel if focus and name == chosen else look.ground)
             elif name == "card":
                 pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent if self.screen.storage.now.short else look.text)
-                pen.text(self.screen.storage.now.line, x - 44, Y - 1, 22, look.soft, align=1.0)
+            elif name == "bolt":
+                pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=COLORS[self.screen.settings.theme][0 if self.screen.supply.low else 1])
             elif name == "eye":
                 pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent)
             else:

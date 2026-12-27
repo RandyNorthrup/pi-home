@@ -12,6 +12,7 @@ A home screen for the Raspberry Pi. The Pi starts straight into it, without a lo
 
 - A Raspberry Pi with Raspberry Pi OS Lite. It is tested on a 3 Model B+ with version 13.
 - A TV, a monitor or a projector. Or none: a phone, a tablet or a computer can be the display and the controller, see [below](#on-a-phone-a-tablet-or-a-computer).
+- A power supply with 5.1 V that is strong enough for your model. With a webcam, an audio interface or a hard disk, also a USB hub with its own power supply. See [Power](#power).
 - One of these: a game controller (Xbox, PlayStation and others that SDL knows), a keyboard, a mouse, the remote control of the TV, or a phone in the same network.
 
 ## Installation
@@ -78,6 +79,7 @@ Go up from the apps to reach them, or click them. Each one says what it knows an
 
 - **Hotspot:** two linked rings, only there while the hotspot is on. They are gray while it waits for phones. Once phones are connected, they are green, with the number of phones.
 - **Bluetooth:** pale while nothing is connected. The label has the names of what is.
+- **A bolt**, orange or red: the Raspberry Pi gets too little power. It leads to what helps. See [Power](#power).
 
 ## Controllers and Bluetooth
 
@@ -115,6 +117,30 @@ All sound of all apps comes out of one place, and Pi Home finds it by itself: sp
 The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down.
 
 `scripts/sound.sh` sets up PipeWire for this. The installer runs it.
+
+## Power
+
+![Too little power, and what helps](docs/screenshots/power.jpg)
+
+With too little power a Raspberry Pi slows down to less than half. Shows and games stutter, cameras and sound can drop out, and nothing tells why. So Pi Home watches the voltage and says it:
+
+- At the top of the home screen there is a bolt with *Too little power*, and the pages for phones have a notice.
+- After an app that was slow because of it, Pi Home says so once.
+- *Settings → Power supply* shows what draws the power and what helps. *Test the power* keeps the processor and the webcams busy for 15 seconds and tells whether the voltage holds. After a test that went well, the bolt is gone.
+
+Nothing appears in front of an app that is running.
+
+1. **Begin with the power supply.** Use one that is made for your Raspberry Pi. With the good charger of a tablet, a 3 B+ came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. A long or thin cable takes voltage away as well, so try *Test the power* after each change.
+2. **Then give webcams, audio interfaces and disks a USB hub with its own power supply.** Each of them may draw 500 mA or more.
+
+| Model | Power supply | For all USB devices together |
+|---|---|---|
+| 5 | 5.1 V, 5 A | 1.6 A, or 0.6 A with a supply of 3 A |
+| 4 B | 5.1 V, 3 A | 1.2 A |
+| 3 B and 3 B+ | 5.1 V, 2.5 A | 1.2 A |
+| Zero 2 W | 5.1 V, 2 A | What the supply leaves over |
+
+The numbers are from the [documentation of Raspberry Pi](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html). All models since the B+ of 2014 notice a voltage that is too low, except those of the Zero range. There the notice never appears.
 
 ## On a phone, a tablet or a computer
 
