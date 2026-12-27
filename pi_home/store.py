@@ -9,7 +9,11 @@ A new version is put together in a folder of its own. Only when it is complete d
 it change places with the old one, so a lost connection or a power cut never leaves
 half an app behind. What an app remembers is in other places and stays.
 
-All of this happens in one thread. Others read ``now`` and call ``look``, ``get``,
+An update only brings what has changed since the version that is here. Before anything is
+downloaded there has to be room for all of it: the old version, the new one beside it, and
+the packages of Raspberry Pi OS that it needs, both as they come and installed.
+
+All of this happens in one thread. Others read ``now`` and call ``look``, ``weigh``, ``get``,
 ``remove`` and ``holds``. By hand, without the home screen:
 
     python3 -m pi_home.store --update           the newest version of everything
@@ -37,7 +41,10 @@ import time
 import urllib.error
 import urllib.request
 
-from . import apps
+from . import apps, packages as debian
+from .files import words as amount
+from .packages import missing
+from .scales import Scales
 
 if os.name == "posix":
     import fcntl
@@ -67,11 +74,24 @@ OFFLINE = "The Pi Store cannot be reached. Is this Raspberry Pi in the internet?
 OWN = "{} has not come from the Pi Store, or somebody has changed it here. So it stays as it is. Uninstall it first to get the one of the store."
 BUSY = "The Pi Store has a problem right now. Please try it again later."
 FULL = "There is not enough space on the SD card for {}."
+RAW = "https://raw.githubusercontent.com/"          # where GitHub shows a single file of an app
 INSTALLER = "sudo pi-home/scripts/install.sh"
 
 
 class Trouble(Exception):
-    """The text is for the person in front of the display."""
+    """The text is for the person in front of the display. ``lacking``: how many bytes are missing on the card, if it is about that."""
+
+    def __init__(self, text, lacking=0):
+        super().__init__(text)
+        self.lacking = lacking
+
+
+class Stuck(Trouble):
+    """The connection is gone, or the card is full. It makes no sense to try it in another way at once."""
+
+
+class Same(Exception):
+    """A file in the internet is as it was the last time."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +108,8 @@ class Offer:
     more: str = ""
     needs: str = ""
     cover: str = ""         # its address
+    download: int = 0       # bytes that come over the network. 0: the list does not say
+    packages: tuple | None = None       # of Raspberry Pi OS. None: the list does not say
 
 
 @dataclass(frozen=True)
@@ -105,6 +127,28 @@ class Mine:
 
 
 @dataclass(frozen=True)
+class Cost:
+    """What it takes to get an app, or a new version of it."""
+    download: int           # bytes
+    after: int              # how much more room is taken afterwards. Below zero: less
+    needed: int             # room that has to be free for all of the way
+    lacking: int = 0        # how much of that is not
+    update: bool = False
+    packages: int = 0       # how many of Raspberry Pi OS come with it
+    sure: bool = True       # False: nobody knows how large those are
+
+    def words(self):
+        """For people who think about it."""
+        about = "up to" if self.update else "about"
+        room = f"then takes about {amount(self.after)} on the card" if not self.update else f"then takes about {amount(abs(self.after))} {'more' if self.after > 0 else 'less'} than before" if abs(self.after) > 1e6 else "then takes as much room as before"
+        more = "" if not self.packages else ", with what it needs from Raspberry Pi OS" if self.sure else ". How much room its packages of Raspberry Pi OS need is not known yet"
+        return f"Downloads {about} {amount(self.download)}, and {room}{more}."
+
+    def shortage(self, name):
+        return f"{FULL.format(name)} {amount(self.lacking)} are missing."
+
+
+@dataclass(frozen=True)
 class Now:
     offers: tuple = ()
     mine: dict = field(default_factory=dict)        # id: Mine, with Pi Home itself
@@ -119,6 +163,9 @@ class Now:
     good: bool = True
     changes: int = 0        # grows whenever an app has come, gone or changed
     restart: bool = False   # Pi Home has a new version of itself
+    lacking: int = 0        # bytes that were missing on the card for the last thing
+    costs: dict = field(default_factory=dict)       # id: Cost, for those that somebody has asked about with ``weigh``
+    goes: dict = field(default_factory=dict)        # id: (packages, bytes) that go with an installed app
 
     def offer(self, number):
         return next((offer for offer in self.offers if offer.id == number), None)
@@ -130,20 +177,25 @@ class Now:
 
 
 # -- the list ------------------------------------------------------------------------------
-def load(address, most):
-    """Read a file from the internet."""
+def load(address, most, tags=None):
+    """Read a file from the internet. ``tags``: {address: the name that the server has given to the version that is here}. Same if that is still the newest one."""
     if not address.startswith("https://"):
         raise Trouble("The address of the Pi Store has to start with https://")
     # From here on it is https.
-    request = urllib.request.Request(address, headers={"User-Agent": "Pi-Home"})  # noqa: S310
+    known = {"If-None-Match": tags[address]} if tags and tags.get(address) else {}
+    request = urllib.request.Request(address, headers={"User-Agent": "Pi-Home", **known})  # noqa: S310
     for pause in PAUSES:
         try:
             with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310  # nosec B310
                 data = answer.read(most + 1)
+                if tags is not None:
+                    tags[address] = answer.headers.get("ETag") or ""
             break
         except (OSError, http.client.HTTPException, ValueError) as error:
-            log.info("%s: %s", address, error)
             answered = isinstance(error, urllib.error.HTTPError)
+            if answered and error.code == 304:
+                raise Same from None
+            log.info("%s: %s", address, error)
             if not answered or error.code < 500 or not pause:
                 raise Trouble(BUSY if answered else OFFLINE) from error
         time.sleep(pause)
@@ -159,12 +211,17 @@ def read_offer(data, base=""):
     for name, form in ("id", ID), ("code", CODE), ("commit", COMMIT), ("version", VERSION):
         if not isinstance(data.get(name), str) or not form.fullmatch(data[name]):
             raise ValueError(f"no proper {name}")
-    if not apps.text(data.get("name"), 40) or not all(type(number) is int and 0 <= number < MOST for number in (data.get("date"), data.get("size", 0))):
+    if not apps.text(data.get("name"), 40) or not all(type(number) is int and 0 <= number < MOST for number in (data.get("date"), data.get("size", 0), data.get("download", 0))):
         raise ValueError("no proper name, date or size")
     cover = data.get("cover", "")
     cover = f"{base}/{cover}" if isinstance(cover, str) and re.fullmatch(r"covers/[\w-]+\.jpg", cover) else ""
     return Offer(data["id"], apps.text(data["name"], 40), data["code"], data["version"], data["commit"], data["date"], data.get("size", 0),
-                 apps.text(data.get("about"), 80), apps.text(data.get("more"), 600), apps.text(data.get("needs"), 160), cover)
+                 apps.text(data.get("about"), 80), apps.text(data.get("more"), 600), apps.text(data.get("needs"), 160), cover, data.get("download", 0), read_packages(data.get("packages")))
+
+
+def read_packages(names):
+    """The packages that a list or an app names, or None if it does not name them properly."""
+    return tuple(names) if isinstance(names, list) and all(isinstance(name, str) and apps.PACKAGE.fullmatch(name) for name in names) else None
 
 
 def read_list(text, base=""):
@@ -223,10 +280,10 @@ def git(folder, *words, tell=None):
         text = said.decode(errors="replace").strip()
         log.warning("git %s: %s", " ".join(words[:2]), text[-600:])
         if "No space left" in text:
-            raise Trouble(FULL.format("this"))
+            raise Stuck(FULL.format("this"))
         lost = any(words in text for words in ("unable to access", "Could not resolve", "early EOF", "RPC failed"))
         if lost and "returned error: " not in text:  # else GitHub is there, and has a problem itself
-            raise Trouble("The connection to the internet was lost. Please try it again.")
+            raise Stuck("The connection to the internet was lost. Please try it again.")
         raise Trouble("It could not be downloaded. Please try it again later.")
     return answer.decode(errors="surrogateescape").strip()
 
@@ -408,13 +465,32 @@ def tidy(place):
     return back
 
 
-def missing(packages):
-    """Those packages of Raspberry Pi OS that are not installed. None on other systems."""
-    if not packages or shutil.which("dpkg-query") is None:
-        return []
-    answer = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${db:Status-Status}\n", *packages], capture_output=True, text=True, check=False)  # noqa: S607
-    there = {line.split()[0] for line in answer.stdout.splitlines() if line.endswith(" installed")}
-    return [name for name in packages if name not in there]
+# -- how much room it takes -----------------------------------------------------------------------
+def needs(offer):
+    """The packages of an app that is not here yet. None if nobody can tell."""
+    if offer.packages is not None or offer.id == SELF:
+        return offer.packages or ()
+    try:
+        address = f"{offer.code.replace('https://github.com/', RAW, 1)}/{offer.commit}/{apps.MANIFEST}"
+        return read_packages(json.loads(load(address, LIST_MOST)).get("packages", []))
+    except (Trouble, ValueError, AttributeError, RecursionError) as error:
+        log.info("%s: nobody knows which packages it needs: %s", offer.name, error)
+        return None
+
+
+def reckon(offer, old, names, place):
+    """What an app costs. ``old``: how many bytes the version that is here takes. ``names``: its packages, or None. ``place``: the folder of the apps."""
+    wanted = missing(names) if names else []
+    extra = debian.cost(wanted) if names is not None else None
+    sure, (come, stay) = extra is not None, extra or (0, 0)
+    download = offer.download or offer.size
+    needed = max(3 * offer.size, offer.size + 2 * download) + come + stay + SPARE      # Git keeps what it has got beside the files, and may have to put it together once more
+    return Cost(download + come, offer.size + download - old + stay, needed, max(0, needed - _free(place)), old > 0, 1 if names is None else len(wanted), sure)
+
+
+def _free(place):
+    """Bytes on the disk of a folder that may not be there yet."""
+    return shutil.disk_usage(next(folder for folder in (place, *place.parents) if folder.exists())).free
 
 
 def get_packages(packages, name):
@@ -445,7 +521,7 @@ def fetch(offer, target, tell=lambda words, share: None, *, packages=True):
             try:
                 check()
                 fresh = _room(target.parent, "new") / target.name
-                _put_together(offer, fresh, tell, packages=packages)
+                _put_together(offer, fresh, target, tell, packages=packages)
                 tell(f"Installing {offer.name}", -1.0)
                 check()     # a download can take long
                 _carry(target, fresh)
@@ -460,16 +536,57 @@ def fetch(offer, target, tell=lambda words, share: None, *, packages=True):
         raise Trouble(FULL.format(offer.name) if error.errno == errno.ENOSPC else f"{offer.name} could not be installed.") from error
 
 
-def _put_together(offer, fresh, tell, *, packages):
+def _start(offer, fresh):
     fresh.mkdir()
-    if shutil.disk_usage(fresh).free < 3 * offer.size + SPARE:
-        raise Trouble(FULL.format(offer.name))
-    doing = f"Downloading {offer.name}"
-    tell(doing, 0.0)
     git(fresh, "init", "--quiet", "--initial-branch=main")
     git(fresh, "remote", "add", "origin", offer.code)
+
+
+def _download(offer, fresh, tell):
+    """Git gets this one commit, without the ones before it."""
+    doing = f"Downloading {offer.name}"
+    tell(doing, 0.0)
     git(fresh, "fetch", "--depth", "1", "--no-tags", "--progress", "origin", offer.commit, tell=lambda share: tell(doing, share * 0.9))
     git(fresh, "checkout", "--detach", "--progress", "FETCH_HEAD", tell=lambda share: tell(doing, 0.9 + share * 0.1))
+
+
+def _download_changes(offer, old, fresh, tell):
+    """The same, but Git takes from the version that is here whatever has not changed. Returns False if that does not work. Then all of it has to come."""
+    theirs, ours, ref = old / ".git", fresh / ".git", "refs/pi-home/old"
+    if old.is_symlink() or theirs.is_symlink() or not (theirs / "objects").is_dir():
+        return False
+    borrowed, ends = ours / "objects" / "info" / "alternates", ours / "shallow"
+    try:
+        commit = git(old, "rev-parse", "HEAD")
+        borrowed.parent.mkdir(parents=True, exist_ok=True)
+        borrowed.write_text(f"{(theirs / 'objects').resolve().as_posix()}\n", encoding="utf-8", newline="\n")
+        if (theirs / "shallow").exists():
+            shutil.copyfile(theirs / "shallow", ends)
+        git(fresh, "update-ref", ref, commit)       # so that Git tells the server what is here
+        _download(offer, fresh, tell)
+        git(fresh, "update-ref", "-d", ref)
+        # The old version goes in a moment. So now the new one gets everything that it needs, and nothing else.
+        git(fresh, "-c", "pack.threads=1", "-c", "pack.windowMemory=32m", "repack", "-a", "-d", "-q")
+        if ends.exists():
+            ends.write_text("".join(f"{line}\n" for line in ends.read_text(encoding="ascii").split() if line == offer.commit), encoding="ascii", newline="\n")
+        borrowed.unlink()
+        git(fresh, "rev-list", "--objects", "--quiet", "HEAD")      # this fails if anything is missing
+        return True
+    except Stuck:
+        raise
+    except (Trouble, OSError, ValueError) as error:
+        log.warning("%s has to come as a whole: %s", offer.name, error)
+        return False
+
+
+def _put_together(offer, fresh, old, tell, *, packages):
+    _check_room(offer, reckon(offer, 1 if old.exists() else 0, (needs(offer) or ()) if packages else (), fresh.parent))
+    _start(offer, fresh)
+    if not old.exists() or not _download_changes(offer, old, fresh, tell):
+        if old.exists():
+            _clear(fresh.rename(fresh.with_name("first try")))
+            _start(offer, fresh)
+        _download(offer, fresh, tell)
     if git(fresh, "rev-parse", "HEAD") != offer.commit:
         raise Trouble(f"{offer.name} is not what the Pi Store has promised.")
     if offer.id == SELF:
@@ -483,8 +600,15 @@ def _put_together(offer, fresh, tell, *, packages):
             raise Trouble(f"{offer.name} has a mistake in this version. Please try it again later.") from error
         if packages:
             tell(f"Getting what {offer.name} needs", -1.0)
+            if extra := debian.cost(app.packages):      # now it is known for sure what it needs, and the app itself is here
+                _check_room(offer, Cost(0, 0, needed := sum(extra) + SPARE, max(0, needed - _free(fresh))))
             get_packages(app.packages, offer.name)
     (fresh / ".git" / MARK).write_text(json.dumps({"version": offer.version, "commit": offer.commit}), encoding="utf-8")
+
+
+def _check_room(offer, cost):
+    if cost.lacking:
+        raise Trouble(cost.shortage(offer.name), cost.lacking)
 
 
 def kept(data):
@@ -502,6 +626,15 @@ def losses(now, number):
     if now.mine[number].kind == "own":
         return "This copy has not come from the Pi Store, or somebody has changed it. What is in its folder is then gone for good."
     return "You can get it again in the Pi Store." if now.comes_back(number) else "It is not in the Pi Store, so it does not come back from there."
+
+
+def farewell(goes):
+    """What goes with an app, for the question before that. ``goes``: from Now."""
+    names, size = goes or ((), 0)
+    if not names:
+        return ""
+    some = names if len(names) < 4 else (*names[:2], f"{len(names) - 2} others")
+    return f"What only this app needs from Raspberry Pi OS goes as well, {amount(size)}: {', '.join(some[:-1])}{' and ' if len(some) > 1 else ''}{some[-1]}."
 
 
 def places(paths):
@@ -544,6 +677,7 @@ class Store(threading.Thread):
         self._lock, self._next, self._looked = threading.Lock(), 0.0, -1e9
         self._wait, self._aloud = AGAIN, False      # aloud: somebody waits for the answer
         self._lacking = False                       # a picture did not come, so look again soon
+        self._asked, self._weighed = deque(), {}    # apps whose cost somebody wants to know, and when that was found out
 
     # -- for other threads ---------------------------------------------------------------------
     def look(self, *, now=False):
@@ -556,6 +690,14 @@ class Store(threading.Thread):
         """Install apps, or update them."""
         for number in numbers:
             self._order(number, self._get, number)
+
+    def weigh(self, *numbers, going=False):
+        """Find out what it costs to get or to update apps, for ``costs``. ``going``: which packages go with them instead, for ``goes``. What is known already stays for a while."""
+        for number in numbers:
+            key = number, going
+            if key not in self._asked and self._clock() - self._weighed.get(key, -1e9) > FRESH:
+                self._asked.append(key)
+                self._wake.set()
 
     def remove(self, number, *, data=False):
         self._order(number, self._remove, number, data)
@@ -582,7 +724,7 @@ class Store(threading.Thread):
                 self.now = replace(self.now, note="", last="This app is on right now. Please end it first.", good=False)
             elif number not in self.now.waiting:
                 self._orders.append((act, words))
-                self.now = replace(self.now, waiting=(*self.now.waiting, number), note="")
+                self.now = replace(self.now, waiting=(*self.now.waiting, number), note="", lacking=0)
         self._wake.set()
 
     def _say(self, **facts):
@@ -601,17 +743,26 @@ class Store(threading.Thread):
         self.begin()
         while not self._over:
             self.step()
-            self._wake.wait(5.0 if not self._orders else 0.0)
+            self._wake.wait(5.0 if not self._orders and not self._asked else 0.0)
             self._wake.clear()
 
-    def begin(self):
-        """What is known without the internet."""
+    def sweep(self):
+        """Remove what an interrupted download has left. Any thread may call this."""
         try:
             with alone(wait=False) as first:    # else somebody else is just putting something together there
-                if first and any([tidy(place) for place in {self.place, self.home.parent}]):
+                if first and any([tidy(place) for place in self.rooms]):
                     self._say(changes=self.now.changes + 1)
         except OSError as error:
             log.warning("cannot clean up: %s", error)
+
+    @property
+    def rooms(self):
+        """The folders in which something is put together."""
+        return {self.place, self.home.parent}
+
+    def begin(self):
+        """What is known without the internet."""
+        self.sweep()
         try:
             text = (CACHE / "catalog.json").read_bytes()
             self._say(offers=read_list(text, self.address.rpartition("/")[0]))
@@ -625,6 +776,11 @@ class Store(threading.Thread):
             self._try(act, *words)
             with self._lock:
                 self.now = replace(self.now, waiting=self.now.waiting[1:], doing="", share=-1.0)
+            self._weighed.clear()       # there is more or less room now
+        elif self._asked and not self.playing:
+            number, going = key = self._asked.popleft()
+            self._weighed[key] = self._clock()
+            self._try(self._find_goes if going else self._find_cost, number, aloud=False)
         elif not self.playing and self._clock() >= self._next:
             aloud, self._aloud, self._next = self._aloud, False, self._clock() + EVERY
             self._say(looking=True)
@@ -645,7 +801,7 @@ class Store(threading.Thread):
             return True
         except Trouble as error:
             if aloud:
-                self._say(note=str(error), good=False)
+                self._say(note=str(error), good=False, lacking=error.lacking)
         except Exception:
             log.exception("the store has a problem")
             if aloud:
@@ -660,17 +816,17 @@ class Store(threading.Thread):
         self._say(mine=mine, updates=updates, **facts)
 
     def _look(self):
-        text = load(self.address, LIST_MOST)
-        offers = read_list(text, self.address.rpartition("/")[0])
-        self._say(offers=offers, checked=time.time())
-        self._count()
+        tags = self._tags() if self.now.offers else {}
         try:
-            CACHE.mkdir(parents=True, exist_ok=True)
-            fresh = CACHE / "catalog.new"
-            fresh.write_bytes(text)
-            fresh.replace(CACHE / "catalog.json")
-        except OSError as error:    # it only helps at the next start
-            log.warning("the list cannot be kept: %s", error)
+            text = load(self.address, LIST_MOST, tags)
+            offers = read_list(text, self.address.rpartition("/")[0])
+            self._say(offers=offers, checked=time.time())
+            self._keep(text, tags)
+            self._weighed.clear()
+        except Same:
+            offers = self.now.offers
+            self._say(checked=time.time())
+        self._count()
         for offer in offers:
             if self._orders or self._over:
                 self._next = 0.0  # the pictures can wait
@@ -680,6 +836,39 @@ class Store(threading.Thread):
         for file in CACHE.glob("*.jpg"):
             if file.name not in wanted:
                 _clear(file)
+
+    @staticmethod
+    def _tags():
+        """What the server has called the list that is here."""
+        try:
+            found = json.loads((CACHE / "catalog.tag").read_text(encoding="utf-8"))
+            return {address: tag for address, tag in found.items() if isinstance(tag, str) and tag.isprintable()}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    @staticmethod
+    def _keep(text, tags):
+        """For the next start. The name comes last, so that it never belongs to an older list."""
+        try:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            (CACHE / "catalog.tag").unlink(missing_ok=True)
+            for name, data in ("catalog.json", text), ("catalog.tag", json.dumps(tags).encode()):
+                fresh = CACHE / f"{name}.new"
+                fresh.write_bytes(data)
+                fresh.replace(CACHE / name)
+        except OSError as error:
+            log.warning("the list cannot be kept: %s", error)
+
+    def _find_cost(self, number):
+        offer, mine = self.now.offer(number), self.now.mine.get(number)
+        if offer is not None:
+            old = Scales().weigh(mine.folder).bytes if mine is not None else 0
+            self._say(costs={**self.now.costs, number: reckon(offer, old, needs(offer), mine.folder.parent if mine else self.place)})
+
+    def _find_goes(self, number):
+        wrong = []
+        found = debian.unneeded(apps.find(wrong=wrong), without=number) if debian.has_helper() else []
+        self._say(goes={**self.now.goes, number: debian.going(found) if found and not wrong else ((), 0)})
 
     @staticmethod
     def _cover(offer):
@@ -705,7 +894,7 @@ class Store(threading.Thread):
             self._count()
             raise
         done = f"{offer.name} is {'now version ' + offer.version if mine else 'installed'}."
-        self._count(note=done, good=True, changes=self.now.changes + 1, restart=self.now.restart or number == SELF)
+        self._count(note=done, good=True, changes=self.now.changes + 1, restart=self.now.restart or number == SELF, lacking=0)
 
     def _remove(self, number, data):
         mine = self.now.mine.get(number)
@@ -716,6 +905,10 @@ class Store(threading.Thread):
             if mine.kind != "own" and examine(number, mine.name, mine.folder).kind == "own":
                 raise Trouble(f"Somebody has changed {mine.name} here, and that would be lost. So nothing has been removed yet.")     # next time they are told before
             delete(mine, data=data)
+            if debian.has_helper() and debian.unneeded(apps.find()):
+                self._say(doing=f"Removing what only {mine.name} needed")
+                with alone():
+                    debian.clean("packages")    # if this does not work, they are among the things that the settings can clean up
         finally:
             self._count(changes=self.now.changes + 1)
         self._say(note=f"{mine.name} is uninstalled.", good=True)

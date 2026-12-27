@@ -9,6 +9,7 @@
   "handover": true,
   "packages": ["python3-opencv"],
   "data": [".motion_studio_config.json", ".local/share/motion_studio"],
+  "cache": [".cache/motion_studio"],
   "folders": [{"path": "Music", "title": "Music", "types": [".mp3"]}]
 }
 
@@ -19,8 +20,10 @@ says how. ``packages`` are those of Raspberry Pi OS that the app needs. The
 installer and the store look after them. ``data`` are the files and folders in the
 home folder in which the app remembers something. They stay when it is uninstalled,
 unless somebody wants them to go as well. So that no app can claim what belongs to
-others, every word of the name of the app has to be in their names. ``folders`` are
-those that people fill with films, games and so on. See files.py.
+others, every word of the name of the app has to be in their names. ``cache`` are those
+that the app makes or gets again by itself. Pi Home may empty them at any time while the
+app is not on, so nothing else may be in there. They may lie in one of ``data``. ``folders``
+are those that people fill with films, games and so on. See files.py.
 """
 
 from dataclasses import dataclass, field
@@ -29,6 +32,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 
 from .files import read_folders
 
@@ -54,6 +58,7 @@ class App:
     packages: tuple = ()
     data: tuple = ()
     folders: tuple = ()
+    cache: tuple = ()
 
 
 def text(value, most):
@@ -71,9 +76,28 @@ def _is_word(value):
 
 def _is_its_own(path, name):
     """Whether a file or folder in the home folder can only belong to the app with this name."""
+    if any(shared.startswith(f"{path}/") for shared in SHARED):
+        return False    # an app with the name "Config" would own the settings of everybody
     own = next((path[len(shared):] for shared in SHARED if path.startswith(shared)), path).split("/")[0].lower()
     words = re.findall(r"[^\W_]+", name.lower())
     return bool(words) and all(word in own for word in words) and "pi_home" not in own
+
+
+def _is_around(path, other):
+    """Whether something in the home folder is the same as another thing there, or has it in it."""
+    return f"{other}/".startswith(f"{path}/")
+
+
+def _read_cache(value, name, kept):
+    """What Pi Home may empty. An entry that could be more than a cache does not count, and the app is there all the same."""
+    found = []
+    for path in value if isinstance(value, list) else [value]:
+        own = isinstance(path, str) and DATA.fullmatch(path) and _is_its_own(path, name)
+        if own and not any(_is_around(path, other) and not (path == other and path.startswith(".cache/")) for other in kept):
+            found.append(path)
+        else:
+            log.warning("%s: this is not only a cache of its own: %s", name, path)
+    return tuple(dict.fromkeys(found))
 
 
 def read(file):
@@ -103,11 +127,11 @@ def read(file):
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])))
+    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), _read_cache(data.get("cache", []), name, kept))
 
 
-def find(places=None):
-    """All apps, in the order of their names."""
+def find(places=None, *, wrong=None):
+    """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense."""
     places = places or [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place] or PLACES
     found = {}
     for place in places:
@@ -117,10 +141,14 @@ def find(places=None):
                 app = read(file)
             except (OSError, ValueError) as error:
                 log.warning("%s is left out: %s", file, error)
+                if wrong is not None:
+                    wrong.append(file)
                 continue
             found.setdefault(app.id, app)
     return sorted(found.values(), key=lambda app: app.name.lower())
 
 
-if __name__ == "__main__":  # the installer asks for this list
-    print(*sorted({package for app in find() for package in app.packages}))
+if __name__ == "__main__":  # the installer asks for this list. storage.sh does so with --all, because it removes what nobody needs: then all of it or an error
+    broken = []
+    print(*sorted({package for app in find(wrong=broken) for package in app.packages}))
+    sys.exit(1 if broken and "--all" in sys.argv else 0)

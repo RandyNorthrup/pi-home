@@ -158,10 +158,16 @@ def _parts(text):
     return parts
 
 
+def is_link(facts):
+    """Whether ``os.lstat`` has found a link. Windows has a second kind of them for folders."""
+    return stat.S_ISLNK(facts.st_mode) or getattr(facts, "st_reparse_tag", 0) == 0xA0000003
+
+
 def is_folder(path):
     """Whether this is a folder itself, and not a link to one."""
     try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
+        facts = os.lstat(path)
+        return stat.S_ISDIR(facts.st_mode) and not is_link(facts)
     except (OSError, ValueError):
         return False
 
@@ -211,11 +217,11 @@ class Files:
                     raise Refused(f"{part} is not a folder.") from None
         return path
 
-    def find(self, text):
-        """(folder of an app, where it is) for a path such as "Music/Some Album"."""
-        parts = _parts(text)
+    def find(self, text, *, anywhere=False):
+        """(folder of an app, where it is) for a path such as "Music/Some Album". With ``anywhere`` it need not be in one of an app, and "" is the folder with all of them."""
+        parts = _parts(text) if text or not anywhere else []
         known = next((self.folders[path] for path in ("/".join(parts[:count]) for count in range(len(parts), 0, -1)) if path in self.folders), None)
-        if known is None:
+        if known is None and not anywhere:
             raise Refused("There is no such folder.")
         path = self.place
         for part in parts:
@@ -259,6 +265,15 @@ class Files:
             "waiting": [one for one in map(lambda name: self._waiting(path / name), sorted(waiting)) if one],
         }
 
+    @staticmethod
+    def expired():
+        """What has not changed since this moment waits no longer for its rest."""
+        return time.time() - KEEP
+
+    def expire(self, path):
+        """Remove a file that is not complete if it has waited for too long. Returns whether it has gone."""
+        return HIDDEN.fullmatch(path.name) is not None and self._waiting(path) is None and not os.path.lexists(path)
+
     def _waiting(self, path):
         """A file that is not complete, or None if it has waited for too long."""
         try:
@@ -271,12 +286,12 @@ class Files:
         _, size, name = HIDDEN.fullmatch(path.name).groups()
         return {"name": name, "id": path.name, "size": int(size), "have": facts.st_size, "now": self._is_active(path)}
 
-    def delete(self, text, name):
-        """A file, or a folder with everything in it."""
-        _, path = self.find(text)
+    def delete(self, text, name, *, anywhere=False):
+        """A file, or a folder with everything in it. ``anywhere``: as in ``find``."""
+        _, path = self.find(text, anywhere=anywhere)
         if not isinstance(name, str) or name.startswith(".") and not HIDDEN.fullmatch(name) or len(_parts(name.lstrip("."))) != 1:
             raise Refused("There is no such file.")
-        full = f"{text}/{name}"
+        full = f"{text}/{name}" if text else name
         if any(known == full or known.startswith(f"{full}/") for known in self.folders):
             raise Refused("This folder belongs to an app. You can delete what is in it.")
         target = path / name
