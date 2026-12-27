@@ -68,6 +68,18 @@ def test_what_there_is():
     assert [(one.kind, one.name) for one in two.outputs] == [("usb", "Speakers 1"), ("usb", "Speakers 2"), ("bluetooth", "Box"), ("board", "Amp")]
 
 
+def test_only_what_changes_is_told(ear):
+    one = ear()
+    said = {"id": 38, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}}
+    one._take([{**said, "metadata": [{"key": "default.audio.sink", "value": {"name": HDMI}}]}])
+    one._take([{**said, "metadata": [{"key": "default.configured.audio.sink", "value": {"name": HDMI}}]}])
+    assert one.now.current.name == "TV or monitor (HDMI)", "it still knows, so nobody has to ask again, and the volume buttons work"
+    one.press(5)
+    assert one.note.startswith("Volume"), "a button for the volume does something"
+    one._take([{**said, "metadata": [{"key": "default.audio.sink", "value": None}]}])
+    assert one.now.current is None, "taken back"
+
+
 def test_which_one_somebody_wants_to_hear():
     jack, hdmi, recorder, speakers = (Output(kind, 1, kind, kind, records=records) for kind, records in (("jack", False), ("hdmi", False), ("usb", True), ("usb", False)))
     assert best((jack, hdmi, recorder), True) == hdmi, "a TV"

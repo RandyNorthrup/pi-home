@@ -98,6 +98,14 @@ def read(things):
     return Now(tuple(found), on)
 
 
+def _merged(old, new):
+    """All of a list of settings is told only once. After that comes only what has changed."""
+    if not new["type"].endswith(":Metadata"):
+        return new
+    entries = {(entry.get("subject"), entry.get("key")): entry for entry in (*old.get("metadata", ()), *new.get("metadata", ()))}
+    return {**old, **new, "metadata": [entry for entry in entries.values() if entry.get("value") is not None]}
+
+
 def _together(both, found):
     """It is as loud as its parts. Without all of them there is no use for it."""
     parts = [output for output in found if output.kind in ("hdmi", "jack")]
@@ -177,7 +185,7 @@ class Sound(threading.Thread):
             elif not thing.get("type", "").endswith((":Node", ":Device", ":Metadata")):
                 continue
             else:
-                self._things[thing["id"]] = thing
+                self._things[thing["id"]] = _merged(self._things.get(thing["id"], {}), thing)
         before, self.now = self.now, read(self._things)
         if [output.node for output in before.outputs] != [output.node for output in self.now.outputs]:
             log.info("sound can come out of: %s", ", ".join(output.name for output in self.now.outputs) or "nothing")
