@@ -159,7 +159,9 @@ def test_uninstalling_leads_back_here(show, card, tmp_path):
     from test_shop import Fake as Store
     screen = show(store=Store(tmp_path))
     screen.storing.from_settings()
+    card.change(things=(Thing("app", "app-0", "App 0", 1300 * MB, code=77 * MB),))
     go(screen, "App 0")
+    assert labels(screen)[-2:] == ["Uninstall", "Back"] and screen.panel.choices[screen.panel.focus].label == "Back", "a second press does not take the app away"
     go(screen, "Uninstall")
     assert screen.panel.title == "Uninstall App 0?"
     press(screen, "RETURN")
@@ -181,6 +183,22 @@ def games(show, card):
     card.change(listings={"Games": Listing("Games", found, 17 * GB, 1031)})
     look(screen)
     return screen
+
+
+def test_the_first_file_has_the_focus_once_they_are_counted(show, card):
+    screen = show()
+    screen.storing.from_settings()
+    card.change(listings={"Games": Listing("Games", looking=True)})
+    go(screen, "Games")
+    run(screen, 0.05)
+    assert labels(screen) == ["One moment", "Back"] and screen.panel.focus == 1
+    card.change(listings={"Games": Listing("Games", items("a.nes", "b.nes"), MB, 2)})
+    run(screen, 0.05)
+    assert screen.panel.focus == 0
+    press(screen, "DOWN", "DOWN")
+    card.change(listings={"Games": Listing("Games", items("a.nes", "b.nes", "c.nes"), MB, 3)})
+    run(screen, 0.05)
+    assert screen.panel.choices[screen.panel.focus].label == "Back", "after that it stays where somebody has put it"
 
 
 def test_deleting_several_files(games, card):

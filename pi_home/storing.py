@@ -176,7 +176,7 @@ class Storing:
             x = left + sum(rooms[:number]) + number * between
             pen.rect(x, top + BAR + 17, SQUARE, SQUARE, colors[number] if number < len(colors) else look.key)
             pen.text(name, x + SQUARE + 8, top + BAR + 23, 19, look.soft, align=0.0)
-            pen.text(amount(part) if now.known or number == len(PARTS) - 1 else "\N{HORIZONTAL ELLIPSIS}", x + SQUARE + 8, top + BAR + 49, 22, look.text, align=0.0, bold=True)
+            pen.text((amount(part) if part else "Nothing") if now.known or number == len(PARTS) - 1 else "\N{HORIZONTAL ELLIPSIS}", x + SQUARE + 8, top + BAR + 49, 22, look.text, align=0.0, bold=True)
 
     # -- cleaning up -------------------------------------------------------------------------------
     def clean(self):
@@ -236,9 +236,11 @@ class Storing:
             panel.lines = self._lines()
             state = bool(find().cache), self.now.busy
             if state != update.state:
-                label = panel.choices[panel.focus].label if update.state else ""
+                label = panel.choices[panel.focus].label if update.state else "Clear the cache"
                 update.state, panel.choices = state, rows()
-                panel.focus = self._first(panel.choices, lambda choice: choice.label == ("Back" if label == "Clear the cache" and "Clear the cache" not in [one.label for one in panel.choices] else label))
+                if label not in [choice.label for choice in panel.choices]:
+                    label = "Back"          # never the button that takes the app away
+                panel.focus = self._first(panel.choices, lambda choice: choice.label == label)
 
         thing = find()
         if thing is None:
@@ -305,7 +307,8 @@ class Storing:
             panel.lines = self._lines() or ((f"{amount(found.size)}, the largest first.{help_}",) if found and found.items else ())
             state = listing(), frozenset(self.marked), self.now.busy
             if state != update.state:
-                key = panel.choices[panel.focus].key if update.state and update.state[0] else focus
+                before = update.state and update.state[0]
+                key = panel.choices[panel.focus].key if before and before.items else focus      # while it was empty, only "Back" could have the focus
                 if update.state is None or state[0] is not update.state[0]:
                     self.marked &= {item.mark for item in state[0].items} if state[0] else set()
                 update.state = listing(), frozenset(self.marked), self.now.busy

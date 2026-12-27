@@ -1,7 +1,6 @@
 """The panels about files: how a phone or a computer brings them here, and the switch for the network share."""
 
 from . import network, share
-from .files import words
 
 
 def codes(now, ending):
@@ -42,7 +41,7 @@ class Adding:
 
     def short(self):
         """For the row in the settings."""
-        return f"{words(self.desk.files.room())} free" if not self.desk.files.coming() else "Arriving"
+        return "Arriving" if self.desk.files.coming() else "Add with a phone or a PC" if self.desk.files.room() else "The card is full"
 
     def _dots(self):
         return "." * (1 + int(self.screen.time * 2) % 3)
