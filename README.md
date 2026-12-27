@@ -118,7 +118,7 @@ All sound of all apps comes out of one place, and Pi Home finds it by itself: sp
 
 **Headphones and speakers with Bluetooth** go before all of that. Switch them on, and all sound is there. Switch them off, and it goes on where it was before, a moment later. The first time, they start at 40 percent, because they are close to your ears. Their own buttons and the volume of Pi Home are the same thing.
 
-- Films stay in time with the picture. In games you hear everything a moment late, about a fifth of a second. That is how Bluetooth works, and no setting changes it. For a game that needs quick reactions, use the TV or headphones with a cable.
+- In games you hear everything a moment late, about a fifth of a second. That is how Bluetooth works, and no setting changes it. For a game that needs quick reactions, use the TV or headphones with a cable.
 - Of several headphones, those that came last play.
 - To hear something from the TV while they are on, choose the TV under *Play through*. That counts until you switch them on again.
 - Their microphone is not used. With it, all music would sound like a telephone.

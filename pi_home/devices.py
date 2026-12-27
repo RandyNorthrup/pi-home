@@ -10,7 +10,7 @@ HELP = (
     "Headphones, speakers: hold their button until a light blinks fast.",
     "Then choose it in the list. Its light stays on when it is done.",
 )
-LATE = "Films stay in time. In games you hear everything a moment late: that is how Bluetooth works."
+LATE = "In games you hear everything a moment late: that is how Bluetooth works."
 
 
 class Devices:
