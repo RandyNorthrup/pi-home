@@ -33,6 +33,13 @@ if [[ "${1:-}" == --remove ]]; then
   exit
 fi
 
+# The buttons on a phone work everywhere, also where the display cannot be shown to it.
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' >"$RULE"
+echo uinput >"$LOAD"
+modprobe uinput 2>/dev/null || true
+udevadm control --reload
+udevadm trigger --action=change /dev/uinput 2>/dev/null || true
+
 if [[ ! -e /dev/video11 ]]; then
   echo "  This Raspberry Pi has no encoder for video, so its display can only be seen in front of it."
   exit
@@ -49,12 +56,6 @@ for NAME in "${NAMES[@]}"; do
 done
 systemctl daemon-reload
 systemctl enable --quiet --now "${NAMES[@]/%/.socket}"
-
-echo 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' >"$RULE"
-echo uinput >"$LOAD"
-modprobe uinput 2>/dev/null || true
-udevadm control --reload
-udevadm trigger --action=change /dev/uinput 2>/dev/null || true
 
 # "D" keeps the output on although nothing is plugged in. 720p is what this program and most apps draw.
 if [[ -f "$BOOT/cmdline.txt" ]]; then
