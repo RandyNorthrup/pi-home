@@ -16,7 +16,8 @@ button b { display: block; margin-top: 12px; color: var(--accent); }
 button span { display: block; color: var(--soft); font-size: 15px; }
 main.busy button:not(.on) { opacity: .35; }
 #note { margin-top: 26px; color: var(--soft); }
-footer { display: flex; flex-wrap: wrap; gap: 14px 28px; margin-top: 30px; }
+footer { display: flex; flex-wrap: wrap; gap: 0 28px; margin-top: 24px; }
+footer a { display: inline-flex; align-items: center; min-height: 44px; }
 a { color: var(--accent); }
 [hidden] { display: none !important; }
 
@@ -82,3 +83,33 @@ a { color: var(--accent); }
 #one h2 { margin: 18px 0 2px; font-size: 24px; }
 #one #more { margin-top: 12px; color: var(--text); }
 #one #needs { margin-top: 10px; font-size: 15px; }
+#one #cost { margin-top: 10px; font-size: 15px; }
+#one #cost.bad { color: var(--bad); }
+a.go { text-decoration: none; }
+
+/* the page about the storage */
+:root { --part0: #257de0; --part1: #00a582; --part2: #6a4ce2; --part3: #e8641f; }
+@media (prefers-color-scheme: dark) { :root { --part0: #4a9af0; --part1: #00ae8e; --part2: #9886ef; --part3: #ee7532; } }
+#bar { display: flex; gap: 2px; height: 22px; border-radius: 6px; overflow: hidden; background: var(--key); }
+#bar i { flex: 0 1 0; min-width: 4px; }
+#bar i:nth-child(1), .part0, #parts div:nth-child(1) dt::before { background: var(--part0); }
+#bar i:nth-child(2), .part1, #parts div:nth-child(2) dt::before { background: var(--part1); }
+#bar i:nth-child(3), .part2, #parts div:nth-child(3) dt::before { background: var(--part2); }
+#bar i:nth-child(4), .part3, #parts div:nth-child(4) dt::before { background: var(--part3); }
+#bar i:nth-child(5) { min-width: 0; }
+#card h2:first-child, #waste h2, #app h2, #folder h2, #sure h2 { margin-top: 18px; font-size: 22px; overflow-wrap: anywhere; }
+.net #parts { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 14px 0; }
+#parts dt { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+#parts dt::before { content: ""; width: 12px; height: 12px; border-radius: 4px; background: var(--key); }
+#parts dd { margin-left: 20px; font-weight: 700; text-align: left; }
+.net .dot { flex: none; width: 12px; height: 12px; border-radius: 4px; }
+.net .row > span { flex: none; text-align: right; }
+.net .row input { flex: none; width: 24px; height: 24px; accent-color: var(--accent); }
+.net label.row { margin-top: 8px; cursor: pointer; }
+.net div.row { background: none; border: 2px solid var(--key); }
+.net #waste dl, .net #app dl { grid-template-columns: 1fr auto; }
+#waste dd, #app dd { white-space: nowrap; }
+#missing code { display: block; font: inherit; font-weight: 700; white-space: nowrap; }
+#sure-names { margin: 10px 0; padding-left: 20px; overflow-wrap: anywhere; }
+#more { margin-top: 10px; }
+#folder #delete { position: sticky; bottom: calc(14px + env(safe-area-inset-bottom)); margin-top: 14px; box-shadow: 0 0 0 6px var(--ground); }

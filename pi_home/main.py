@@ -28,6 +28,7 @@ from .server import Page
 from .settings import Settings
 from .share import Share
 from .sound import Sound
+from .storage import Storage
 from .store import Store
 from .upload import PORT as FILES_PORT, Desk
 from .watch import PORT as WATCH_PORT, Watch
@@ -59,6 +60,7 @@ class Home:
         self.store = Store()
         self.store.start()
         self.files, self.share = Files(), Share()
+        self.storage = Storage(self.store, self.files)      # it starts with the first home screen, because it has to know the folders of the apps
         self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
         self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound)     # so does this one
         if self.door is not None:
@@ -112,9 +114,11 @@ class Home:
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
         self.files.prepare(apps)
+        if self.storage.ident is None:
+            self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
-        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, focus=focus, message=message, hidden=self.hidden)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, storage=self.storage)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
@@ -166,9 +170,11 @@ class Home:
             self.settings.change(running=app.id)
             self.button.pressed.clear()
             self.files.playing = self.watch.playing = app.name
+            self.storage.play(app.id)
             return self._play(app)
         finally:
             self.files.playing = self.watch.playing = ""
+            self.storage.rest()
             self.store.rest()
 
     def _play(self, app):

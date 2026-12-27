@@ -616,11 +616,6 @@ def kept(data):
     return [path for path in (Path.home() / name for name in data) if path.exists()]
 
 
-def size_of(paths):
-    """In bytes."""
-    return sum(file.lstat().st_size for path in paths for file in ([path, *path.rglob("*")] if path.is_dir() else [path]))
-
-
 def losses(now, number):
     """What somebody should know before an app goes."""
     if now.mine[number].kind == "own":
@@ -699,8 +694,9 @@ class Store(threading.Thread):
                 self._asked.append(key)
                 self._wake.set()
 
-    def remove(self, number, *, data=False):
-        self._order(number, self._remove, number, data)
+    def remove(self, number, *, data=False, packages=False):
+        """``data``: and what it remembers. ``packages``: and what only this app needs from Raspberry Pi OS."""
+        self._order(number, self._remove, number, data, packages)
 
     def holds(self, number):
         """Whether something is to be done with an app, so that it cannot start right now."""
@@ -896,7 +892,7 @@ class Store(threading.Thread):
         done = f"{offer.name} is {'now version ' + offer.version if mine else 'installed'}."
         self._count(note=done, good=True, changes=self.now.changes + 1, restart=self.now.restart or number == SELF, lacking=0)
 
-    def _remove(self, number, data):
+    def _remove(self, number, data, packages):
         mine = self.now.mine.get(number)
         if mine is None or number == SELF:
             raise Trouble("There is nothing to remove.")
@@ -905,7 +901,7 @@ class Store(threading.Thread):
             if mine.kind != "own" and examine(number, mine.name, mine.folder).kind == "own":
                 raise Trouble(f"Somebody has changed {mine.name} here, and that would be lost. So nothing has been removed yet.")     # next time they are told before
             delete(mine, data=data)
-            if debian.has_helper() and debian.unneeded(apps.find()):
+            if packages and debian.has_helper() and debian.unneeded(apps.find()):
                 self._say(doing=f"Removing what only {mine.name} needed")
                 with alone():
                     debian.clean("packages")    # if this does not work, they are among the things that the settings can clean up

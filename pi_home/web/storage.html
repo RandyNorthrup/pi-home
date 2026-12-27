@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Storage</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body class="net">
+  <header><h1>Storage</h1><p>What takes the room on the card</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="card" hidden>
+      <h2 id="total"></h2>
+      <div id="bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <dl id="parts">
+        <div><dt>Apps</dt><dd></dd></div>
+        <div><dt>Games and files</dt><dd></dd></div>
+        <div><dt>System</dt><dd></dd></div>
+        <div><dt>Can be cleaned</dt><dd></dd></div>
+        <div><dt>Free</dt><dd></dd></div>
+      </dl>
+      <p id="other"></p>
+      <div class="work" hidden><p></p><progress></progress></div>
+      <p class="say" role="status"></p>
+      <button type="button" class="go" id="clean"></button>
+      <p id="tidy" hidden>Everything is tidy. There is nothing to clean up.</p>
+      <h2>The largest first</h2>
+      <div id="things"></div>
+    </section>
+
+    <section id="waste" hidden>
+      <h2>Clean up</h2>
+      <p>Nobody misses any of this. Your files, saves and settings stay.</p>
+      <dl id="wastes"></dl>
+      <p id="missing" class="hint"></p>
+      <button type="button" class="go" id="clean-go"></button>
+      <button type="button" class="plain" data-to="card">Back</button>
+    </section>
+
+    <section id="app" hidden>
+      <h2 id="app-name"></h2>
+      <dl>
+        <dt>The app itself</dt><dd id="app-code"></dd>
+        <dt>What it remembers, such as settings and saves</dt><dd id="app-data"></dd>
+        <dt>Its cache, which comes back by itself</dt><dd id="app-cache"></dd>
+      </dl>
+      <div class="work" hidden><p></p><progress></progress></div>
+      <p class="say" role="status"></p>
+      <button type="button" class="go" id="clear"></button>
+      <button type="button" class="plain" id="uninstall">Uninstall</button>
+      <button type="button" class="plain" data-to="card">Back</button>
+    </section>
+
+    <section id="folder" hidden>
+      <h2 id="folder-name"></h2>
+      <p id="folder-facts"></p>
+      <div class="work" hidden><p></p><progress></progress></div>
+      <p class="say" role="status"></p>
+      <div id="items"></div>
+      <p id="more"></p>
+      <button type="button" class="plain" id="mark-all">Mark all files</button>
+      <button type="button" class="plain" id="whole">Delete this whole folder</button>
+      <button type="button" class="plain" id="up">Back</button>
+      <button type="button" class="go" id="delete" hidden></button>
+    </section>
+
+    <section id="sure" hidden>
+      <h2 id="sure-title"></h2>
+      <ul id="sure-names"></ul>
+      <p id="sure-text"></p>
+      <button type="button" class="go" id="sure-go">Delete</button>
+      <button type="button" class="plain" id="sure-no">Back</button>
+    </section>
+  </main>
+  <footer><a href="/">All apps</a> <a id="store" href="/store" hidden>Pi Store</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/storage.js"></script>
+</body>
+</html>

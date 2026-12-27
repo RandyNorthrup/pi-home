@@ -81,6 +81,10 @@ class Pads:
         elif kind in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
             if getattr(event, "touch", False) or not self._has_mouse():     # with a desktop, a finger comes a second time as a mouse
                 return
+            if kind == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):   # the wheel. The pointer has not moved, so what is below it does not matter
+                self.idle = 0.0
+                self.words.append("up" if event.button == 4 else "down")
+                return
             self.pointer, self.idle, self._moved, self._still = event.pos, 0.0, True, 0.0
             if kind == pygame.MOUSEMOTION:
                 return

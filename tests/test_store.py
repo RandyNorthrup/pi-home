@@ -189,7 +189,7 @@ def test_what_an_app_remembers_goes_only_if_somebody_wants_that(shop, pi):
     (home / ".local" / "share" / "other").mkdir()
     (home / ".local" / "share" / "studio" / "deep" / "visuals").write_bytes(b"x" * 1000)
     (home / ".studio.json").write_text("{}")
-    assert store.size_of(store.kept(pi.now.mine["studio"].data)) >= 1002
+    assert [path.name for path in store.kept(pi.now.mine["studio"].data)] == [".studio.json", "studio"]
     pi.remove("studio", data=True)
     do(pi)
     assert not (home / ".studio.json").exists() and os.listdir(home / ".local" / "share") == ["other"] and pi.now.good
@@ -763,6 +763,11 @@ def test_packages_that_only_this_app_needed_go_with_it(shop, pi, monkeypatch, tm
     assert pi.now.goes["racing"] == (("one",), 5_000_000)
     assert store.farewell(pi.now.goes["racing"]) == "What only this app needs from Raspberry Pi OS goes as well, 5 MB: one." and store.farewell(None) == ""
     assert store.farewell((("a", "b", "c", "d"), 1000)).endswith(": a, b and 2 others.")
-    assert do(pi, ("remove", "racing")).good and asked == ["packages"]
-    do(pi, ("get", "racing"), ("remove", "studio"))
+    assert do(pi, ("remove", "racing")).good and not asked, "nobody has said that they go"
+    do(pi, ("get", "racing"))
+    pi.remove("racing", packages=True)
+    assert do(pi).good and asked == ["packages"]
+    do(pi, ("get", "racing"))
+    pi.remove("studio", packages=True)
+    do(pi)
     assert asked == ["packages"], "the other one needs it still"

@@ -15,6 +15,7 @@ It also looks after the card by itself, but never while an app is on:
   version of a large app with its packages needs that much. And 5 GB are enough for any card.
 """
 
+import base64
 from collections import deque
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -127,6 +128,11 @@ class Now:
 def limit(total):
     """Bytes that should be free on a card of this size."""
     return max(LEAST, min(MOST, int(total * SHARE)))
+
+
+def _mark(path, size):
+    """Eight letters and digits, so that a phone can send many of them at once."""
+    return base64.urlsafe_b64encode(hashlib.blake2b(f"{path}\0{size}".encode("utf-8", "surrogatepass"), digest_size=6).digest()).decode()
 
 
 def many(count, word="file"):
@@ -506,7 +512,7 @@ class Storage(threading.Thread):
                             size, files = weight(entry.stat(follow_symlinks=False)), 1
                         except OSError:
                             continue
-                    yield Item(name, size, files, entry.is_dir(follow_symlinks=False), hashlib.blake2b(f"{full}\0{size}".encode("utf-8", "surrogatepass"), digest_size=6).hexdigest())
+                    yield Item(name, size, files, entry.is_dir(follow_symlinks=False), _mark(full, size))
 
     def _open(self, path):
         size = count = 0

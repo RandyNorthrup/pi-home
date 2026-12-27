@@ -17,6 +17,9 @@ from pi_home import apps, bluetooth, network, seal, server
 from pi_home.bluetooth import Device
 from pi_home.nm import Place
 from pi_home.server import Page
+from pi_home.storage import Item, Listing, Storage, Thing
+from test_storage import folder_of_people, put, Shop
+from test_storing import Fake, GB, MB, WASTE
 
 OWN = {"Host": "192.168.4.1", "X-Pi-Home": "1"}
 
@@ -346,7 +349,9 @@ def shop(page, tmp_path):
     (tmp_path / "home" / ".arcade").write_bytes(b"x" * 50)
     page.store = SimpleNamespace(
         now=store.Now(offers, mine, ("arcade", "pi-home"), last="It went well."), asked=asked, holds=lambda number: number in page.store.now.waiting,
-        look=lambda now: asked.append(("look", now)), get=lambda *numbers: asked.append(("get", *numbers)), remove=lambda number, data: asked.append(("remove", number, data)))
+        look=lambda now: asked.append(("look", now)), get=lambda *numbers: asked.append(("get", *numbers)), remove=lambda number, data, packages: asked.append(("remove", number, data, packages)),
+        weigh=lambda number, going=False: asked.append(("weigh", number, going)))
+    page.storage = Fake(Thing("app", "arcade", "Arcade", 90, data=40, cache=10))
     page.door = seal.Door()
     store.CACHE.mkdir()
     store.cover_file(offers[1]).write_bytes(b"picture")
@@ -368,11 +373,25 @@ def test_the_store_on_a_phone(page, shop):
     shop.do("remove", id="arcade", data=True)
     shop.do("remove", id="studio")
     shop.do("check")
-    assert shop.asked == [("look", False), ("get", *shop.asked[1][1:]), ("remove", "arcade", True), ("remove", "studio", False), ("look", True)]
+    assert shop.asked == [("look", False), ("get", *shop.asked[1][1:]), ("remove", "arcade", True, False), ("remove", "studio", False, False), ("look", True)]
     assert shop.asked[1][-1] == "pi-home" and set(shop.asked[1]) == {"get", "new", "arcade", "pi-home"}
     assert page.ask("GET", "/store/new.jpg")[1] == b"picture"
     for path in "/store/arcade.jpg", "/store/none.jpg", "/store/..%2f..%2fx.jpg", "/store/../x.jpg":
         assert page.ask("GET", path)[0] == 404
+
+
+def test_the_store_on_a_phone_tells_how_much_room_it_takes(page, shop):
+    from pi_home import store
+    page.store.now = replace(page.store.now, costs={"new": store.Cost(24 * MB, 60 * MB, 90 * MB), "arcade": store.Cost(3 * MB, 1 * MB, 20 * MB, lacking=230 * MB, update=True)}, lacking=230 * MB, goes={"arcade": (("kodi", "libkodi"), 80 * MB)})
+    state = shop.do("shop", id="new")["value"]
+    found = {app["id"]: app for app in state["apps"]}
+    assert "24 MB" in found["new"]["cost"] and "60 MB" in found["new"]["cost"] and not found["new"]["lacking"]
+    assert "230 MB" in found["arcade"]["cost"] and found["arcade"]["lacking"] == state["lacking"] == 230 * MB and "cost" not in found["studio"]
+    assert "80 MB: kodi and libkodi" in found["arcade"]["goes"] and not found["studio"]["goes"]
+    shop.do("shop", id="arcade", going=True)
+    shop.do("shop", id=["arcade"], going=True)
+    shop.do("remove", id="arcade", packages=True)
+    assert [asked for asked in shop.asked if asked[0] != "look"] == [("weigh", "new", False), ("weigh", "arcade", True), ("remove", "arcade", False, True)], "packages only go when somebody has read that they do"
 
 
 @pytest.mark.parametrize("what, words", [
@@ -396,3 +415,94 @@ def test_an_app_that_is_being_updated_does_not_start(page, shop):
 
 def test_a_phone_in_the_hotspot_is_told_so(able):
     assert able._state("192.168.4.17")["here"] == "hotspot" and able._state("192.168.1.17")["here"] == "network"
+
+
+# -- the storage ----------------------------------------------------------------------------------
+@pytest.fixture()
+def tidy(page):
+    """A page of somebody who knows the code, where there is only the storage."""
+    listing = Listing("Games", (Item("Old", 9 * MB, 7, True, "AAAAAAAA"), Item("big.nes", 5 * MB, 1, False, "BBBBBB-_")), 14 * MB, 5)
+    page.storage, page.door = Fake(
+        Thing("app", "arcade", "Arcade", 90 * MB, code=74 * MB, data=16 * MB, cache=44 * MB), Thing("folder", "Games", "Games", 14 * MB, 8), waste=WASTE, listings={"Games": listing}), seal.Door()
+    page.door.show()
+    phone = Phone(page)
+    phone.enter(page.door.code)
+    phone.asked = page.storage.asked
+    return phone
+
+
+def test_the_storage_on_a_phone(page, tidy):
+    state = json.loads(page.ask("GET", "/api/apps")[1])
+    assert state["storage"] and not state["store"] and not state["room"]
+    state = tidy.do("storage")["value"]
+    assert (state["total"], state["free"], state["folder"]) == (117 * GB, 95 * GB, None) and sum(state["parts"]) == 117 * GB
+    assert state["things"][0] == {"kind": "app", "id": "arcade", "name": "Arcade", "size": 134 * MB, "files": 0, "code": 74 * MB, "data": 16 * MB, "cache": 44 * MB}
+    assert [waste["can"] for waste in state["waste"]] == [False, True, False] and state["spare"] == 44 * MB and "install.sh" in state["missing"], "what needs the installer is there, but not promised"
+    tidy.do("clean")
+    tidy.do("clear", id="arcade")
+    assert [asked for asked in tidy.asked if asked[0] != "seen"] == [("clean",), ("clear", "arcade")]
+    page.storage.change(line="Only 900 MB free")
+    assert json.loads(page.ask("GET", "/api/apps")[1])["room"] == "Only 900 MB free"
+
+
+def test_a_folder_on_a_phone(tidy):
+    folder = tidy.do("storage", path="Games")["value"]["folder"]
+    assert [item["label"] for item in folder["items"]] == ["Old", "big.nes"] and folder["more"] == 3
+    assert ("open", "Games") not in tidy.asked, "it is known already"
+    tidy.do("storage", path="Games", new=True)
+    tidy.do("storage", path="Movies")
+    tidy.do("erase", path="Games", marks="AAAAAAAABBBBBB-_")
+    assert [asked for asked in tidy.asked if asked[0] in ("open", "erase")] == [("open", "Games"), ("open", "Movies"), ("erase", "Games", ["AAAAAAAA", "BBBBBB-_"])]
+    everything = "".join(f"{number:08}" for number in range(200))
+    tidy.do("erase", path="Games/" + "x" * 90, marks=everything)
+    assert [len(asked[2]) for asked in tidy.asked if asked[0] == "erase"] == [2, 200], "everything that is in a list fits into one message"
+
+
+@pytest.mark.parametrize("what, words", [
+    ("clear", {}), ("clear", {"id": "none"}), ("clear", {"id": ["arcade"]}), ("clear", {"id": "Games"}), ("erase", {}), ("erase", {"path": "Games"}), ("erase", {"path": "Games", "marks": ""}), ("erase", {"path": "Games", "marks": "AAAA"}),
+    ("erase", {"path": "Games", "marks": ["AAAAAAAA"]}), ("erase", {"path": 5, "marks": "AAAAAAAA"}), ("erase", {"path": "Games", "marks": "../../.."}), ("erase", {"path": "x" * 1000, "marks": "AAAAAAAA"}), ("remove", {"id": "arcade"}), ("get", {"ids": ["arcade"]}),
+])
+def test_what_the_storage_refuses(tidy, what, words):
+    assert "error" in tidy.do(what, **words) and not tidy.asked
+
+
+def test_the_storage_needs_the_code(page, tidy):
+    stranger = Phone(page)
+    for what in "storage", "clean", "clear", "erase":
+        assert stranger.do(what, id="arcade", path="Games", marks="AAAAAAAA") == 403
+        assert page.ask("POST", "/api/do", {"do": what, "with": {"id": "arcade"}})[0] == 403
+        assert page.ask("POST", f"/api/{what}", {"id": "arcade"})[0] == 400
+    assert not tidy.asked
+
+
+def test_a_phone_deletes_real_files_and_nothing_else(page, tidy, tmp_path):
+    home = tmp_path / "home"
+    files = home / "Files" / "Games"
+    for name in "big.nes", "small.nes", "Many/one.nes":
+        put(files / name)
+    save = put(home / ".config" / "arcade" / "save")
+    page.storage = pi = Storage(Shop(tmp_path), folder_of_people())
+    pi.begin()
+
+    def work():
+        while pi._orders:
+            pi.step()
+    tidy.do("storage", path="Games")
+    work()
+    folder = tidy.do("storage", path="Games")["value"]["folder"]
+    marks = {item["name"]: item["mark"] for item in folder["items"]}
+    for path in "..", "Games/..", "../.config", "/", "":
+        tidy.do("erase", path=path, marks=marks["big.nes"])
+        work()
+        assert not pi.now.good and pi.now.note
+    assert (files / "big.nes").exists() and save.exists()
+    (files / "small.nes").write_bytes(b"another one that has come in the meantime")
+    tidy.do("erase", path="Games", marks=marks["big.nes"] + marks["small.nes"])
+    work()
+    assert not (files / "big.nes").exists() and (files / "small.nes").exists() and (files / "Many" / "one.nes").exists(), "only what somebody has seen"
+
+
+def test_without_the_storage_there_is_no_page_for_it(page, shop):
+    page.storage = None
+    assert json.loads(page.ask("GET", "/api/apps")[1])["storage"] is False and "error" in shop.do("clean")
+    assert {app["id"]: app for app in shop.do("shop")["value"]["apps"]}["arcade"]["data"] == 0

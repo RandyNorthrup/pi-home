@@ -25,7 +25,7 @@ def between(asked, start, end):
     return [one for one in asked if start < one["at"] <= end]
 
 
-@pytest.mark.parametrize("page", ["index", "network", "store", "files"])
+@pytest.mark.parametrize("page", ["index", "network", "store", "storage", "files"])
 def test_a_page_that_nobody_sees_asks_for_nothing(page):
     asked, _ = visit(page)
     assert len(between(asked, 0.1, 10)) >= 2, "it looks again and again while somebody sees it"
@@ -84,6 +84,16 @@ def test_a_controller_at_the_phone_is_one_at_the_display():
     before = [one["with"] for one in asked if one.get("what") == "hold" and one["with"].get("sticks")]
     assert before[-1]["sticks"] == {"left": [0.5, 0]} and any(one["down"] == ["a"] for one in before)
     assert last["down"] == [] and last["sticks"] == {}, "once it is gone, nobody runs on"
+
+
+def test_the_page_about_the_storage_asks_before_it_deletes():
+    asked, said = visit("storage")
+    assert said[:3] == ["Games,The system,Arcade", "Clean up: 1.0 GB can go", False]
+    assert said[3:6] == [False, 0, "One moment \N{HORIZONTAL ELLIPSIS}"] and said[6:9] == [2, "14 MB, the largest first", True], "nothing of the folder before is there while it looks"
+    assert said[9:11] == [False, "Delete 1 file, frees 5 MB"]
+    assert said[11:] == [False, "big.nes", "This frees 5 MB. It cannot be undone.", False], "nothing has gone before the answer"
+    done = [(one["what"], one["with"]) for one in asked if one.get("what") in ("erase", "clear", "clean")]
+    assert done == [("erase", {"path": "Games", "marks": "BBBBBBBB"}), ("clear", {"id": "arcade"}), ("clean", {})]
 
 
 def test_the_search_for_devices_ends_with_the_page():

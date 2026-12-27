@@ -31,6 +31,7 @@ function part(id = "") {
   const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false };
   its.replaceChildren = (...children) => { its.children = children; };
   its.append = (...children) => { its.children.push(...children); };
+  its.prepend = (...children) => { its.children.unshift(...children); };
   its.querySelector = () => part();
   its.querySelectorAll = () => [];
   const classes = new Set();
@@ -63,7 +64,7 @@ const text = (bytes) => Buffer.from(bytes).toString("base64");
 async function fetch(address, options = {}) {
   const asked = { at: Math.round((now - 1e12) / 100) / 10, address };
   pi.asked.push(asked);
-  if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false });
+  if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false, storage: true, room: "" });
   if (address === "/api/hello") return answer({ key: text(shared), shown: false, on: true, app: "", hands: true, controllers: pi.controllers });
   if (address.startsWith("/live.mp4")) return film(asked, options.signal);
   if (address !== "/api/do") return answer({});
@@ -103,12 +104,41 @@ world.self = world;
 /* ---------- what somebody does ---------- */
 const DEVICE = { id: "AA", name: "Pad", kind: "Controller", paired: false, connected: false, battery: null };
 const calm = { busy: "", note: "", good: true, question: "", typing: "", devices: [DEVICE] };
+const FOLDER = { path: "Games", looking: false, gone: false, size: 14e6, more: 0, items: [
+  { name: "Old", label: "Old", size: 9e6, files: 7, folder: true, mark: "AAAAAAAA" }, { name: "big.nes", label: "big.nes", size: 5e6, files: 1, folder: false, mark: "BBBBBBBB" }] };
 const click = async (id) => { parts[id].onclick(); await settle(); };
 const scenes = {
   async index() { await pass(10); await see(false); await pass(600); await see(true); },
   async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async store() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async files() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async storage() {
+    await pass(10);
+    await see(false);
+    await pass(600);
+    await see(true);
+    await pass(10);
+    const rows = parts.things.children;
+    said.push(rows.map((row) => row.children[1].textContent).join(), parts.clean.textContent, parts.clean.hidden);
+    await rows[0].onclick();                    // the folder with games
+    await settle();
+    said.push(parts.folder.hidden, parts.items.children.length, parts["folder-facts"].textContent);
+    pi.state = { ...pi.state, folder: FOLDER };
+    await pass(2);
+    said.push(parts.items.children.length, parts["folder-facts"].textContent, parts.delete.hidden);
+    const tick = parts.items.children[1].children[0];
+    tick.checked = true;
+    await tick.onchange();
+    said.push(parts.delete.hidden, parts.delete.textContent);
+    await click("delete");
+    said.push(parts.sure.hidden, parts["sure-names"].children.map((one) => one.textContent).join(), parts["sure-text"].textContent, pi.asked.some((asked) => asked.what === "erase"));
+    await click("sure-go");
+    await click("up");
+    await parts.things.children[2].onclick();   // the app
+    await settle();
+    await click("clear");
+    await click("clean-go");
+  },
   async watch() {
     const key = async (what, name) => { everywhere[what]({ key: name, code: name, target: { closest: () => null }, preventDefault() {} }); await settle(); };
     parts.screen.buffered = { length: 1, start: () => 0, end: () => (now - 1e12) / 1000 };
@@ -178,9 +208,15 @@ const scenes = {
 };
 const said = [];
 pi.state = {
-  bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, apps: [] },
+  bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, lacking: 0, apps: [] },
+  storage: { total: 117e9, free: 95e9, parts: [1e9, 17e9, 3e9, 1e9, 95e9], known: true, busy: "", note: "", good: true, other: [], spare: 1e9, missing: "", shop: true, folder: null, waste: [{ words: "Old logs", size: 1e9, can: true }],
+    things: [{ kind: "folder", id: "Games", name: "Games", size: 17e9, files: 8, code: 0, data: 0, cache: 0 }, { kind: "app", id: "arcade", name: "Arcade", size: 1e9, files: 0, code: 7e8, data: 2e8, cache: 1e8 }] },
   network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
 }[page];
+if (page === "storage") {
+  parts.bar.children = [0, 1, 2, 3, 4].map(() => part());
+  parts.parts.querySelectorAll = () => parts.bar.children;
+}
 (async () => {
   for (const [, script] of html.matchAll(/<script src="\/(\w+\.js)">/g)) {
     vm.runInContext(fs.readFileSync(path.join(web, script), "utf8"), world, { filename: script });

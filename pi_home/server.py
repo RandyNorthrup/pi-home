@@ -1,8 +1,8 @@
 """The page for phones: the same row of apps, to start one of them.
 
-Whoever is in the Wi-Fi of the Raspberry Pi may choose. Three more pages change the
-network, pair controllers and get apps from the Pi Store, for people who can read the
-code on the TV (see seal.py). Everything else, such as turning it off, is only possible
+Whoever is in the Wi-Fi of the Raspberry Pi may choose. Four more pages change the
+network, pair controllers, get apps from the Pi Store and make room on the card, for
+people who can read the code on the TV (see seal.py). Everything else, such as turning it off, is only possible
 at the Raspberry Pi itself. While an app is on, these pages are gone and the app has
 the address for its own.
 """
@@ -24,7 +24,8 @@ from .connect import wrong_password
 from .devices import WHAT
 from .screen import cover
 from .settings import OPTIONS
-from .store import SELF, cover_file, kept, losses, places, size_of
+from .storing import about, missing
+from .store import SELF, cover_file, farewell, kept, losses, places
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/network": (WEB / "network.html", "text/html; charset=utf-8"), "/network.js": (WEB / "network.js", "text/javascript; charset=utf-8"),
     "/bluetooth": (WEB / "bluetooth.html", "text/html; charset=utf-8"), "/bluetooth.js": (WEB / "bluetooth.js", "text/javascript; charset=utf-8"),
     "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
+    "/storage": (WEB / "storage.html", "text/html; charset=utf-8"), "/storage.js": (WEB / "storage.js", "text/javascript; charset=utf-8"),
     "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -47,7 +49,8 @@ PROBES = {
 APPLE = {"/hotspot-detect.html", "/library/test/success.html"}
 SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
 OWN = re.compile(r"localhost|[\w-]+\.local|raspberrypi|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
-LARGEST = 2000
+LARGEST = 3000          # bytes of a question. The marks of all files that the page about the storage shows have to go into one
+MARKS = re.compile(r"([\w-]{8}){1,200}", re.ASCII)
 NEAR = "devices", "pair", "connect", "disconnect", "unpair", "answer", "cancel"     # what the page about Bluetooth asks for
 MOST = 40               # Wi-Fis or devices in a list
 RETRY = 3.0             # seconds until the port is tried again
@@ -93,7 +96,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display()})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "room": page.storage.now.line if page.storage is not None else ""})
         elif path == "/files" and page.desk is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
         elif path == "/watch" and page.watch is not None:
@@ -144,7 +147,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
         self.json({"key": door.public, "shown": door.visible, "free": door.free(self.client_address[0]), **more})
 
     def change(self, page, data):
-        """What the pages about the network, Bluetooth and the store ask for."""
+        """What the pages about the network, Bluetooth, the store and the storage ask for."""
         if not page.has_door:
             self.json({"error": "That is not possible here"}, 404)
         elif self.path == "/api/code":
@@ -186,10 +189,10 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None):
+    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None, storage=None):
         self.apps, self.want, self.starting = apps, want, ""
         self.net, self.radio, self.door, self.store = net or network.Plain(), radio or Plain(), door, store     # radio: Bluetooth
-        self.desk, self.watch = desk, watch     # the pages for files and for the display, which have servers of their own
+        self.desk, self.watch, self.storage = desk, watch, storage      # the pages for files and for the display have servers of their own
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -241,13 +244,19 @@ class Page:
         return self.door is not None and self.store is not None
 
     @property
+    def can_clean(self):
+        return self.door is not None and self.storage is not None
+
+    @property
     def has_door(self):
-        return self.can_change or self.can_pair or self.can_shop
+        return self.can_change or self.can_pair or self.can_shop or self.can_clean
 
     def do(self, what, words, client):
         """{"value"} or {"error"}."""
         if what in ("shop", "check", "get", "remove"):
             return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
+        if what in ("storage", "clean", "clear", "erase"):
+            return self._storage(what, words) if self.can_clean else {"error": "That is not possible here."}
         if what in NEAR:
             return self._near(what, words) if self.can_pair else {"error": "There is no Bluetooth at the moment."}
         return self._network(what, words, client) if self.can_change else {"error": "That is not possible here."}
@@ -257,16 +266,19 @@ class Page:
         if what == "get" and isinstance(numbers, list) and numbers and all(isinstance(one, str) and now.offer(one) for one in numbers):
             self.store.get(*sorted(set(numbers), key=lambda one: one == SELF))  # itself last, because it starts again afterwards
         elif what == "remove" and isinstance(number, str) and number in now.mine and number != SELF:
-            self.store.remove(number, data=words.get("data") is True)
+            self.store.remove(number, data=words.get("data") is True, packages=words.get("packages") is True)
         elif what in ("shop", "check"):
             self.store.look(now=what == "check")
+            if isinstance(number, str) and number in now.mine and words.get("going") is True:
+                self.store.weigh(number, going=True)
+            elif isinstance(number, str) and now.offer(number):
+                self.store.weigh(number)
         else:
             return {"error": "That is not possible."}
         now = self.store.now
-        return {"value": {"doing": now.doing, "share": now.share, "last": now.last, "good": now.good, "looking": now.looking, "apps": self._shelf(now)}}
+        return {"value": {"doing": now.doing, "share": now.share, "last": now.last, "good": now.good, "looking": now.looking, "lacking": now.lacking, "apps": self._shelf(now)}}
 
-    @staticmethod
-    def _shelf(now):
+    def _shelf(self, now):
         """Everything in the store, and what is here without being there."""
         offers = {offer.id: offer for offer in now.offers}
         found = []
@@ -274,11 +286,43 @@ class Page:
             offer, mine = offers.get(number), now.mine.get(number)
             state = "busy" if number in now.waiting else "get" if mine is None else "update" if number in now.updates else "own" if mine.kind == "own" else "installed"
             facts = {"about": offer.about, "more": offer.more, "needs": offer.needs, "size": offer.size, "version": offer.version} if offer else {}
+            if number in now.costs and state in ("get", "update"):
+                cost = now.costs[number]
+                facts.update(cost=cost.shortage(offer.name) if cost.lacking else cost.words(), lacking=cost.lacking)
             if mine is not None:
-                things = kept(mine.data)
-                facts.update(here=mine.version or (offer.version if offer and offer.commit == mine.commit else ""), data=size_of(things), places=places(things), losses=losses(now, number))
+                thing = self.storage.now.thing("app", number) if self.storage is not None else None       # what is not known yet comes later
+                facts.update(here=mine.version or (offer.version if offer and offer.commit == mine.commit else ""), data=thing.data + thing.cache if thing else 0, places=places(kept(mine.data)), losses=losses(now, number), goes=farewell(now.goes.get(number)))
             found.append({"id": number, "name": (offer or mine).name, "offered": offer is not None, "mine": mine is not None, "home": number == SELF, "state": state, **facts})
         return found
+
+    def _storage(self, what, words):
+        """What takes the room, and one folder if the page shows one."""
+        path, number, marks = words.get("path"), words.get("id"), words.get("marks")
+        path = path if isinstance(path, str) and len(path) < 1000 else None
+        if what == "clean":
+            self.storage.clean()
+        elif what == "clear" and isinstance(number, str) and self.storage.now.thing("app", number):
+            self.storage.clear(number)
+        elif what == "erase" and path is not None and isinstance(marks, str) and MARKS.fullmatch(marks):
+            self.storage.erase(path, [marks[at:at + 8] for at in range(0, len(marks), 8)])
+        elif what != "storage":
+            return {"error": "That is not possible."}
+        if words.get("new") is True:
+            self.storage.forget_note()
+        self.storage.look()
+        self.storage.seen()
+        if path is not None and (words.get("new") is True or path not in self.storage.now.listings):
+            self.storage.open(path)
+        now = self.storage.now
+        listing = now.listings.get(path) if path is not None else None
+        return {"value": {
+            "total": now.total, "free": now.free, "parts": now.parts, "known": now.known, "busy": now.busy, "note": now.note, "good": now.good, "other": now.other,
+            "spare": now.spare, "missing": missing(now), "waste": [{"words": about(waste), "size": waste.size, "can": now.helper or not waste.root} for waste in now.waste],
+            "things": [{"kind": thing.kind, "id": thing.id, "name": thing.name, "size": thing.size + thing.cache, "files": thing.files, "code": thing.code, "data": thing.data, "cache": thing.cache} for thing in now.things],
+            "shop": self.can_shop,
+            "folder": {"path": path, "looking": listing.looking, "gone": listing.gone, "size": listing.size, "more": listing.count - len(listing.items),
+                       "items": [{"name": item.name, "label": item.label, "size": item.size, "files": item.files, "folder": item.folder, "mark": item.mark} for item in listing.items]} if listing is not None else None,
+        }}
 
     def offered(self, number):
         """The picture of an app in the store."""

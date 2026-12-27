@@ -146,6 +146,33 @@ def eye(pen):
     pen.ellipse((51, 51, 77, 77), fill=255)
 
 
+def card(pen):
+    """The SD card, for the storage."""
+    pen.rounded_rectangle((26, 12, 102, 116), 10, fill=255)
+    pen.polygon([(80, 8), (106, 8), (106, 34)], fill=0)
+    for x in (38, 54, 70):
+        pen.rounded_rectangle((x, 24, x + 9, 48), 3, fill=0)
+
+
+def check(pen):
+    pen.line([(24, 66), (52, 94), (104, 36)], width=17, fill=255, joint="curve")
+    for x, y in ((24, 66), (104, 36)):
+        pen.ellipse((x - 8, y - 8, x + 8, y + 8), fill=255)
+
+
+def folder(pen):
+    pen.rounded_rectangle((12, 24, 62, 60), 9, fill=255)
+    pen.rounded_rectangle((12, 36, 116, 106), 9, fill=255)
+
+
+def up(pen):
+    pen.polygon([(18, 78), (30, 90), (64, 56), (98, 90), (110, 78), (64, 32)], fill=255)
+
+
+def down(pen):
+    pen.polygon([(18, 50), (30, 38), (64, 72), (98, 38), (110, 50), (64, 96)], fill=255)
+
+
 class Large:
     """Draws at a larger scale. All shapes are given for a square of 128."""
 
@@ -164,7 +191,7 @@ class Large:
 
 
 def main():
-    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye, speaker, wave(24), wave(44))
+    icons = (phone, gear, power, pad, bag, back, dot, arc(34), arc(60), arc(86), cut, slash, bluetooth, link, cable, keyboard, mouse, sound, computer, eye, speaker, wave(24), wave(44), card, check, folder, up, down)
     sheet = Image.new("L", (SIZE * len(icons), SIZE))
     for number, icon in enumerate(icons):
         image = Image.new("L", (SIZE * FINE, SIZE * FINE))

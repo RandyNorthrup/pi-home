@@ -26,6 +26,7 @@
     <section id="shelf" hidden>
       <div class="work" hidden><p></p><progress max="1"></progress></div>
       <p class="say" role="status"></p>
+      <a class="go" id="shelf-room" href="/storage" hidden>Make room</a>
       <button type="button" class="go" id="all" hidden>Update everything</button>
       <div id="offers"></div>
       <h2>Installed</h2>
@@ -39,8 +40,10 @@
       <p id="facts"></p>
       <p id="more"></p>
       <p id="needs"></p>
+      <p id="cost"></p>
       <div class="work" hidden><p></p><progress max="1"></progress></div>
       <p class="say" role="status"></p>
+      <a class="go" id="room" href="/storage" hidden>Make room</a>
       <button type="button" class="go" id="get"></button>
       <button type="button" class="plain" id="remove">Uninstall</button>
       <button type="button" class="plain" id="back">Back</button>
@@ -49,12 +52,13 @@
     <section id="sure" hidden>
       <h2 id="sure-title"></h2>
       <p id="sure-text"></p>
+      <p id="sure-goes"></p>
       <label class="check" id="data-label"><input type="checkbox" id="data"> <span id="data-text"></span></label>
       <button type="button" class="go" id="sure-go">Uninstall</button>
       <button type="button" class="plain" id="sure-no">Back</button>
     </section>
   </main>
-  <footer><a href="/">All apps</a></footer>
+  <footer><a href="/">All apps</a> <a href="/storage">Storage</a></footer>
   <script src="/nacl.js"></script>
   <script src="/door.js"></script>
   <script src="/store.js"></script>
