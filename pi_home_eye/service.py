@@ -29,6 +29,10 @@ BEHIND = 0.4                # seconds of video that wait for somebody: then the 
 LOST = 1.5                  # seconds of video that wait for somebody: they go, and it goes on with the newest picture
 CALM = 8.0                  # seconds without trouble until the video gets better again
 PATIENCE = 10.0             # seconds without anybody until the program ends
+MOMENT = 0.5                # seconds for which the size of the display counts. It hardly ever changes
+AGAIN = 0.25                # seconds until a picture is drawn once more although its buffer has the same number: some programs draw into one buffer all the time
+TURNS = 3                   # after every how many pictures of the video one in between is looked at
+HANDED_IN = 0.004           # seconds after which an app has handed in its next picture, unless it is a slow one
 BUFFERS = 4
 MOST = 8                    # people at the same time
 
@@ -114,14 +118,17 @@ class Service:
         self.encoder = encoder(*kind.size, self.painter.targets, rate=kind.rate, bitrate=kind.best)
         self.film, self.quality, self.viewers = Film(*kind.size), Quality(kind.best), []
         self._shown, self._last, self._crtc, self._goal = None, None, 0, 0     # what the last picture was made of, and in which buffer it is
+        self._size, self._hertz, self._step, self._until = None, 0.0, 1, 0.0   # of the display, every how many of its pictures one is wanted, and until when that counts
+        self._drawn, self._busy = 0.0, 0.0      # when the last picture was drawn, and until when each one is drawn although the numbers of the buffers are the same
+        self._same, self._turn = False, 0       # whether they are the same now, and how many pictures ago somebody looked in between
 
     def run(self):
         """Until nobody has looked for a while."""
         alone = time.monotonic()
         while time.monotonic() - alone < PATIENCE:
             when, length = self._wait()
-            self._deliver(length)
             self._picture(when)
+            self._glance(when)
             self._serve(when, length)
             if self.viewers:
                 alone = time.monotonic()
@@ -134,14 +141,19 @@ class Service:
                 _, self._crtc = self.display.layers()
             if not self._crtc:
                 raise OSError
-            hertz = self.display.size(self._crtc)[2]
-            step = max(1, round(hertz / self.kind.rate))
-            shown = self.display.count(self._crtc)
-            self._goal = self._goal + step if -step <= shown - self._goal - step <= 1 else shown + 1     # one too late is no reason to lose the rhythm
-            when, _ = self.display.wait(self._crtc, self._goal)
-            return when, step / hertz
+            if time.monotonic() > self._until:
+                *self._size, self._hertz = self.display.size(self._crtc)
+                self._step, self._until = max(1, round(self._hertz / self.kind.rate)), time.monotonic() + MOMENT
+            if not self._goal:
+                self._goal = self.display.count(self._crtc) + 1 - self._step
+            self._goal += self._step
+            when, shown = self.display.wait(self._crtc, self._goal)
+            if shown > self._goal + 1:          # one too late is no reason to lose the rhythm
+                self._goal = shown
+            return when, self._step / self._hertz
         except OSError:                     # nobody has the display: one app has ended, and the next has not begun
             self._crtc = self._goal = 0
+            self._same, self._until = False, 0.0
             time.sleep(1 / self.kind.rate)
             return time.monotonic(), 1 / self.kind.rate
 
@@ -151,12 +163,15 @@ class Service:
         if not free or not self.viewers:
             return
         try:
-            layers, self._crtc = self.display.layers()
-            size = self.display.size(self._crtc)[:2] if self._crtc else self.kind.size
+            before, (layers, self._crtc) = self._crtc, self.display.layers()
+            if self._crtc != before:
+                self._goal, self._until = 0, 0.0
+            size = tuple(self._size if self._crtc == before else self.display.size(self._crtc)[:2]) if self._crtc else self.kind.size
         except OSError:
             layers, size = [], self.kind.size
-        if (layers, size) == self._shown and self._last in self.encoder.free:
-            self.encoder.put(self._last, when)      # nothing has changed. That costs next to nothing
+        self._same = (layers, size) == self._shown
+        if self._same and when > self._busy and when - self._drawn < AGAIN and self._last in self.encoder.free:
+            self.encoder.put(self._last, when)      # nothing has changed, as far as anybody can tell. That costs next to nothing
             return
         pictures = []
         try:
@@ -172,8 +187,25 @@ class Service:
             for _, picture in pictures:
                 for fd in picture.fds:
                     os.close(fd)
-        self._shown, self._last = (layers, size), free[0]
+        self._shown, self._last, self._drawn = (layers, size), free[0], when
         self.encoder.put(free[0], when)
+
+    def _glance(self, when):
+        """Look at a picture that does not get into the video. An app with two buffers shows one, then the other, and
+        whoever only looks at every second picture always sees the same number. So this looks at one in between, and twice:
+        the number changes as soon as the app hands in its next picture, which it does shortly after the last one is shown."""
+        self._turn = (self._turn + 1) % TURNS
+        if self._same and self._crtc and self.viewers and self._step > 1 and not self._turn:
+            shown = sorted(layer.fb for layer in self._shown[0])
+            try:
+                self.display.wait(self._crtc, self._goal + 1)
+                if self.display.numbers() == shown:
+                    time.sleep(HANDED_IN)
+                    if self.display.numbers() == shown:
+                        return
+                self._busy = when + AGAIN
+            except OSError:                 # the app has just ended
+                log.debug("nothing to look at")
 
     # -- people ---------------------------------------------------------------------------
     def _serve(self, when, length):
@@ -213,7 +245,10 @@ class Service:
         if len(self.viewers) >= MOST:
             line.close()
             return
+        if not self.viewers:
+            self.film.pause()
         self.viewers.append(Viewer(line))
+        self._shown, self._same = None, False       # the display may have shown a lot since somebody has looked
         self.encoder.begin_again()
         log.info("%d looking", len(self.viewers))
 

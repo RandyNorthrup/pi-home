@@ -104,17 +104,27 @@ class Screen:
     def layers(self):
         return list(self.shows), 9 if self.shows else 0
 
+    def numbers(self):
+        return [layer.fb for layer in self.shows]
+
     def size(self, crtc):
+        self._must_exist(crtc)
         return 1280, 720, 60.0
+
+    def _must_exist(self, crtc):
+        if crtc != 9:
+            raise ValueError(f"{crtc} is not in list")      # as the real one says it
 
     def picture(self, fb):
         self.asked += 1
         return Picture(1280, 720, 0, (), (), (), 0)
 
     def count(self, crtc):
+        self._must_exist(crtc)
         return int(time.monotonic() * 60)
 
     def wait(self, crtc, count):
+        self._must_exist(crtc)
         time.sleep(max(0, count / 60 - time.monotonic()))
         return count / 60, count
 
@@ -198,6 +208,12 @@ def whole(data):
     return data[:at]
 
 
+def first_piece(film):
+    start = film[film.index(b"moof") - 4:]
+    size = struct.unpack(">I", start[:4])[0]
+    return start[:size + struct.unpack(">I", start[size:size + 4])[0]]
+
+
 def test_everybody_gets_a_video_from_its_beginning(running):
     with running.join() as first:
         data = read(first, 0.5)
@@ -208,10 +224,7 @@ def test_everybody_gets_a_video_from_its_beginning(running):
         assert json.loads(facts) == {"codecs": codecs(), "width": 1280, "height": 720}
         kinds = [kind for kind, _ in boxes(whole(film))]
         assert kinds[:4] == ["ftyp", "moov", "moof", "mdat"] and kinds.count("moof") >= least
-        start = whole(film)[whole(film).index(b"moof") - 4:]
-        size = [struct.unpack(">I", start[:4])[0]]
-        size.append(struct.unpack(">I", start[size[0]:size[0] + 4])[0])
-        assert times(start[:sum(size)])[2], "and the first picture is one that a player can begin with"
+        assert times(first_piece(film))[2], "and the first picture is one that a player can begin with"
     assert running.encoder.again >= 2
 
 
@@ -240,11 +253,64 @@ def test_it_ends_when_nobody_looks_any_more(running):
 
 def test_a_display_that_stands_still_costs_next_to_nothing(running):
     with running.join() as line:
-        read(line, 0.3)
-        assert len(running.painter.painted) == 1, "the same picture goes into the video again"
+        read(line, 1.0)
+        painted = len(running.painter.painted)
+        assert painted <= 1 + 1.0 / service.AGAIN + 1, "the same picture goes into the video again, and it is only drawn a few times a second"
         running.display.shows[0] = running.display.shows[0]._replace(fb=6)
         read(line, 0.2)
-        assert [fbs for _, fbs in running.painter.painted] == [[5], [6]]
+        assert [fbs for _, fbs in running.painter.painted[painted:]][:2] in ([[6]], [[6], [6]]), "another one is drawn at once"
+
+
+def test_a_program_that_draws_into_one_buffer_all_the_time_does_not_stand_still(running):
+    with running.join() as line:
+        read(line, 1.0)
+    assert len(running.painter.painted) >= 0.8 / service.AGAIN, "nothing tells that there is something new in it, so it is drawn anew"
+
+
+class Two(Screen):
+    """An app with two buffers, which shows another picture each time."""
+
+    def layers(self):
+        layers, crtc = super().layers()
+        return [layers[0]._replace(fb=5 + self.count(crtc) % 2)], crtc
+
+    def numbers(self):
+        return [layer.fb for layer in self.layers()[0]]
+
+
+class HandedIn(Two):
+    """The same app as the kernel really shows it: as soon as the next picture is handed in, that one's number is there."""
+
+    def layers(self):
+        layers, crtc = Screen.layers(self)
+        return [layers[0]._replace(fb=5 + (self.count(crtc) + 1) % 2)], crtc
+
+    def numbers(self):
+        return [5 + int(time.monotonic() * 60 + 1 - 0.1) % 2]       # it needs a tenth of a picture to draw
+
+
+@pytest.mark.parametrize("app", [Two, HandedIn])
+@pytest.mark.parametrize("running", [service.LARGE, service.SMALL], indirect=True)
+def test_an_app_with_two_buffers_does_not_stand_still(running, app):
+    running.display.__class__ = app
+    with running.join() as line:
+        begin = len(running.painter.painted)
+        read(line, 1.0)
+        painted = len(running.painter.painted) - begin
+    assert painted > running.kind.rate * 0.7, "every picture of the video is a new one, although it always comes from the same buffer"
+
+
+def test_whoever_comes_later_does_not_see_what_was_there_before(running, monkeypatch):
+    monkeypatch.setattr(service, "AGAIN", 60)
+    with running.join() as line:
+        read(line, 0.3)
+    painted = len(running.painter.painted)
+    time.sleep(0.2)
+    with running.join() as line:            # the app has gone on in the meantime, and has stopped at the same buffer
+        film = read(line, 0.3)
+    assert len(running.painter.painted) == painted + 1
+    _, length, begins, _ = times(first_piece(film))
+    assert begins and length < 0.1 * SCALE, "the first picture does not last as long as nobody has looked"
 
 
 def test_the_video_goes_on_while_no_app_has_the_display(running):

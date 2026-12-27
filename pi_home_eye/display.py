@@ -82,12 +82,21 @@ class Display:
             self._names[number] = struct.unpack("QQII32sII", answer)[4].split(b"\0")[0].decode()
         return self._names[number]
 
+    def _buffer(self, plane):
+        """(where a plane is shown, the number of its buffer)"""
+        _, where, fb, *_ = struct.unpack("6IQ", ioctl(self.fd, _PLANE, struct.pack("6IQ", plane, 0, 0, 0, 0, 0, 0)))
+        return where, fb
+
+    def numbers(self):
+        """Only the numbers of the buffers that are on the display now, in no order that means anything. That costs half of ``layers``."""
+        return sorted(fb for _, fb in map(self._buffer, self._used) if fb)
+
     def layers(self):
         """What is on the display now, from the back to the front, and the CRTC that shows it."""
         found, crtc, used = [], 0, set()
         everything = time.monotonic() > self._until
         for plane in self.planes if everything else self._used:
-            _, where, fb, *_ = struct.unpack("6IQ", ioctl(self.fd, _PLANE, struct.pack("6IQ", plane, 0, 0, 0, 0, 0, 0)))
+            where, fb = self._buffer(plane)
             if not fb or crtc and where != crtc:
                 continue
             used.add(plane)
