@@ -356,7 +356,9 @@ class Care:
 
     def _checked(self):
         now = self.now
-        return "Looking" + "." * (1 + int(self.screen.time * 2) % 3) if now.looking else "" if not now.checked else "All are the newest" if not now.updates else ""
+        if now.looking:
+            return "Looking" + "." * (1 + int(self.screen.time * 2) % 3)
+        return "" if now.updates or not now.checked else "All are the newest" if not now.failed else "Not known right now"
 
     def _all(self):
         self.screen.store.get(*sorted(self.now.updates, key=lambda number: number == SELF))  # itself last, because it starts again afterwards

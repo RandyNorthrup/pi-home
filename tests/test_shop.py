@@ -169,6 +169,9 @@ def test_the_settings_know_all_apps(show, fake, tmp_path):
     fake.change(waiting=(), doing="", updates=(), note="App 1 is now version 2.0.0.")
     run(screen, 0.05)
     assert screen.panel.lines == ("App 1 is now version 2.0.0.",) and screen.panel.choices[-2].value() == "All are the newest"
+    fake.change(failed=True)
+    assert screen.panel.choices[-2].value() == "Not known right now"
+    fake.change(failed=False)
     go(screen, "Pi Home")
     assert labels(screen) == ["Back"], "nobody uninstalls the home screen from here"
     press(screen, "ESCAPE")

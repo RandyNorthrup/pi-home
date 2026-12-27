@@ -140,6 +140,41 @@ def test_a_short_problem_of_the_store_is_not_seen(monkeypatch):
     assert not slept, "it is really not there"
 
 
+def test_the_other_computers_of_github_help_out(monkeypatch):
+    """Those for single files had a problem for hours on 2026-12-26, with "Backend.max_conn reached"."""
+    asked, slept, codes = [], [], {store.RAW: 503, store.FILES: 0}
+
+    class Answer(io.BytesIO):
+        headers = {"ETag": '"two"'}
+
+    def answer(request, timeout):
+        asked.append((request.full_url, request.headers.get("Accept"), request.headers.get("If-none-match")))
+        code = next(code for begin, code in codes.items() if request.full_url.startswith(begin))
+        if code:
+            raise store.urllib.error.HTTPError("x", code, "Backend.max_conn reached", None, None)
+        return Answer(b"list")
+    monkeypatch.setattr(store.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(store.time, "sleep", slept.append)
+    first, second = "https://raw.githubusercontent.com/a/pi-store/main/covers/x.jpg", "https://api.github.com/repos/a/pi-store/contents/covers/x.jpg?ref=main"
+    tags = {first: '"one"'}
+    assert load(first, 10, tags) == b"list" and not slept and tags == {first: '"one"', second: '"two"'}
+    assert asked == [(first, None, '"one"'), (second, "application/vnd.github.raw+json", None)]
+    codes[store.FILES] = 304
+    with pytest.raises(store.Same):
+        load(first, 10, tags)
+    assert asked[-1][2] == '"two"' and not slept
+    codes[store.FILES], asked[:] = 403, []
+    with pytest.raises(Trouble, match="problem right now"):
+        load(first, 10)
+    assert slept == [1.0, 3.0] and len(asked) == 6, "too many files for one hour, so it is up to the first one"
+    codes[store.RAW], asked[:] = 404, []
+    with pytest.raises(Trouble):
+        load(first, 10)
+    assert len(asked) == 1, "it is really not there"
+    assert store.ways(store.CATALOG)[1][0] == "https://api.github.com/repos/RandyNorthrup/pi-store/contents/catalog.json?ref=main"
+    assert len(store.ways("https://example.org/a/b/c/d")) == 1
+
+
 def test_whose_fault_it_is(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PAUSES", (0,))
 
@@ -394,6 +429,24 @@ def test_two_folders_change_places_in_one_step(tmp_path):
 def test_without_that_step_it_takes_two(pi, racing, monkeypatch):
     monkeypatch.setattr(store, "_exchange", lambda *_: False)
     assert do(pi, ("get", "racing")).good and (racing / "version").read_text() == "1.1.0" and os.listdir(racing.parent) == ["racing"]
+
+
+def test_an_app_that_somebody_has_copied_is_noticed(pi, shop, tmp_path):
+    def copy(number):
+        (tmp_path / "apps" / number).mkdir(parents=True)
+        (tmp_path / "apps" / number / "pi-home.json").write_text('{"name": "Mine", "command": ["python3", "x.py"]}')
+    copy("mine")
+    pi.step()
+    assert "mine" not in pi.now.mine
+    pi.rest()
+    pi.step()
+    assert pi.now.mine["mine"].kind == "own", "after another app has ended, which is when the home screen shows it as well"
+    copy("too")
+    shop.away = True
+    now = look(pi)
+    assert now.failed and "too" in now.mine, "that needs no internet"
+    shop.away = False
+    assert not look(pi).failed
 
 
 def test_an_app_that_comes_back_after_a_power_cut_is_shown(pi, racing, tmp_path):

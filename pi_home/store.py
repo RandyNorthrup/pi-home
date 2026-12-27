@@ -75,6 +75,7 @@ OWN = "{} has not come from the Pi Store, or somebody has changed it here. So it
 BUSY = "The Pi Store has a problem right now. Please try it again later."
 FULL = "There is not enough space on the SD card for {}."
 RAW = "https://raw.githubusercontent.com/"          # where GitHub shows a single file of an app
+FILES = "https://api.github.com/repos/"             # and where it does the same, with other computers. Only for 60 files an hour, so it is the second choice
 INSTALLER = "sudo pi-home/scripts/install.sh"
 
 
@@ -154,6 +155,7 @@ class Now:
     mine: dict = field(default_factory=dict)        # id: Mine, with Pi Home itself
     updates: tuple = ()     # ids
     checked: float = 0.0    # time.time() of the last look that worked
+    failed: bool = False    # whether there was one after that which did not
     looking: bool = False
     waiting: tuple = ()     # ids of what is to be done, the first one right now
     doing: str = ""         # in words
@@ -177,30 +179,49 @@ class Now:
 
 
 # -- the list ------------------------------------------------------------------------------
+def ways(address):
+    """The addresses under which a file can be had, the best one first, each with what has to be said there."""
+    file = re.fullmatch(rf"{re.escape(RAW)}([^/?#]+/[^/?#]+)/([^/?#]+)/([^?#]+)", address)
+    return (address, {}), *([(f"{FILES}{file[1]}/contents/{file[3]}?ref={file[2]}", {"Accept": "application/vnd.github.raw+json"})] if file else [])
+
+
 def load(address, most, tags=None):
     """Read a file from the internet. ``tags``: {address: the name that the server has given to the version that is here}. Same if that is still the newest one."""
     if not address.startswith("https://"):
         raise Trouble("The address of the Pi Store has to start with https://")
-    # From here on it is https.
-    known = {"If-None-Match": tags[address]} if tags and tags.get(address) else {}
-    request = urllib.request.Request(address, headers={"User-Agent": "Pi-Home", **known})  # noqa: S310
     for pause in PAUSES:
-        try:
-            with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310  # nosec B310
-                data = answer.read(most + 1)
-                if tags is not None:
-                    tags[address] = answer.headers.get("ETag") or ""
-            break
-        except (OSError, http.client.HTTPException, ValueError) as error:
-            answered = isinstance(error, urllib.error.HTTPError)
-            if answered and error.code == 304:
-                raise Same from None
-            log.info("%s: %s", address, error)
-            if not answered or error.code < 500 or not pause:
-                raise Trouble(BUSY if answered else OFFLINE) from error
+        problems = []
+        for way, words in ways(address):
+            try:
+                return _load(way, words, most, tags)
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                log.info("%s: %s", way, error)
+                problems.append(error)
+                if getattr(error, "code", 0) in (404, 410):
+                    break       # it is really not there
+        codes = [error.code for error in problems if isinstance(error, urllib.error.HTTPError)]
+        if not pause or not any(code >= 500 for code in codes):     # noqa: PLR2004  from there on it is the server's fault, and may be over soon
+            raise Trouble(BUSY if codes else OFFLINE) from problems[0]
         time.sleep(pause)
+    raise Trouble(BUSY)
+
+
+def _load(address, words, most, tags):
+    """One try to read a file."""
+    known = {"If-None-Match": tags[address]} if tags and tags.get(address) else {}
+    request = urllib.request.Request(address, headers={"User-Agent": "Pi-Home", **words, **known})  # noqa: S310  it is https
+    try:
+        with urllib.request.urlopen(request, timeout=15) as answer:  # noqa: S310  # nosec B310
+            data = answer.read(most + 1)
+            tag = answer.headers.get("ETag") or "" if tags is not None else ""
+    except urllib.error.HTTPError as error:
+        if error.code == http.client.NOT_MODIFIED:
+            raise Same from None
+        raise
     if len(data) > most:
         raise Trouble("The Pi Store sends something that is too large.")
+    if tags is not None:
+        tags[address] = tag
     return data
 
 
@@ -672,6 +693,7 @@ class Store(threading.Thread):
         self._lock, self._next, self._looked = threading.Lock(), 0.0, -1e9
         self._wait, self._aloud = AGAIN, False      # aloud: somebody waits for the answer
         self._lacking = False                       # a picture did not come, so look again soon
+        self._stale = False                         # what is installed may be different now
         self._asked, self._weighed = deque(), {}    # apps whose cost somebody wants to know, and when that was found out
 
     # -- for other threads ---------------------------------------------------------------------
@@ -711,7 +733,9 @@ class Store(threading.Thread):
             return True
 
     def rest(self):
-        self.playing = ""
+        """The app has ended. It may have changed itself, or somebody has put another one there meanwhile."""
+        self.playing, self._stale = "", True
+        self._wake.set()
 
     def _order(self, number, act, *words):
         with self._lock:
@@ -767,6 +791,9 @@ class Store(threading.Thread):
         self._count()
 
     def step(self):
+        if self._stale and not self.playing:
+            self._stale = False
+            self._try(self._count, aloud=False)
         if self._orders:
             act, words = self._orders.popleft()
             self._try(act, *words)
@@ -788,7 +815,9 @@ class Store(threading.Thread):
                 self._wait = AGAIN
             else:
                 self._next, self._wait = self._clock() + self._wait, min(AT_MOST, self._wait * 2)
-            self._say(looking=False)
+            if not seen:
+                self._try(self._count, aloud=False)     # that needs no internet
+            self._say(looking=False, failed=not seen)
 
     def _try(self, act, *words, aloud=True):
         """Do something and tell how it went. Nothing that goes wrong here ends the thread."""
