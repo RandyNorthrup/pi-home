@@ -1,6 +1,7 @@
 """The home screen itself, drawn into a hidden window."""
 
 from dataclasses import replace
+import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,7 +9,7 @@ from PIL import Image
 import pygame
 import pytest
 
-from pi_home import apps, bluetooth, network, sound
+from pi_home import apps, bluetooth, network, screen as module, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
 from pi_home.draw import Pen, far
@@ -20,12 +21,11 @@ from pi_home.settings import Settings
 
 @pytest.fixture()
 def show(install):
-    import os
     for number, color in enumerate(((250, 0, 0), (0, 250, 0), (0, 0, 250), (250, 250, 0), (250, 0, 250), (0, 250, 250))):
         Image.new("RGB", (64, 64), color).save(install(f"App {number}", cover="c.png", about="Something") / "c.png")
     shown = []
 
-    def show(found=None, **options):
+    def show(found=None, seconds=0.5, **options):
         try:
             screen = Screen(apps.find() if found is None else found, Settings(), hidden=True, **options)
         except (pygame.error, GLError, OSError) as error:
@@ -33,12 +33,42 @@ def show(install):
                 raise
             pytest.skip(f"no OpenGL ES 2: {error}")
         shown.append(screen)
-        run(screen, 0.5)
+        run(screen, seconds)
         return screen
 
     yield show
     for screen in shown:
         screen.close()
+
+
+def test_the_first_picture_does_not_wait_for_all_covers(show, monkeypatch):
+    ready, read = {}, []
+    real = module.cover
+    monkeypatch.setattr(module, "cover", lambda app: read.append(app.id) or real(app))
+    screen = show(pictures=ready, focus="app-3", seconds=0)
+    assert read == ["app-3"] and [image is not None for image in screen.covers] == [False, False, False, True, False, False]
+    run(screen, 0.2)
+    assert len(read) == 1, "it gets bright without a stop"
+    screen.shown = 1.0
+    seen, places = look(screen), [int(screen._tile_x(number)) for number in (1, 3)]
+    assert seen[ROW, places[0]].min() > 200 and seen[ROW, places[1]].tolist() == [250, 250, 0], "a plain tile for the others"
+    run(screen, 0.2)
+    assert sorted(read) == [f"app-{number}" for number in range(6)] and set(read[1:3]) == {"app-2", "app-4"} and all(screen.covers), "the nearest ones first"
+    screen.close()
+    screen = show(pictures=ready, seconds=0)
+    assert len(read) == 6 and all(screen.covers), "after an app they are all there at once"
+    screen.shown = 1.0
+    assert look(screen)[ROW, EDGE + SIDE // 2].tolist() == [250, 0, 0]
+
+
+def test_covers_of_apps_that_are_gone_or_changed_are_not_kept(show):
+    ready = {}
+    screen = show(pictures=ready)
+    Image.new("RGB", (64, 64), (9, 200, 90)).save(screen.apps[0].cover)
+    os.utime(screen.apps[0].cover, (1, 1))
+    screen.renew(screen.apps[:2])
+    run(screen, 0.5)
+    assert len(ready) == 2 == len(screen.covers) and look(screen)[ROW, EDGE + SIDE // 2].tolist() == [9, 200, 90]
 
 
 @pytest.mark.parametrize("size", [(301, 64), (300, 65), (60, 60)])
