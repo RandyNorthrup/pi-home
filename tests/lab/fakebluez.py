@@ -6,6 +6,7 @@ It takes commands on stdin, one a line, and answers with one line each:
   delay NAME ms               the headphones tell how late they are
   endpoints                   who has registered what
   stats NAME                  what has arrived of the sound
+  play NAME | pause NAME      a phone starts to send a tone, or stops
 """
 import ctypes, json, os, socket, sys, threading, time
 import dbus, dbus.service, dbus.mainloop.glib
@@ -22,7 +23,9 @@ sbc = ctypes.CDLL("libsbc.so.1")
 class Sbc(ctypes.Structure):
     _fields_ = [("flags", ctypes.c_ulong), ("frequency", ctypes.c_uint8), ("blocks", ctypes.c_uint8), ("subbands", ctypes.c_uint8), ("mode", ctypes.c_uint8), ("allocation", ctypes.c_uint8),
                 ("bitpool", ctypes.c_uint8), ("endian", ctypes.c_uint8), ("priv", ctypes.c_void_p), ("priv_alloc", ctypes.c_void_p), ("pad", ctypes.c_uint8 * 64)]
-sbc.sbc_decode.restype = ctypes.c_ssize_t
+sbc.sbc_decode.restype = sbc.sbc_encode.restype = ctypes.c_ssize_t
+sbc.sbc_get_codesize.restype = ctypes.c_size_t
+sbc.sbc_encode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
 
 def variant(value):
     if isinstance(value, bool): return dbus.Boolean(value, variant_level=1)
@@ -139,7 +142,7 @@ class Transport(Thing):
         self.line, self.acquired = ours, self.acquired + 1
         self.its["org.bluez.MediaTransport1"]["State"] = "active"
         GLib.idle_add(lambda: self.put("org.bluez.MediaTransport1", "State", "active") and False)
-        threading.Thread(target=self._listen, args=(ours,), daemon=True).start()
+        if SINK in list(self.device.its["org.bluez.Device1"]["UUIDs"]): threading.Thread(target=self._listen, args=(ours,), daemon=True).start()
         descriptor = dbus.types.UnixFd(theirs)
         theirs.close()
         return descriptor, dbus.UInt16(MTU), dbus.UInt16(MTU)
@@ -147,6 +150,30 @@ class Transport(Thing):
     def Release(self):
         self.end()
         self.put("org.bluez.MediaTransport1", "State", "idle")
+    def play(self, on):
+        """A phone sends. BlueZ says "pending", and whoever has the endpoint takes the line."""
+        self.sends = on
+        self.put("org.bluez.MediaTransport1", "State", "pending" if on else "idle")
+        if on: threading.Thread(target=self._send, daemon=True).start()
+    def _send(self):
+        import numpy as np
+        codec, out, size = Sbc(), ctypes.create_string_buffer(2048), ctypes.c_ssize_t()
+        sbc.sbc_init_a2dp(ctypes.byref(codec), 0, self.device.config, len(self.device.config))
+        codec.bitpool, block, count, number = 35, sbc.sbc_get_codesize(ctypes.byref(codec)), 0, 0
+        until = time.monotonic() + 3
+        while self.line is None and time.monotonic() < until: time.sleep(0.005)
+        begun, line = time.monotonic(), self.line
+        while self.sends and line is not None and self.line is line:
+            frames = b""
+            for _ in range(5):
+                wave = np.repeat((np.sin(np.arange(count, count + block // 4) * 2 * np.pi * 700 / 48000) * 9000).astype("<i2"), 2).tobytes()
+                sbc.sbc_encode(ctypes.byref(codec), wave, block, out, 2048, ctypes.byref(size))
+                frames, count = frames + out.raw[:size.value], count + block // 4
+            head = bytes([0x80, 0x60]) + (number & 0xffff).to_bytes(2, "big") + (count & 0xffffffff).to_bytes(4, "big") + bytes(4) + bytes([5])
+            number += 1
+            try: line.send(head + frames)
+            except OSError: return
+            time.sleep(max(0, begun + count / 48000 - time.monotonic()))
     def end(self):
         if self.line is not None:
             self.line.close()
@@ -196,6 +223,7 @@ def obey(world, line):
     device = world.devices[words[1]]
     if words[0] == "on": device.connect()
     elif words[0] == "off": device.disconnect()
+    elif words[0] in ("play", "pause"): device.transport.play(words[0] == "play")
     elif words[0] == "volume": device.transport.put("org.bluez.MediaTransport1", "Volume", dbus.UInt16(int(words[2])))
     elif words[0] == "delay": device.transport.put("org.bluez.MediaTransport1", "Delay", dbus.UInt16(int(words[2]) * 10))
     elif words[0] == "stats":

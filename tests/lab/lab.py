@@ -7,7 +7,7 @@ BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration
 <busconfig><type>{kind}</type><listen>unix:path=/run/lab/{kind}</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""
 
 class Lab:
-    def __init__(self, conf="/rig/60-bt.conf", debug="", more=None, sound_sh=None):
+    def __init__(self, conf="/rig/60-bt.conf", debug="", more=None, sound_sh=None, early=None):
         RUN.mkdir(parents=True, exist_ok=True)
         os.environ.update(XDG_RUNTIME_DIR=str(RUN), DBUS_SYSTEM_BUS_ADDRESS="unix:path=/run/lab/system", DBUS_SESSION_BUS_ADDRESS="unix:path=/run/lab/session", **(more or {}))
         self.made = []
@@ -29,6 +29,7 @@ class Lab:
                 if name == "MORE": Path("/etc/pipewire/pipewire.conf.d/50-pi-home.conf").write_text(content)
         else:
             Path("/etc/wireplumber/wireplumber.conf.d/50-pi-home.conf").write_text(Path(conf).read_text())
+        if early: early(self)
         self.pipewire = self.start("pipewire", log="pipewire.log")
         self.wait(lambda: (RUN / "pipewire-0").exists())
         self.wireplumber = self.start("wireplumber", log="wp.log", env={"WIREPLUMBER_DEBUG": debug or "2"})
