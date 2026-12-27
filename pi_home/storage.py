@@ -69,7 +69,7 @@ class Item:
     size: int
     files: int              # in a folder
     folder: bool
-    mark: str               # stands for exactly this, with this size. So nobody deletes something else than what they have seen
+    mark: str               # stands for exactly this, with this content. So nobody deletes something else than what they have seen
 
     @property
     def label(self):
@@ -130,9 +130,9 @@ def limit(total):
     return max(LEAST, min(MOST, int(total * SHARE)))
 
 
-def _mark(path, size):
+def _mark(path, *facts):
     """Eight letters and digits, so that a phone can send many of them at once."""
-    return base64.urlsafe_b64encode(hashlib.blake2b(f"{path}\0{size}".encode("utf-8", "surrogatepass"), digest_size=6).digest()).decode()
+    return base64.urlsafe_b64encode(hashlib.blake2b("\0".join(map(str, (path, *facts))).encode("utf-8", "surrogatepass"), digest_size=6).digest()).decode()
 
 
 def many(count, word="file"):
@@ -501,18 +501,22 @@ class Storage(threading.Thread):
                     full = f"{path}/{name}" if path else name
                     if entry.name.startswith(".") and not HIDDEN.fullmatch(entry.name) or full in self.files.folders:
                         continue
-                    if entry.is_dir(follow_symlinks=False):
-                        if any(known.startswith(f"{full}/") for known in self.files.folders):
-                            waiting.append((f"{name}/", entry.path))
-                            continue
-                        found = self._scales.weigh(entry.path)
-                        size, files = found.bytes, found.files
-                    else:
-                        try:
-                            size, files = weight(entry.stat(follow_symlinks=False)), 1
-                        except OSError:
-                            continue
-                    yield Item(name, size, files, entry.is_dir(follow_symlinks=False), _mark(full, size))
+                    deep = entry.is_dir(follow_symlinks=False)
+                    if deep and any(known.startswith(f"{full}/") for known in self.files.folders):
+                        waiting.append((f"{name}/", entry.path))
+                    elif item := self._item(name, full, entry.path, deep):
+                        yield item
+
+    def _item(self, name, full, path, folder, *, fresh=False):
+        """One thing in a folder of people, or None if it has gone. ``fresh``: look at every file in it, whatever is remembered."""
+        if folder:
+            found = self._scales.weigh(path, fresh=fresh)
+            return Item(name, found.bytes, found.files, True, _mark(full, found.files, found.stamp))
+        try:
+            facts = os.lstat(path)
+        except OSError:
+            return None
+        return Item(name, weight(facts), 1, False, _mark(full, facts.st_size, facts.st_mtime_ns, facts.st_ctime_ns))
 
     def _open(self, path):
         size = count = 0
@@ -536,13 +540,18 @@ class Storage(threading.Thread):
 
     def _erase(self, path, marks):
         try:
+            _, place = self.files.find(path, anywhere=True)
             chosen = [item for item in self._items(path) if item.mark in marks]
         except OSError as error:
             raise Refused("This folder is not there any more.") from error
         done, freed = [], 0
         try:
             for item in chosen:
-                folder, _, name = f"{path}/{item.name}".strip("/").rpartition("/")
+                full = f"{path}/{item.name}" if path else item.name
+                now = self._item(item.name, full, place / item.name, item.folder, fresh=True)       # the others before it may have taken a while
+                if now is None or now.mark != item.mark:
+                    continue
+                folder, _, name = full.rpartition("/")
                 self.files.delete(folder, name, anywhere=True)
                 done.append(item)
                 freed += item.size

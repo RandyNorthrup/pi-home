@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from pi_home import apps, clean, packages, storage, store as stores
+from pi_home import apps, clean, packages, scales, storage, store as stores
 from pi_home.files import Files
 from pi_home.storage import Storage, limit
 
@@ -215,6 +215,67 @@ def test_a_folder_with_very_many_files(pi):
         put(pi.home / "Files" / "Games" / f"{number:03}.nes", 10)
     listing = do(pi, ("open", "Games")).listings["Games"]
     assert len(listing.items) == storage.ITEMS and listing.count == storage.ITEMS + 33 and listing.items[0].name == "big.nes"
+
+
+@pytest.fixture()
+def blocks(monkeypatch):
+    """A card gives room in pieces of 4096 bytes, so files of different lengths take the same."""
+    for module in scales, storage:
+        monkeypatch.setattr(module, "weight", lambda facts: -(-facts.st_size // 4096) * 4096)
+
+
+def later(path, data, seconds=5):
+    """Another content at the same place, some seconds later."""
+    then = path.stat().st_mtime_ns + seconds * 10 ** 9
+    path.write_bytes(data)
+    os.utime(path, ns=(then, then))
+
+
+@pytest.mark.parametrize("data", [b"another one", b"y" * 10_000], ids=["another length", "the same length"])
+def test_another_file_with_the_same_name_that_takes_as_much_room_stays(pi, blocks, data):
+    game = put(pi.home / "Files" / "Games" / "small.nes", 10_000 if len(data) > 100 else 1000)
+    old = marks(pi, "Games", "small.nes")
+    later(game, data)
+    now = do(pi, ("erase", "Games", old))
+    assert game.read_bytes() == data and not now.good and "changed meanwhile" in now.note
+    assert do(pi, ("erase", "Games", marks(pi, "Games", "small.nes"))).good and not game.exists(), "once somebody has seen it, it may go"
+
+
+@pytest.mark.parametrize("many", [3, 100], ids=["a few files", "so many that they are only looked at once"])
+@pytest.mark.parametrize("change", ["another content", "one goes and one comes", "deep inside"])
+def test_a_folder_in_which_something_has_changed_stays(pi, blocks, many, change):
+    folder, old = pi.home / "Files" / "Games" / "Set", time.time() - 86_400
+    for number in range(many):
+        put(folder / f"{number}.nes", 1000, age=86_400)
+        put(folder / "Deep" / "er" / f"{number}.nes", 1000, age=86_400)
+    for one in folder / "Deep" / "er", folder / "Deep", folder:
+        os.utime(one, (old, old))
+    seen = marks(pi, "Games", "Set")
+    assert marks(pi, "Games", "Set") == seen, "nothing has changed, so it is the same one"
+    if change == "one goes and one comes":
+        (folder / "1.nes").unlink()
+        put(folder / "new.nes", 1000)
+        os.utime(folder, (old + 5, old + 5))
+    else:
+        later((folder if change == "another content" else folder / "Deep" / "er") / "1.nes", b"y" * 1000)
+    now = do(pi, ("erase", "Games", seen))
+    assert not now.good and len(list(folder.rglob("*.nes"))) == 2 * many, "nobody has seen what is in there now"
+    assert do(pi, ("erase", "Games", marks(pi, "Games", "Set"))).good and not folder.exists()
+
+
+def test_what_changes_while_others_are_being_deleted_stays(pi, monkeypatch):
+    games = pi.home / "Files" / "Games"
+    chosen, delete, gone = marks(pi, "Games", "big.nes", "small.nes"), pi.files.delete, []
+
+    def slowly(folder, name, **more):
+        if not gone:
+            later(games / ("small.nes" if name == "big.nes" else "big.nes"), b"new")
+        gone.append(name)
+        delete(folder, name, **more)
+    monkeypatch.setattr(pi.files, "delete", slowly)
+    now = do(pi, ("erase", "Games", chosen))
+    left = [games / name for name in ("big.nes", "small.nes") if (games / name).exists()]
+    assert not now.good and "changed meanwhile" in now.note and len(gone) == len(left) == 1 and left[0].read_bytes() == b"new"
 
 
 def marks(pi, path, *wanted):
