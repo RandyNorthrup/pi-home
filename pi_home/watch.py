@@ -128,9 +128,9 @@ class Viewing(Handler):
         self.end_headers()
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
-        while rest and watch.on and not watch.over:
-            self.connection.sendall(rest)
-            rest = eye.recv(CHUNK)
+        self.connection.sendall(rest)       # maybe nothing yet
+        while watch.on and not watch.over and (piece := eye.recv(CHUNK)):
+            self.connection.sendall(piece)
 
 
 def pressed(words):

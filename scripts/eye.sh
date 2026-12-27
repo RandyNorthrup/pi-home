@@ -7,7 +7,8 @@
 # install.sh calls it. There are three parts:
 #
 # - A small service that may see the display. It is a copy that belongs to root, because
-#   nobody else should be able to change a program with such a right.
+#   nobody else should be able to change a program with such a right. There are two of them:
+#   one for people who play from elsewhere, and one with a small picture for the page of an app.
 # - A rule for a controller that is not there, so that a phone can press buttons.
 # - A line for the kernel, so that there is a picture without a display as well.
 set -euo pipefail
@@ -19,13 +20,14 @@ PROGRAM=/usr/local/lib/pi-home/pi_home_eye
 UNITS=/etc/systemd/system
 RULE=/etc/udev/rules.d/70-pi-home.rules
 LOAD=/etc/modules-load.d/pi-home.conf
+NAMES=(pi-home-eye pi-home-eye-small)
 BOOT=/boot/firmware
 [[ -f "$BOOT/cmdline.txt" ]] || BOOT=/boot
 
 if [[ "${1:-}" == --remove ]]; then
-  systemctl disable --now pi-home-eye.socket pi-home-eye.service 2>/dev/null || true
+  systemctl disable --now "${NAMES[@]/%/.socket}" "${NAMES[@]/%/.service}" 2>/dev/null || true
   rm -rf "$PROGRAM"
-  rm -f "$UNITS/pi-home-eye.socket" "$UNITS/pi-home-eye.service" "$RULE" "$LOAD"
+  rm -f "$UNITS"/pi-home-eye{,-small}.{socket,service} "$RULE" "$LOAD"
   udevadm control --reload 2>/dev/null || true
   systemctl daemon-reload
   exit
@@ -36,14 +38,17 @@ if [[ ! -e /dev/video11 ]]; then
   exit
 fi
 
-systemctl stop pi-home-eye.socket pi-home-eye.service 2>/dev/null || true
+systemctl stop "${NAMES[@]/%/.socket}" "${NAMES[@]/%/.service}" 2>/dev/null || true
 rm -rf "$PROGRAM"
 install -d -m 755 -o root -g root "$PROGRAM"
 install -m 644 -o root -g root "$FOLDER"/pi_home_eye/*.py "$PROGRAM/"
-sed "s|@USER@|${WHO}|g" "$FOLDER/scripts/pi-home-eye.socket" >"$UNITS/pi-home-eye.socket"
-install -m 644 -o root -g root "$FOLDER/scripts/pi-home-eye.service" "$UNITS/pi-home-eye.service"
+for NAME in "${NAMES[@]}"; do
+  [[ "$NAME" == *-small ]] && MORE=" --small" || MORE=""
+  sed "s|@USER@|${WHO}|g; s|/run/pi-home-eye|/run/${NAME}|" "$FOLDER/scripts/pi-home-eye.socket" >"$UNITS/$NAME.socket"
+  sed "s|pi-home-eye.socket|${NAME}.socket|; s|-m pi_home_eye$|&${MORE}|" "$FOLDER/scripts/pi-home-eye.service" >"$UNITS/$NAME.service"
+done
 systemctl daemon-reload
-systemctl enable --quiet --now pi-home-eye.socket
+systemctl enable --quiet --now "${NAMES[@]/%/.socket}"
 
 echo 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' >"$RULE"
 echo uinput >"$LOAD"

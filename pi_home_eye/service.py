@@ -6,7 +6,7 @@ piece after the other (see film.py). Whoever cannot keep up misses something ins
 seeing everything later and later, and the video gets smaller for a while.
 """
 
-from collections import deque
+from collections import deque, namedtuple
 import json
 import logging
 import os
@@ -22,9 +22,9 @@ from .painter import Painter
 
 log = logging.getLogger(__name__)
 
-SIZE = 1280, 720
-RATE = 30                   # pictures a second, or half as many as the display shows if that is less
-BEST, LEAST = 5_000_000, 700_000        # bits a second
+Kind = namedtuple("Kind", "size rate best")      # rate: pictures a second, or a part of what the display shows if that is less. best: bits a second
+LARGE, SMALL = Kind((1280, 720), 30, 5_000_000), Kind((640, 360), 15, 1_200_000)      # to play with, and a picture to keep an eye on, which leaves the graphics chip to the app
+LEAST = 700_000             # bits a second
 BEHIND = 0.4                # seconds of video that wait for somebody: then the video gets smaller
 LOST = 1.5                  # seconds of video that wait for somebody: they go, and it goes on with the newest picture
 CALM = 8.0                  # seconds without trouble until the video gets better again
@@ -87,7 +87,7 @@ class Viewer:
 class Quality:
     """How many bits a second the video may have. The slowest who looks decides."""
 
-    def __init__(self, best=BEST):
+    def __init__(self, best=LARGE.best):
         self.best = self.now = best
         self._changed = self._trouble = -1e9
 
@@ -107,12 +107,12 @@ class Quality:
 
 
 class Service:
-    def __init__(self, listener, display=None, *, painter=Painter, encoder=Encoder):
-        self.listener, self.display = listener, display or Display()
+    def __init__(self, listener, display=None, *, kind=LARGE, painter=Painter, encoder=Encoder):
+        self.listener, self.display, self.kind = listener, display or Display(), kind
         listener.setblocking(False)
-        self.painter = painter(*SIZE, BUFFERS)
-        self.encoder = encoder(*SIZE, self.painter.targets, rate=RATE, bitrate=BEST)
-        self.film, self.quality, self.viewers = Film(*SIZE), Quality(), []
+        self.painter = painter(*kind.size, BUFFERS)
+        self.encoder = encoder(*kind.size, self.painter.targets, rate=kind.rate, bitrate=kind.best)
+        self.film, self.quality, self.viewers = Film(*kind.size), Quality(kind.best), []
         self._shown, self._last, self._crtc, self._goal = None, None, 0, 0     # what the last picture was made of, and in which buffer it is
 
     def run(self):
@@ -135,15 +135,15 @@ class Service:
             if not self._crtc:
                 raise OSError
             hertz = self.display.size(self._crtc)[2]
-            step = max(1, round(hertz / RATE))
+            step = max(1, round(hertz / self.kind.rate))
             shown = self.display.count(self._crtc)
             self._goal = self._goal + step if -step <= shown - self._goal - step <= 1 else shown + 1     # one too late is no reason to lose the rhythm
             when, _ = self.display.wait(self._crtc, self._goal)
             return when, step / hertz
         except OSError:                     # nobody has the display: one app has ended, and the next has not begun
             self._crtc = self._goal = 0
-            time.sleep(1 / RATE)
-            return time.monotonic(), 1 / RATE
+            time.sleep(1 / self.kind.rate)
+            return time.monotonic(), 1 / self.kind.rate
 
     def _picture(self, when):
         self.encoder.back()
@@ -152,9 +152,9 @@ class Service:
             return
         try:
             layers, self._crtc = self.display.layers()
-            size = self.display.size(self._crtc)[:2] if self._crtc else SIZE
+            size = self.display.size(self._crtc)[:2] if self._crtc else self.kind.size
         except OSError:
-            layers, size = [], SIZE
+            layers, size = [], self.kind.size
         if (layers, size) == self._shown and self._last in self.encoder.free:
             self.encoder.put(self._last, when)      # nothing has changed. That costs next to nothing
             return
@@ -247,7 +247,7 @@ def listener(path=None):
     """The socket that systemd has opened, or one of its own at ``path``, to try this."""
     if path is None:
         if os.environ.get("LISTEN_FDS") != "1":
-            raise SystemExit("systemd starts this. To try it: python3 -m pi_home_eye SOCKET")
+            raise SystemExit("systemd starts this. To try it: python3 -m pi_home_eye [--small] SOCKET")
         return socket.socket(fileno=3)
     line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     line.bind(path)
