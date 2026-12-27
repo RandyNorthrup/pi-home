@@ -4,6 +4,7 @@ import io
 import json
 import math
 import subprocess
+import threading
 import time
 
 import numpy as np
@@ -206,6 +207,26 @@ def test_asking_where_the_sound_is(monkeypatch, says, node):
 
     monkeypatch.setattr(sound.subprocess, "run", run)
     assert Sound(Settings(), speakers=lambda: True)._ask() == node
+
+
+def test_only_the_newest_choice_is_told(ear):
+    """Things can take long on a busy Raspberry Pi. Whoever has switched on headphones meanwhile does not want to hear the choice from before."""
+    one, wait = ear([*ALL[:-1], uses(HDMI)]), threading.Event()
+    one._jobs.put(wait.wait)
+    one.use(JACK)
+    one.use(RECORDER)
+    wait.set()
+    assert soon(lambda: chooses(RECORDER) in one.told) and chooses(JACK) not in one.told
+
+
+def test_no_short_program_waits_for_another_service(monkeypatch):
+    """Seen in the lab: each of them asked for a higher priority, got no answer, and was only over when the time was up."""
+    seen = []
+    monkeypatch.setattr(sound.subprocess, "run", lambda command, *, env, **_: seen.append((command[0], env["DISABLE_RTKIT"], "PATH" in env)) or subprocess.CompletedProcess((), 0, ""))
+    one = Sound(Settings(), speakers=lambda: True)
+    one._ask()
+    one._tell("wpctl", "set-volume", "1", "0.40")
+    assert seen == [("pw-metadata", "1", True), ("wpctl", "1", True)]
 
 
 def test_new_headphones_are_not_loud(ear):

@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 import json
 import logging
 import math
+import os
 import queue
 import re
 import shutil
@@ -45,6 +46,7 @@ GENTLE = 40             # percent for headphones that have never been here. They
 FIRST = 3.0             # seconds in which they may not be louder. They tell their own level a moment after they have come
 MANY = 20               # so many headphones are remembered
 RATE = 48_000
+ALONE = {**os.environ, "DISABLE_RTKIT": "1"}         # or else each short program asks a service whether it may be more important than others, and has to wait for the answer before it can end. If that never comes, nothing happens for 8 seconds
 RAW = "--rate", str(RATE), "--channels", "2", "--format", "s16", "--raw"
 
 
@@ -235,7 +237,7 @@ class Sound(threading.Thread):
         never hears of them (seen with 1.4.2). When headphones go off, all of that happens at once.
         """
         try:
-            told = subprocess.run(["pw-metadata", "-n", "default", "0", "default.audio.sink"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=8, check=False).stdout  # noqa: S607
+            told = subprocess.run(["pw-metadata", "-n", "default", "0", "default.audio.sink"], env=ALONE, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=8, check=False).stdout  # noqa: S607
             return json.loads(re.search(r"key:'default\.audio\.sink' value:'(\{.*?\})'", told)[1])["name"]
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
             log.debug("PipeWire does not tell where the sound is: %r", error)
@@ -286,7 +288,13 @@ class Sound(threading.Thread):
         if wanted is not None and wanted.node != self.now.on and now - self._asked > RETRY:
             self._asked, self._check = now, now + SURE
             log.info("the sound comes out of: %s", wanted.name)
-            self._jobs.put(("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node})))
+            self._jobs.put(self._point)
+
+    def _point(self):
+        """Tell PipeWire which output it is. Somebody may have chosen another one while other things were done, so only the newest counts."""
+        wanted = self.wanted
+        if wanted is not None:
+            self._tell("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node}))
 
     def use(self, node):
         """``node`` is the name of an output, or empty: then this program chooses. With headphones, what was chosen before comes back when they go off."""
@@ -373,7 +381,7 @@ class Sound(threading.Thread):
     @staticmethod
     def _tell(*command, data=None):
         try:
-            subprocess.run(command, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=True)
+            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=True)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("the sound does not obey: %s", error)
 
