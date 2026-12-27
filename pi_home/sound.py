@@ -15,6 +15,7 @@ import json
 import logging
 import queue
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -281,6 +282,20 @@ class Sound(threading.Thread):
             self._listener.kill()
 
 
-def capture():
-    """What comes out at the moment, as raw sound, whatever the volume is. The caller ends the process."""
-    return subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
+class Copy:
+    """``with Copy() as line``: a socket that gives what comes out at the moment as raw sound, whatever the volume is."""
+
+    def __enter__(self):
+        self._line, theirs = socket.socketpair()
+        with theirs:
+            try:
+                self._recorder = subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=theirs, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
+            except OSError:
+                self._line.close()
+                raise
+        return self._line
+
+    def __exit__(self, *_):
+        self._line.close()
+        self._recorder.kill()
+        self._recorder.wait()

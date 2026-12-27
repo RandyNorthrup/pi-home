@@ -11,6 +11,10 @@
 .watch pre { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: var(--key); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font: 15px/1.4 ui-monospace, monospace; }
 .watch .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .watch .tools .plain { flex: 1 1 140px; width: auto; min-height: 46px; margin: 0; padding: 8px 12px; }
+.watch .tools [aria-pressed=true] { background: var(--accent); color: var(--ground); font-weight: 700; }
+.watch .loud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 14px; }
+.watch .loud input { flex: 1 1 100%; width: 100%; min-height: 44px; margin: 0; accent-color: var(--accent); }
+.watch .loud output { margin-left: auto; }
 #modes { display: flex; flex: 1 1 260px; border-radius: 12px; background: var(--key); }
 #modes button { min-height: 46px; border-radius: 12px; text-align: center; }
 #modes button[aria-pressed=true] { background: var(--accent); color: var(--ground); font-weight: 700; }
@@ -57,14 +61,14 @@
 
 /* A phone or a tablet on its side, or the whole screen: the picture fills it, with the buttons on top (see "lie" in watch.js). */
 .over.watch { padding: 0; background: #000; }
-.over header, .over footer, .over #keys, .over #drag, .over #spare, .over details, .over #forget { display: none; }
+.over header, .over footer, .over #keys, .over .loud, .over #drag, .over #spare, .over details, .over #forget { display: none; }
 .over #stage { position: fixed; inset: 0; margin: 0; background: #000; }
 .over #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
 .over #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
 .over #pad button, .over #pad .cross i, .over #pad .stick, .over #modes, .over .tools .plain, .over #veil { background: var(--glass); color: #fff; }
 .over #pad .stick b { background: #fff; }
 .over #pad .cross i::after { border-bottom-color: #fff; }
-.over #pad .on, .over #modes [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
+.over #pad .on, .over .tools [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
 .over #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
 .over .tools { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; transition: opacity .5s; }
 .over .tools .plain, .over #modes, .over #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }

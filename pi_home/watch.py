@@ -4,6 +4,8 @@ It has a server of its own at port 8082, and that one stays when an app gets the
 and port 8080. The video comes from a small service of the system that does nothing else
 (see pi_home_eye). Pi Home only lets people in and hands the video on, as it comes.
 
+The sound comes separately, as it is, because that costs less than packing it (see sound.py).
+
 Whoever wants to look needs the code from the display once. A phone may then be
 remembered (see phones.py). The page can also press the buttons of a controller (hands.py).
 What the page asks for is sealed like on the other pages. The video itself is not.
@@ -14,6 +16,7 @@ import logging
 from pathlib import Path
 import re
 import secrets
+import select
 import socket
 import threading
 import time
@@ -22,6 +25,7 @@ from . import presence
 from .hands import FINGERS, STICKS, Hands
 from .phones import Phones
 from .server import ASSETS, WEB, Handler, Server
+from .sound import Copy
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +35,10 @@ RETRY = 3.0             # seconds until the port is tried again
 TICKET = 20.0           # seconds that an address for the video is good for, and only once
 START = 15.0            # seconds that the video may take to begin
 CHUNK = 65_536
+FRAME = 4               # bytes of the sound that belong together: two sides with 16 bits
 KEPT = 96 * 1024        # bytes that the system may hold back for a slow phone. More would only make the video late
 PAGES = {
-    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
+    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/hear.js": (WEB / "hear.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
     "/home.css": (WEB / "home.css", "text/css; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -52,8 +57,9 @@ class Viewing(Handler):
             self.send(file.read_bytes(), kind)
         elif path == "/api/hello":
             self.hello(watch.door, on=watch.on, app=watch.playing, hands=watch.hands.there, controllers=presence.controllers(), display=presence.display())
-        elif path == "/live.mp4" and self.command == "GET":
-            self._show(watch, dict(word.partition("=")[::2] for word in words.split("&")))
+        elif path in ("/live.mp4", "/live.pcm") and self.command == "GET":
+            if self._may(watch, dict(word.partition("=")[::2] for word in words.split("&"))):
+                (self._show if path == "/live.mp4" else self._play)(watch)
         else:
             self.json({"error": "There is no such page"}, 404)
 
@@ -82,31 +88,63 @@ class Viewing(Handler):
         except ValueError as error:
             self.json({"error": str(error)}, 403)
 
-    # -- the video ------------------------------------------------------------------------
-    def _show(self, watch, words):
-        if not watch.on:
-            self.json({"error": "That is turned off at the display"}, 403)
-        elif not (watch.admits(words.get("ticket", "")) or watch.phones.opens(words.get("key", ""))):
-            self.json({"error": "Use the page"}, 403)
-        else:
+    # -- the video and the sound --------------------------------------------------------------
+    def _may(self, watch, words):
+        if watch.on and (watch.admits(words.get("ticket", "")) or watch.phones.opens(words.get("key", ""))):
+            return True
+        self.json({"error": "Use the page" if watch.on else "That is turned off at the display"}, 403)
+        return False
+
+    def _show(self, watch):
+        try:
+            eye = watch.eye()
+        except OSError as error:
+            log.warning("the video cannot begin: %s", error)
+            self.json({"error": "There is no video at the moment"}, 503)
+            return
+        with eye:
             try:
-                eye = watch.eye()
-            except OSError as error:
+                facts = self._facts(eye)
+            except (OSError, ValueError) as error:
                 log.warning("the video cannot begin: %s", error)
                 self.json({"error": "There is no video at the moment"}, 503)
                 return
-            with eye:
-                try:
-                    facts = self._facts(eye)
-                except (OSError, ValueError) as error:
-                    log.warning("the video cannot begin: %s", error)
-                    self.json({"error": "There is no video at the moment"}, 503)
-                    return
-                try:
-                    with watch.looking():
-                        self._pass_on(watch, eye, *facts)
-                except OSError as error:        # the page is closed, or the network is gone
-                    log.debug("the video has ended: %s", error)
+            try:
+                with watch.looking():
+                    self._pass_on(watch, eye, *facts)
+            except OSError as error:        # the page is closed, or the network is gone
+                log.debug("the video has ended: %s", error)
+
+    def _play(self, watch):
+        """The sound, two sides with 16 bits and 48,000 times a second. Nothing comes while it is quiet."""
+        try:
+            with watch.copy() as line:
+                self._begin("application/octet-stream")
+                rest = b""
+                while watch.on and not watch.over:
+                    ready, _, _ = select.select([line, self.connection], [], [], 1.0)
+                    if self.connection in ready:    # the page says nothing any more, so this is its end
+                        break
+                    if line in ready:
+                        piece = line.recv(CHUNK)
+                        if not piece:
+                            break
+                        rest += piece
+                        whole = len(rest) // FRAME * FRAME
+                        if rest[:whole].strip(b"\0"):
+                            self.connection.sendall(rest[:whole])
+                        rest = rest[whole:]
+        except OSError as error:
+            log.debug("the sound has ended: %s", error)
+        self.close_connection = True
+
+    def _begin(self, kind):
+        self.send_response(200)
+        for name, value in ("Content-Type", kind), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"):
+            self.send_header(name, value)
+        self.end_headers()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
 
     @staticmethod
     def _facts(eye):
@@ -122,12 +160,7 @@ class Viewing(Handler):
         return json.loads(line), rest
 
     def _pass_on(self, watch, eye, facts, rest):
-        self.send_response(200)
-        for name, value in ("Content-Type", f'video/mp4; codecs="{facts["codecs"]}"'), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"):
-            self.send_header(name, value)
-        self.end_headers()
-        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, KEPT)
+        self._begin(f'video/mp4; codecs="{facts["codecs"]}"')
         self.connection.sendall(rest)       # maybe nothing yet
         while watch.on and not watch.over and (piece := eye.recv(CHUNK)):
             self.connection.sendall(piece)
@@ -149,7 +182,8 @@ def pressed(words):
 class Watch:
     """Serves until ``close``."""
 
-    def __init__(self, settings, door, *, phones=None, hands=None, eye=EYE, port=PORT, host=""):
+    def __init__(self, settings, door, *, phones=None, hands=None, sound=None, copy=Copy, eye=EYE, port=PORT, host=""):
+        self.sound, self.copy = sound, copy     # how loud it is, and what gives a copy of it
         self.settings, self.door, self.playing = settings, door, ""       # playing: the app that is on. The display then cannot show a code
         self.phones, self.hands, self._eye = Phones() if phones is None else phones, hands or Hands(), eye
         self.address, self._server, self.watching = (host, port), None, 0
@@ -236,9 +270,19 @@ class Watch:
             down, sticks, fingers = found
             good = True if down is None else self.hands.hold(session.key, down, sticks)
             return {"value": good if fingers is None else self.hands.touch(session.key, fingers) and good}
+        if what == "loud" and self.sound is not None:
+            return self._loud(words)
         if what == "link":
             return {"value": self.phones.link()}
         return {"error": "That is not possible."}
+
+    def _loud(self, words):
+        """How loud the Raspberry Pi is itself, after changing that if somebody wants to."""
+        level = words.get("level")
+        if type(level) is int and 0 <= level <= 100:
+            self.sound.put(level)
+        level, muted = self.sound.state
+        return {"value": {"level": 0 if muted else level, "there": self.sound.there}}
 
     def close(self):
         self._over.set()

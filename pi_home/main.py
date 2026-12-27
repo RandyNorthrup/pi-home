@@ -60,7 +60,7 @@ class Home:
         self.store.start()
         self.files, self.share = Files(), Share()
         self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
-        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0)     # so does this one
+        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound)     # so does this one
         if self.door is not None:
             self.door.free = self._is_free
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again

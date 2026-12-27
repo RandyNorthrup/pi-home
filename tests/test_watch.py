@@ -232,6 +232,69 @@ def test_it_says_when_there_is_no_video(watch, monkeypatch):
     assert code == 503 and b"no video" in content
 
 
+class Copy:
+    """The sound that the Raspberry Pi plays, as the other end of a line."""
+
+    def __enter__(self):
+        mine, self.line = socket.socketpair()
+        Copy.last = self
+        return mine
+
+    def __exit__(self, *_):
+        self.line.close()
+        self.over = True
+
+
+def hear(watch, phone):
+    connection = http.client.HTTPConnection("127.0.0.1", watch.port, timeout=5)
+    connection.request("GET", f"/live.pcm?ticket={phone.do('look')['ticket']}", headers=OWN)
+    return connection, connection.getresponse()
+
+
+def test_the_sound_comes_as_it_is_and_only_while_there_is_any(watch):
+    watch.copy = Copy
+    connection, answer = hear(watch, Phone(watch).enter())
+    with closing(connection), answer:
+        assert answer.status == 200
+        line = Copy.last.line
+        line.sendall(bytes(4000))
+        line.sendall(b"abcdef")         # one and a half: the rest follows
+        assert answer.read(4) in (b"abcd", bytes(4)), "silence costs nothing, unless it comes together with something else"
+        line.sendall(b"gh" + b"last")
+        data = b""
+        while b"last" not in data:
+            data += answer.read(4)
+        assert data.endswith(b"efghlast")
+    wait(lambda: getattr(Copy.last, "over", False))
+
+
+def test_nobody_hears_it_without_the_code(watch):
+    watch.copy = Copy
+    assert ask(watch, "GET", "/live.pcm")[0] == ask(watch, "GET", "/live.pcm?ticket=x")[0] == 403
+
+
+def test_the_switch_ends_the_sound_as_well(watch):
+    watch.copy = Copy
+    connection, answer = hear(watch, Phone(watch).enter())
+    with closing(connection), answer:
+        watch.settings.change(watch="off")
+        assert answer.read() == b""
+
+
+def test_the_page_changes_how_loud_the_raspberry_pi_is(watch):
+    class Sound:
+        state, there = (40, False), True
+
+        def put(self, level):
+            self.state = level, False
+
+    phone, watch.sound = Phone(watch).enter(), Sound()
+    assert phone.do("loud") == {"level": 40, "there": True}
+    assert phone.do("loud", level=75)["level"] == 75 == phone.do("loud", level=900)["level"]
+    watch.sound.state = 75, True
+    assert phone.do("loud")["level"] == 0, "nobody hears anything of it"
+
+
 def test_without_the_service_there_is_no_page_about_it(tmp_path):
     watch = Watch(Settings(tmp_path / "s.json"), seal.Door(), phones=Phones(tmp_path / "p.json"), hands=Hands(), eye=Path(tmp_path / "nothing"), port=0, host="127.0.0.1")
     assert not watch.there and not watch.on

@@ -56,10 +56,12 @@
           <div id="modes" role="group" aria-label="What this page shows">
             <button type="button" data-mode="both">Both</button><button type="button" data-mode="picture">Picture</button><button type="button" data-mode="buttons">Buttons</button>
           </div>
+          <button type="button" class="plain" id="hear" aria-pressed="false">Sound here</button>
           <button type="button" class="plain" id="swap">Use a stick</button>
           <button type="button" class="plain" id="full">Full screen</button>
         </div>
       </div>
+      <label id="loud" class="loud" hidden>How loud the Raspberry Pi is <output></output><input type="range" min="0" max="100" step="5"></label>
       <p id="keys">With a keyboard: arrows, Enter for A, Escape for B, X, Y, and H for the home button. Hold it to leave an app.</p>
       <p id="spare" hidden>A controller is connected, so the buttons are not needed here. Choose <b>Both</b> to see them anyway.</p>
       <p id="drag" hidden>For the right stick, put a finger on the picture and drag it.</p>
@@ -86,6 +88,7 @@
   <footer><a id="apps" href="/">All apps</a></footer>
   <script src="/nacl.js"></script>
   <script src="/door.js"></script>
+  <script src="/hear.js"></script>
   <script src="/watch.js"></script>
 </body>
 </html>

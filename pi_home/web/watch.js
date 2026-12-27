@@ -55,6 +55,7 @@ const Source = self.ManagedMediaSource || self.MediaSource;
 function fail(text) {
   $("why").textContent = text;
   close();
+  deaf();
   open("off");
 }
 
@@ -73,6 +74,7 @@ async function start() {
   $("forget").hidden = !answer.known;
   open("look");
   document.body.classList.add("looking");
+  startHearing(hello.display);
   hands = hello.hands;
   $("modes").hidden = !hands;
   lie();
@@ -464,5 +466,5 @@ for (const what of ["pointerdown", "pointermove", "keydown"]) document.addEventL
 keep(async () => { if (!$("look").hidden) count((await stillHere()).controllers); }, () => 2500);
 
 /* A page that nobody sees needs no video. */
-document.addEventListener("visibilitychange", () => { if (document.hidden) close(); else if (!$("look").hidden) refresh(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { close(); deaf(); } else if (!$("look").hidden) refresh(); });
 (location.hash.length > 1 ? scanned(location.hash.slice(1)) : Promise.resolve()).catch(() => {}).then(refresh);
