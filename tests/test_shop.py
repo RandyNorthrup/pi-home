@@ -9,8 +9,10 @@ import pytest
 
 from pi_home import apps, store
 from pi_home.shop import Shop, day, megabytes
-from pi_home.store import Mine, Now, Offer
+from pi_home.storage import Thing
+from pi_home.store import Cost, Mine, Now, Offer
 from test_screen import look, press, run, show as home  # noqa: F401
+from test_storing import Fake as Storage
 
 
 def offer(number, name, version="1.0.0", **facts):
@@ -21,7 +23,7 @@ class Fake:
     """A store that only writes down what somebody wants."""
 
     def __init__(self, folder):
-        self.asked = []
+        self.asked, self.weighed = [], set()
         offers = [offer(f"app-{number}", f"App {number}", "2.0.0") for number in range(7)] + [offer("pi-home", "Pi Home", "1.2.0")]
         mine = {f"app-{number}": Mine(f"app-{number}", f"App {number}", folder, "store", "1" * 40, 0, "1.0.0", (".app",)) for number in range(3)}
         mine["mine"] = Mine("mine", "My Own", folder)
@@ -37,8 +39,11 @@ class Fake:
     def get(self, *numbers):
         self.asked.append(("get", *numbers))
 
-    def remove(self, number, data=False):
-        self.asked.append(("remove", number, data))
+    def weigh(self, *numbers, going=False):
+        self.weighed |= {(number, going) for number in numbers}
+
+    def remove(self, number, data=False, packages=False):
+        self.asked.append(("remove", number, data, packages))
 
     def holds(self, number):
         return number in self.now.waiting
@@ -106,7 +111,7 @@ def test_updating_starting_and_uninstalling_from_the_store(show, fake):
     press(screen, "RETURN")
     assert screen.panel is None and screen.shop.open == "app-1" and fake.asked[-1][0] != "remove"
     press(screen, "RIGHT", "RIGHT", "RETURN", "DOWN", "RETURN")
-    assert fake.asked[-1] == ("remove", "app-1", False) and screen.panel is None and screen.shop is not None
+    assert fake.asked[-1] == ("remove", "app-1", False, False) and screen.panel is None and screen.shop is not None
     press(screen, "RIGHT", "RETURN")
     run(screen, 0.8)
     assert screen.result[0] == "start" and screen.result[1].id == "app-1"
@@ -164,6 +169,9 @@ def test_the_settings_know_all_apps(show, fake, tmp_path):
     fake.change(waiting=(), doing="", updates=(), note="App 1 is now version 2.0.0.")
     run(screen, 0.05)
     assert screen.panel.lines == ("App 1 is now version 2.0.0.",) and screen.panel.choices[-2].value() == "All are the newest"
+    fake.change(failed=True)
+    assert screen.panel.choices[-2].value() == "Not known right now"
+    fake.change(failed=False)
     go(screen, "Pi Home")
     assert labels(screen) == ["Back"], "nobody uninstalls the home screen from here"
     press(screen, "ESCAPE")
@@ -189,19 +197,66 @@ def test_the_page_of_an_app_stays_if_the_list_changes(show, fake):
 
 
 def test_uninstalling_asks_first_and_says_what_stays(show, fake, tmp_path):
-    (tmp_path / "home" / ".app").write_bytes(b"x" * 2_000_000)
-    screen = show()
+    (tmp_path / "home" / ".app").write_text("")
+    screen = show(storage=Storage(Thing("app", "app-0", "App 0", 9_000_000, data=2_000_000)))
     screen.care.show()
     go(screen, "App 0")
     go(screen, "Uninstall")
-    assert labels(screen) == ["Cancel", "Uninstall", "Uninstall and delete its settings"] and screen.panel.focus == 0
-    assert screen.panel.choices[2].value() == "2 MB" and "settings stay" in screen.panel.lines[1] and "~/.app" in screen.panel.lines[1]
+    assert labels(screen) == ["Cancel", "Uninstall", "Uninstall and delete what it remembers"] and screen.panel.focus == 0
+    said = " ".join(screen.panel.lines)
+    assert screen.panel.choices[2].value() == "2 MB" and "such as settings and saves, stays, unless" in said and "~/.app" in said and "Raspberry Pi OS" not in said
     look(screen)
     press(screen, "RETURN")
     assert screen.panel.title == "App 0" and not any(asked[0] == "remove" for asked in fake.asked)
     go(screen, "Uninstall")
-    go(screen, "Uninstall and delete its settings")
-    assert fake.asked[-2:] == [("remove", "app-0", True), ("look", False)] and screen.panel.title == "Apps"
+    go(screen, "Uninstall and delete what it remembers")
+    assert fake.asked[-2:] == [("remove", "app-0", True, False), ("look", False)] and screen.panel.title == "Apps"
+
+
+def test_packages_only_go_after_somebody_has_read_that(show, fake):
+    screen = show()
+    screen.care.uninstall("app-0")
+    assert ("app-0", True) in fake.weighed
+    fake.change(goes={"app-0": (("kodi", "libkodi"), 300_000_000)})
+    run(screen, 0.05)
+    assert "What only this app needs from Raspberry Pi OS goes as well, 300 MB: kodi and libkodi." in " ".join(screen.panel.lines)
+    look(screen)
+    go(screen, "Uninstall")
+    assert ("remove", "app-0", False, True) in fake.asked
+
+
+def test_what_it_costs_is_there_before_somebody_gets_it(show, fake):
+    screen = show(storage=Storage())
+    press(screen, "DOWN", "RETURN", "DOWN", "RIGHT", "RETURN")
+    before = look(screen)
+    assert screen.shop.open == "app-3" and ("app-3", False) in fake.weighed
+    fake.change(costs={"app-3": Cost(40_000_000, 90_000_000, 500_000_000)})
+    assert (look(screen)[495:550, 520:1220] != before[495:550, 520:1220]).any() and screen.shop.buttons(screen.shop.chosen())[0][0] == "Get"
+    fake.change(costs={"app-3": Cost(40_000_000, 90_000_000, 500_000_000, lacking=70_000_000)})
+    assert screen.shop.buttons(screen.shop.chosen())[0][0] == "Make room"
+    look(screen)
+    press(screen, "RETURN")
+    assert screen.panel.title.startswith("Storage") and fake.asked[-1][0] != "get"
+    press(screen, "ESCAPE")
+    assert screen.panel is None and screen.shop.open == "app-3"
+
+
+def test_what_all_updates_cost(show, fake):
+    screen = show(storage=Storage())
+    screen.care.show()
+    assert {("app-1", False), ("pi-home", False)} <= fake.weighed and screen.panel.choices[0].value() == "2 updates"
+    fake.change(costs={"app-1": Cost(40_000_000, 0, 0, update=True), "pi-home": Cost(2_000_000, 0, 0, update=True)})
+    assert screen.panel.choices[0].value() == "2 updates, up to 42 MB"
+    fake.change(lacking=70_000_000)
+    run(screen, 0.05)
+    assert labels(screen)[0] == "Make room" and screen.panel.choices[0].value() == "70 MB are missing"
+    go(screen, "App 1")
+    look(screen)
+    assert "Downloads up to 40 MB" in screen.panel.lines[1]
+    fake.change(lacking=0)
+    screen.care.show()
+    go(screen, "Update everything")
+    assert fake.asked[-1] == ("get", "app-1", "pi-home")
 
 
 def test_an_app_that_is_being_updated_does_not_start(show, fake):

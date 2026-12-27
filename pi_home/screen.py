@@ -22,6 +22,7 @@ from .pads import Pads
 from .saver import Saver
 from .settings import OPTIONS
 from .shop import ORANGE, WHITE, Care, Shop
+from .storing import ROW as STORING, Storing
 
 log = logging.getLogger(__name__)
 
@@ -33,9 +34,10 @@ GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole
 REST = 1800                                 # seconds of the screen saver until the display stays black
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
-         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2")
+         "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down")
 BAR = W / 2 - 180, W / 2 + 250                # where a bar in a panel begins and ends
 MOST = 6                                    # choices of a panel that are seen at once. One more without any lines above them
+SPACE, ARROW = 12, 60                       # above the choices that always stay in sight, and beside a long list for its arrows
 CORNER_ROW, TILES, BUTTONS = -1, 0, 1       # what somebody goes through with "up" and "down"
 
 
@@ -69,6 +71,8 @@ class Choice:
     step: object = None         # what "left" and "right" do. It gets -1 or 1
     share: object = None        # a function that says how much of a bar is filled, from 0 to 1
     place: object = None        # what a click on that bar does. It gets such a number
+    mark: object = None         # a function that says whether the box in front of it has a check mark
+    color: object = None        # a function that says the color of a small square in front of it
 
 
 @dataclass
@@ -84,6 +88,11 @@ class Panel:
     width: int = 640
     first: int = 0              # the first choice that is seen, if there are more than MOST
     tells: bool = False         # whether it says by itself what happens in the network or the store
+    kept: int = 0               # so many choices at the end always stay in sight, below a list that may be long
+    rows: int = 0               # how many choices are seen at once, if not MOST
+    high: int = 0               # room between the lines and the choices, for a picture
+    paint: object = None        # draws it. It gets the look, the left and the upper edge, and the width
+    before: int = 0             # the choice in the list that had the focus last
 
     def __post_init__(self):
         self.focus = next((number for number, choice in enumerate(self.choices) if number >= self.focus and choice.act), 0)
@@ -91,7 +100,27 @@ class Panel:
     @property
     def most(self):
         """How many choices are seen at once."""
-        return min(MOST if self.lines or self.codes else MOST + 1, len(self.choices))
+        return min(self.rows or (MOST if self.lines or self.codes else MOST + 1), len(self.choices))
+
+    @property
+    def long(self):
+        """Whether the list above the choices that stay in sight has more than is seen. It then gets arrows, because a finger cannot go on beyond its end."""
+        return self.kept > 0 and len(self.choices) > self.most
+
+    def jump(self, down):
+        """From the list to the choices that stay in sight, or back."""
+        end = len(self.choices) - self.kept
+        if down and self.focus < end:
+            self.before = self.focus
+            self.focus = next((number for number in range(end, len(self.choices)) if self.choices[number].act), self.focus)
+        elif not down and self.focus >= end:
+            self.focus = next((number for number in (self.before, *range(end)) if number < end and self.choices[number].act), self.focus)
+
+    def turn(self, by):
+        """Go on in the list by as many choices as are seen, less one."""
+        end, far = len(self.choices) - self.kept, max(1, self.most - self.kept - 1)
+        at = min(end - 1, max(0, (self.first + self.most - self.kept - 1 if by > 0 else self.first) + by * far))
+        self.focus = next((number for number in (*range(at, end), *range(at, -1, -1)) if self.choices[number].act), self.focus)
 
 
 def ease(t):
@@ -133,12 +162,12 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, focus="", message="", hidden=False):
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
-        self.sound = sound
+        self.sound, self.storage = sound, storage
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -158,6 +187,7 @@ class Screen:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
         self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
+        self.storing = Storing(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -220,6 +250,7 @@ class Screen:
             *([Choice("Sound", self.hearing.from_settings, self.hearing.short)] if self.hearing.there else []),
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
+            *([Choice(STORING, self.storing.from_settings, self.storing.short)] if self.storage is not None else []),
             Choice("Close", lambda: False),
         ]
         self.panel = Panel("Settings", choices, focus=next((number for number, choice in enumerate(choices) if choice.label == focus), 0))
@@ -291,6 +322,8 @@ class Screen:
         elif word in ("left", "right"):
             if panel.choices[panel.focus].step:
                 panel.choices[panel.focus].step(1 if word == "right" else -1)
+            elif panel.kept:
+                panel.jump(word == "right")
         elif word == "ok" and not panel.choices[panel.focus].act():
             self.panel = None
 
@@ -303,6 +336,10 @@ class Screen:
             self.keys.point(x, y, click)
             return
         if self.panel is not None:
+            for by, cx, cy in self._arrows(self.panel) if click else ():
+                if abs(x - cx) < 32 and abs(y - cy) < 32:
+                    self.panel.turn(by)
+                    return
             for number, (cx, cy, w, h) in self._rows(self.panel):
                 if abs(x - cx) < w / 2 and abs(y - cy) < h / 2 and self.panel.choices[number].act:
                     self.panel.focus, choice = number, self.panel.choices[number]
@@ -349,15 +386,24 @@ class Screen:
 
     @staticmethod
     def _size(panel):
-        return (max(900, 390 * len(panel.codes)) if panel.codes else panel.width), 118 + 70 * panel.most + 40 * len(panel.lines) + (372 if panel.codes else 0)
+        return (max(900, 390 * len(panel.codes)) if panel.codes else panel.width), 118 + 70 * panel.most + 40 * len(panel.lines) + (372 if panel.codes else 0) + panel.high + (SPACE if panel.kept else 0)
 
     def _rows(self, panel):
         """(number, (middle and size)) of the choices that are seen."""
         width, height = self._size(panel)
-        seen = panel.most
-        panel.first = max(0, min(len(panel.choices) - seen, max(panel.focus - seen + 2, min(panel.first, panel.focus - 1))))
-        top = H / 2 + height / 2 - 24 - 70 * seen + 35
-        return [(panel.first + row, (W / 2, top + row * 70, width - 56, 60)) for row in range(seen)]
+        kept = panel.kept
+        seen, count, focus = panel.most - kept, len(panel.choices) - kept, panel.focus if panel.focus < len(panel.choices) - kept else panel.first + 1
+        panel.first = max(0, min(count - seen, max(focus - seen + 2, min(panel.first, focus - 1))))
+        top, less = H / 2 + height / 2 - 24 - 70 * (seen + kept) + 35, ARROW if panel.long else 0
+        found = [(panel.first + row, (W / 2 - less / 2, top - (SPACE if kept else 0) + row * 70, width - 56 - less, 60)) for row in range(seen)]
+        return found + [(count + row, (W / 2, top + (seen + row) * 70, width - 56, 60)) for row in range(kept)]
+
+    def _arrows(self, panel):
+        """(-1 or 1, x, y) of the arrows beside a long list."""
+        if not panel.long:
+            return []
+        x, rows = W / 2 + self._size(panel)[0] / 2 - 28 - 24, self._rows(panel)
+        return [(-1, x, rows[0][1][1]), (1, x, rows[panel.most - panel.kept - 1][1][1])]
 
     # -- frames ---------------------------------------------------------------------------
     @property
@@ -539,7 +585,8 @@ class Screen:
         pen, (ok, back, home) = self.pen, self.pads.names
         pen.rect(34, 640, W - 68, 1, look.text, 0.35)
         app = self.apps[self.at] if self.apps and self.row == TILES and self.shop is None else None
-        if app:
+        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 640       # it lies on some of this. Half a word beside it would look broken
+        if app and not tall:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60
         if self.keys is not None:
@@ -550,8 +597,11 @@ class Screen:
             hints = [(ok, "OK" if self.shop.open else "More about it" if self.shop.offers else "Try again"), (back, "Back")]
         else:
             hints = [(ok, "Start" if self.row == TILES else "OK")] + ([(home, "Hold in an app to come home")] if app else [])
+        wall = W / 2 + self._size(self.panel)[0] / 2 + 12 if tall else 0
         for name, what in hints:
             x -= pen.width(what, 22)
+            if x - pen.width(name, 19, bold=True) - 32 < wall:
+                break
             pen.text(what, x, 680, 22, look.text, align=0.0)
             wide = max(32, pen.width(name, 19, bold=True) + 22)
             x -= wide + 10
@@ -576,12 +626,28 @@ class Screen:
             pen.text(below, x, top + 416, 24, look.text, bold=True, fit=350)
         if len(panel.codes) == 3:   # the first one is for other phones than the two beside it
             pen.rect(W / 2 - 186 - 1, top + 96, 2, 340, look.soft, 0.35)
+        if panel.paint:
+            panel.paint(look, W / 2 - width / 2 + 28, top + 84 + 40 * len(panel.lines), width - 56)
         for number, (x, y, w, h) in rows:
             self._draw_choice(look, panel.choices[number], number == panel.focus, x, y, w, h)
+        self._draw_arrows(look, panel)
         self._draw_signals(look, [(panel.choices[number], x + w / 2 - 24, y) for number, (x, y, w, _) in rows if panel.choices[number].signal is not None])
-        for more, y in (panel.first > 0, rows[0][1][1] - 40), (rows[-1][0] < len(panel.choices) - 1, rows[-1][1][1] + 40):
+        for more, y in ((panel.first > 0, rows[0][1][1] - 40), (rows[-1][0] < len(panel.choices) - 1, rows[-1][1][1] + 40)) if not panel.kept else ():
             if more:  # the list goes on
                 pen.plate(W / 2, y, 64, 5, 3, look.soft, 0.7)
+
+    def _draw_arrows(self, look, panel):
+        """Beside a long list: how far it goes on, and what a finger or a mouse uses for that."""
+        arrows, count, seen = self._arrows(panel), len(panel.choices) - panel.kept, panel.most - panel.kept
+        for by, x, y in arrows:
+            on = panel.first > 0 if by < 0 else panel.first < count - seen
+            self.pen.plate(x, y, 48, 60, 14, look.key, 1.0 if on else 0.5)
+            self.pen.draw(self.icons["up" if by < 0 else "down"], x, y, 30, 30, color=look.text, alpha=1.0 if on else 0.3)
+        if arrows and seen > 2:
+            x, low, high = arrows[0][1], arrows[0][2] + 40, arrows[1][2] - 40
+            long = max(24, (high - low) * seen / count)
+            self.pen.plate(x, (low + high) / 2, 6, high - low, 3, look.soft, 0.25)
+            self.pen.plate(x, low + long / 2 + (high - low - long) * panel.first / (count - seen), 6, long, 3, look.soft)
 
     def _draw_choice(self, look, choice, focus, x, y, w, h):
         pen, left, right = self.pen, x - w / 2 + 24, x + w / 2 - 24
@@ -591,6 +657,17 @@ class Screen:
             pen.plate(x, y, w, h, 14, look.key)
         if choice.signal is not None:
             right -= 76             # see _draw_signals
+        if choice.color is not None:
+            pen.rect(left, y - 7, 14, 14, choice.color())
+            left += 28
+        if choice.mark is not None:
+            marked = choice.mark()
+            pen.plate(left + 16, y, 32, 32, 8, look.accent if marked else look.soft)
+            if marked:
+                pen.draw(self.icons["check"], left + 16, y, 26, 26, color=look.panel)
+            else:
+                pen.plate(left + 16, y, 26, 26, 5, look.key)
+            left += 50
         if choice.icon:
             pen.draw(self.icons[choice.icon], left + 16, y, 34, 34, color=look.text)
             left += 50

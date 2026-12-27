@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image as Picture
 
 from .draw import W, rounded
-from .store import SELF, cover_file, kept, losses, places, size_of
+from .files import words as amount
+from .store import SELF, cover_file, farewell, kept, losses, places
 
 log = logging.getLogger(__name__)
 
@@ -68,9 +69,11 @@ class Shop:
         mine, back = now.mine.get(offer.id), ("Back", self._close)
         if offer.id in now.waiting:
             return [back]
+        cost = now.costs.get(offer.id)
+        room = ("Make room", screen.storing.from_corner) if cost is not None and cost.lacking and screen.storage is not None else None
         if mine is None:
-            return [("Get", lambda: screen.store.get(offer.id)), back]
-        found = [("Update", lambda: screen.store.get(offer.id))] if offer.id in now.updates else []
+            return [room or ("Get", lambda: screen.store.get(offer.id)), back]
+        found = [room or ("Update", lambda: screen.store.get(offer.id))] if offer.id in now.updates else []
         app = next((app for app in screen.apps if app.id == offer.id), None)
         if app is not None:
             found.append(("Start", lambda: screen.start(app)))
@@ -255,10 +258,17 @@ class Shop:
             pen.text(words, TEXT, 496, 22, look.text, align=0.0, fit=wide - 90)
             pen.text(share, TEXT + wide, 496, 22, look.accent, align=1.0, bold=True)
             self._draw_bar(look, TEXT, 526, wide)
+        elif how in ("get", "update"):
+            self.screen.store.weigh(offer.id)       # what is known already stays for a while
+            cost = self.now.costs.get(offer.id)
+            said = "Looking how much room it takes" + "." * (1 + int(self.screen.time * 2) % 3) if cost is None else cost.shortage(offer.name) if cost.lacking else cost.words()
+            loud = cost is not None and cost.lacking > 0
+            for number, line in enumerate(pen.lines(said, 20, wide, bold=loud, most=2)):
+                pen.text(line, TEXT, 502 + number * 25, 20, look.text if loud else look.soft, align=0.0, bold=loud)
         places = self._places(offer)
         self.button = min(self.button, len(places) - 1)
         for number, (label, left, across) in enumerate(places):
-            main = label in ("Get", "Update", "Start") and number == 0
+            main = label in ("Get", "Update", "Start", "Make room") and number == 0
             if number == self.button and self.screen.panel is None:
                 pen.ring(left + across / 2, BUTTON_Y, across, BUTTON_H, 18, self.screen.glow(look), thick=5.0, glow=10.0)
             pen.plate(left + across / 2, BUTTON_Y, across, BUTTON_H, 18, (ORANGE if label == "Update" else look.accent) if main else look.panel)
@@ -280,8 +290,9 @@ class Care:
         now = self.now
         if now.waiting:
             return "Busy"
-        count = len(now.updates)
-        return f"{count} update{'s' if count > 1 else ''}" if count else f"{len(now.mine) - (SELF in now.mine)} installed"
+        count, costs = len(now.updates), [now.costs[number] for number in now.updates if number in now.costs]
+        size = f", up to {amount(sum(cost.download for cost in costs))}" if count and len(costs) == count else ""
+        return f"{count} update{'s' if count > 1 else ''}{size}" if count else f"{len(now.mine) - (SELF in now.mine)} installed"
 
     def _how(self, number):
         """The version of an app, or what happens to it."""
@@ -315,6 +326,8 @@ class Care:
         def rows():
             now = self.now
             found = [self.choice("Update everything", self._all, lambda: self.short())] if now.updates and not now.waiting else []
+            if now.lacking and self.screen.storage is not None:
+                found.insert(0, self.choice("Make room", self.screen.storing.from_settings, lambda: f"{amount(self.now.lacking)} are missing"))
             for number, mine in sorted(now.mine.items(), key=lambda item: (item[0] == SELF, item[1].name.lower())):
                 found.append(self.choice(mine.name, lambda number=number: self.one(number), lambda number=number: self._how(number)))
             return [*found, self.choice("Look for updates", self._look, self._checked), self.choice("Back", self._to_settings)]
@@ -322,14 +335,15 @@ class Care:
         def update(panel):
             now, line = self.now, self._line()
             panel.lines = (line,) if line else ()
-            seen = tuple(now.mine), now.updates, bool(now.waiting)
+            self.screen.store.weigh(*now.updates)
+            seen = tuple(now.mine), now.updates, bool(now.waiting), now.lacking
             if seen != update.seen:
                 update.seen, label = seen, panel.choices[panel.focus].label
                 panel.choices = rows()
                 panel.focus = next((at for at, choice in enumerate(panel.choices) if choice.label == label), 0)
 
         self.screen.store.look()
-        update.seen = tuple(self.now.mine), self.now.updates, bool(self.now.waiting)
+        update.seen = tuple(self.now.mine), self.now.updates, bool(self.now.waiting), self.now.lacking
         return self._open("Apps", rows(), back=self._to_settings, update=update, focus=focus)
 
     def _to_settings(self):
@@ -342,7 +356,9 @@ class Care:
 
     def _checked(self):
         now = self.now
-        return "Looking" + "." * (1 + int(self.screen.time * 2) % 3) if now.looking else "" if not now.checked else "All are the newest" if not now.updates else ""
+        if now.looking:
+            return "Looking" + "." * (1 + int(self.screen.time * 2) % 3)
+        return "" if now.updates or not now.checked else "All are the newest" if not now.failed else "Not known right now"
 
     def _all(self):
         self.screen.store.get(*sorted(self.now.updates, key=lambda number: number == SELF))  # itself last, because it starts again afterwards
@@ -358,6 +374,12 @@ class Care:
             self.screen.store.get(number)
             return self.show()
 
+        def update(panel):
+            cost = self.now.costs.get(number)
+            if number in self.now.updates:
+                self.screen.store.weigh(number)
+                panel.lines = (version, *(self.screen.pen.lines(cost.shortage(mine.name) if cost.lacking else cost.words(), 23, 720) if cost is not None else ()))
+
         choices = []
         if number in now.updates:
             choices.append(self.choice(f"Update to {offer.version}", get))
@@ -366,10 +388,10 @@ class Care:
         choices.append(self.choice("Back", self.show))
         said = {"own": "It has not come from the Pi Store. So it is never updated from there.", "clone": f"This copy is of {day(mine.date)}."}
         version = f"Version {mine.version}" if mine.version else said.get(mine.kind, "")
-        return self._open(mine.name, choices, (version,), back=self.show, update=lambda panel: None)
+        return self._open(mine.name, choices, (version,), back=self.show, update=update)
 
-    def uninstall(self, number, *, from_shop=False):
-        """Ask before anything goes."""
+    def uninstall(self, number, *, from_shop=False, back=None, done=None):
+        """Ask before anything goes. ``back`` and ``done``: where that leads, if not to the panel with the apps."""
         mine = self.now.mine.get(number)
         if mine is None:
             return True
@@ -380,16 +402,27 @@ class Care:
 
         def act(data):
             def go():
-                self.screen.store.remove(number, data=data)
-                return leave() if from_shop else self.show()
+                self.screen.store.remove(number, data=data, packages=bool(farewell(self.now.goes.get(number))))     # they only go if somebody has read that here
+                return leave() if from_shop else (done or self.show)()
             return go
 
-        back = leave if from_shop else lambda: self.one(number)
-        things, lines = kept(mine.data), [losses(self.now, number)]
+        def update(panel):
+            self.screen.store.weigh(number, going=True)
+            more = farewell(self.now.goes.get(number))
+            if more != update.more:
+                update.more = more
+                panel.lines = tuple(part for line in (*lines, more) for part in self.screen.pen.lines(line, 23, 720))
+
+        back = back or (leave if from_shop else lambda: self.one(number))
+        things, lines, update.more = kept(mine.data), [losses(self.now, number)], ""
         choices = [self.choice("Cancel", back), self.choice("Uninstall", act(False))]
         if things:
-            size = megabytes(size_of(things))
-            lines.append(f"Its settings stay, unless you delete them as well: {places(things)}")
-            choices.append(self.choice("Uninstall and delete its settings", act(True), lambda: size))
-        lines = tuple(part for line in lines for part in self.screen.pen.lines(line, 23, 720))
-        return self._open(f"Uninstall {mine.name}?", choices, lines, back=back, update=lambda panel: None)
+            lines.append(f"What it remembers, such as settings and saves, stays, unless you delete that as well: {places(things)}")
+            choices.append(self.choice("Uninstall and delete what it remembers", act(True), lambda: self._remembered(number)))
+        shown = tuple(part for line in lines for part in self.screen.pen.lines(line, 23, 720))
+        return self._open(f"Uninstall {mine.name}?", choices, shown, back=back, update=update)
+
+    def _remembered(self, number):
+        """How much that is, as far as it is known. Adding it up here would hold up the picture."""
+        thing = self.screen.storage.now.thing("app", number) if self.screen.storage is not None else None
+        return amount(thing.data + thing.cache) if thing is not None else ""

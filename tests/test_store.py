@@ -26,7 +26,7 @@ class Shop:
     """The internet: places with code, and the list."""
 
     def __init__(self, folder):
-        self.folder, self.apps, self.pictures, self.asked, self.away, self.busy = folder, {}, {}, [], False, False
+        self.folder, self.apps, self.pictures, self.asked, self.away, self.busy, self.same = folder, {}, {}, [], False, False, 0
 
     def publish(self, number, version, date=1000, *, code="", broken=False, **facts):
         """A new version of an app."""
@@ -48,12 +48,19 @@ class Shop:
         }
         return place
 
-    def load(self, address, most):
+    def load(self, address, most, tags=None):
         self.asked.append(address)
         if self.away:
             raise Trouble(store.OFFLINE)
         if address == LIST:
-            return json.dumps({"format": 1, "apps": list(self.apps.values())}).encode()
+            text = json.dumps({"format": 1, "apps": list(self.apps.values())}).encode()
+            if tags is not None:
+                name, before = f'"{len(text)}-{sum(text)}"', tags.get(address)
+                if name == before:
+                    self.same += 1
+                    raise store.Same
+                tags[address] = name
+            return text
         if self.busy:
             raise Trouble("HTTP Error 503: Backend.max_conn reached")
         return b"picture"
@@ -133,6 +140,41 @@ def test_a_short_problem_of_the_store_is_not_seen(monkeypatch):
     assert not slept, "it is really not there"
 
 
+def test_the_other_computers_of_github_help_out(monkeypatch):
+    """Those for single files had a problem for hours on 2026-12-26, with "Backend.max_conn reached"."""
+    asked, slept, codes = [], [], {store.RAW: 503, store.FILES: 0}
+
+    class Answer(io.BytesIO):
+        headers = {"ETag": '"two"'}
+
+    def answer(request, timeout):
+        asked.append((request.full_url, request.headers.get("Accept"), request.headers.get("If-none-match")))
+        code = next(code for begin, code in codes.items() if request.full_url.startswith(begin))
+        if code:
+            raise store.urllib.error.HTTPError("x", code, "Backend.max_conn reached", None, None)
+        return Answer(b"list")
+    monkeypatch.setattr(store.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(store.time, "sleep", slept.append)
+    first, second = "https://raw.githubusercontent.com/a/pi-store/main/covers/x.jpg", "https://api.github.com/repos/a/pi-store/contents/covers/x.jpg?ref=main"
+    tags = {first: '"one"'}
+    assert load(first, 10, tags) == b"list" and not slept and tags == {first: '"one"', second: '"two"'}
+    assert asked == [(first, None, '"one"'), (second, "application/vnd.github.raw+json", None)]
+    codes[store.FILES] = 304
+    with pytest.raises(store.Same):
+        load(first, 10, tags)
+    assert asked[-1][2] == '"two"' and not slept
+    codes[store.FILES], asked[:] = 403, []
+    with pytest.raises(Trouble, match="problem right now"):
+        load(first, 10)
+    assert slept == [1.0, 3.0] and len(asked) == 6, "too many files for one hour, so it is up to the first one"
+    codes[store.RAW], asked[:] = 404, []
+    with pytest.raises(Trouble):
+        load(first, 10)
+    assert len(asked) == 1, "it is really not there"
+    assert store.ways(store.CATALOG)[1][0] == "https://api.github.com/repos/RandyNorthrup/pi-store/contents/catalog.json?ref=main"
+    assert len(store.ways("https://example.org/a/b/c/d")) == 1
+
+
 def test_whose_fault_it_is(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PAUSES", (0,))
 
@@ -182,7 +224,7 @@ def test_what_an_app_remembers_goes_only_if_somebody_wants_that(shop, pi):
     (home / ".local" / "share" / "other").mkdir()
     (home / ".local" / "share" / "studio" / "deep" / "visuals").write_bytes(b"x" * 1000)
     (home / ".studio.json").write_text("{}")
-    assert store.size_of(store.kept(pi.now.mine["studio"].data)) >= 1002
+    assert [path.name for path in store.kept(pi.now.mine["studio"].data)] == [".studio.json", "studio"]
     pi.remove("studio", data=True)
     do(pi)
     assert not (home / ".studio.json").exists() and os.listdir(home / ".local" / "share") == ["other"] and pi.now.good
@@ -387,6 +429,24 @@ def test_two_folders_change_places_in_one_step(tmp_path):
 def test_without_that_step_it_takes_two(pi, racing, monkeypatch):
     monkeypatch.setattr(store, "_exchange", lambda *_: False)
     assert do(pi, ("get", "racing")).good and (racing / "version").read_text() == "1.1.0" and os.listdir(racing.parent) == ["racing"]
+
+
+def test_an_app_that_somebody_has_copied_is_noticed(pi, shop, tmp_path):
+    def copy(number):
+        (tmp_path / "apps" / number).mkdir(parents=True)
+        (tmp_path / "apps" / number / "pi-home.json").write_text('{"name": "Mine", "command": ["python3", "x.py"]}')
+    copy("mine")
+    pi.step()
+    assert "mine" not in pi.now.mine
+    pi.rest()
+    pi.step()
+    assert pi.now.mine["mine"].kind == "own", "after another app has ended, which is when the home screen shows it as well"
+    copy("too")
+    shop.away = True
+    now = look(pi)
+    assert now.failed and "too" in now.mine, "that needs no internet"
+    shop.away = False
+    assert not look(pi).failed
 
 
 def test_an_app_that_comes_back_after_a_power_cut_is_shown(pi, racing, tmp_path):
@@ -597,3 +657,170 @@ def test_by_hand(shop, tmp_path, monkeypatch, capsys):
     assert store.main(["--update"]) == 0 and (Path.home() / "apps" / "racing" / "version").read_text() == "1.1.0"
     shop.away = True
     assert store.main(["--update"]) == 1 and "internet" in capsys.readouterr().err
+
+
+# -- how much room, and nothing twice ------------------------------------------------------
+def disk(monkeypatch, free, total=100_000_000_000):
+    monkeypatch.setattr(store.shutil, "disk_usage", lambda _path: store.shutil._ntuple_diskusage(total, total - free, free))
+
+
+def test_the_list_only_comes_when_it_has_changed(shop, pi, tmp_path):
+    shop.publish("racing", "1.0.0")
+    assert look(pi).offers and shop.same == 0
+    assert look(pi).offers and shop.same == 1 and pi.now.checked
+    again = Store(tmp_path / "apps", home=tmp_path / "pi-home", address=LIST)
+    again.begin()
+    assert [offer.id for offer in look(again).offers] == ["racing"] and shop.same == 2, "it is still known after a restart"
+    shop.publish("racing", "1.1.0", 2000)
+    assert look(again).offers[0].version == "1.1.0" and shop.same == 2
+    (tmp_path / "store" / "catalog.json").write_text("{")
+    lost = Store(tmp_path / "apps", home=tmp_path / "pi-home", address=LIST)
+    lost.begin()
+    assert look(lost).offers and shop.same == 2, "without the list itself its name is of no use"
+
+
+def test_a_server_that_says_nothing_has_changed(monkeypatch):
+    asked = []
+
+    class Answer(io.BytesIO):
+        headers = {"ETag": '"one"'}
+
+    def answer(request, timeout):
+        asked.append(request.headers.get("If-none-match"))
+        if asked[-1] == '"one"':
+            raise store.urllib.error.HTTPError("x", 304, "Not Modified", None, None)
+        return Answer(b"list")
+    monkeypatch.setattr(store.urllib.request, "urlopen", answer)
+    tags = {}
+    assert load("https://example.org/x", 10, tags) == b"list" and tags == {"https://example.org/x": '"one"'}
+    with pytest.raises(store.Same):
+        load("https://example.org/x", 10, tags)
+    assert asked == [None, '"one"']
+
+
+def packs(folder):
+    return sum(file.stat().st_size for file in (folder / ".git" / "objects").rglob("*") if file.is_file())
+
+
+def test_an_update_only_brings_what_has_changed(shop, pi, tmp_path, monkeypatch):
+    place = shop.publish("racing", "1.0.0")
+    (place / "film").write_bytes(os.urandom(1_000_000))
+    shop.publish("racing", "1.0.1")
+    look(pi)
+    do(pi, ("get", "racing"))
+    folder, came, git_of_store = tmp_path / "apps" / "racing", [], store.git
+    assert packs(folder) > 1_000_000
+
+    def listen(where, *words, **options):
+        said = git_of_store(where, *words, **options)
+        if words[0] == "fetch":
+            came.append(packs(where))
+        return said
+    monkeypatch.setattr(store, "git", listen)
+    (place / "second").write_bytes(os.urandom(50_000))
+    shop.publish("racing", "1.1.0", 2000)
+    look(pi)
+    now = do(pi, ("get", "racing"))
+    assert now.good and now.mine["racing"].version == "1.1.0" and now.mine["racing"].kind == "store"
+    assert len(came) == 1 and 50_000 < came[0] < 100_000, "the film was here already"
+    assert (folder / "film").stat().st_size == 1_000_000 and (folder / "second").exists()
+    assert not (folder / ".git" / "objects" / "info" / "alternates").exists() and git(folder, "rev-list", "--count", "HEAD") == "1", "no history"
+    assert git(folder, "fsck", "--full") == "" and 1_000_000 < packs(folder) < 1_200_000 and git(folder, "for-each-ref") == ""
+    (place / "film").unlink()
+    shop.publish("racing", "1.2.0", 3000)
+    look(pi)
+    assert do(pi, ("get", "racing")).good and packs(folder) < 100_000, "what only the old version needed is gone"
+
+
+def test_an_update_comes_as_a_whole_if_the_old_version_is_damaged(shop, pi, racing):
+    for file in (racing / ".git" / "objects" / "pack").glob("*.pack"):
+        file.chmod(0o600)
+        file.write_bytes(b"")
+    mine = store.replace(pi.now.mine["racing"], kind="store")
+    assert not store._download_changes(pi.now.offer("racing"), racing, store._room(racing.parent, "new"), lambda *_: None)
+    assert mine.folder == racing
+
+
+def test_what_an_app_costs(shop, pi, monkeypatch):
+    shop.publish("racing", "1.0.0")
+    shop.apps["racing"].update(size=50_000_000, download=20_000_000, packages=["one", "two"])
+    look(pi)
+    disk(monkeypatch, 1_000_000_000)
+    monkeypatch.setattr(store, "missing", list)
+    monkeypatch.setattr(store.debian, "cost", lambda _names: (30_000_000, 90_000_000))
+    pi.weigh("racing", "nothing")
+    pi.step(), pi.step()
+    cost = pi.now.costs["racing"]
+    assert (cost.download, cost.after, cost.needed, cost.lacking) == (50_000_000, 160_000_000, 150_000_000 + 120_000_000 + store.SPARE, 0) and "nothing" not in pi.now.costs
+    assert cost.words() == "Downloads about 50 MB, and then takes about 160 MB on the card, with what it needs from Raspberry Pi OS."
+    pi.weigh("racing")
+    assert not pi._asked, "that is known for a while"
+    disk(monkeypatch, 500_000_000)
+    look(pi)
+    now = do(pi, ("get", "racing"))
+    assert not now.good and now.lacking == 70_000_000 and now.note == "There is not enough space on the SD card for Racing. 70 MB are missing."
+    pi.weigh("racing")
+    pi.step()
+    assert pi.now.costs["racing"].lacking == 70_000_000 and "70 MB are missing" in pi.now.costs["racing"].shortage("Racing")
+    monkeypatch.setattr(store.debian, "cost", lambda _names: None)
+    pi._weighed.clear()
+    pi.weigh("racing")
+    pi.step()
+    assert "not known yet" in pi.now.costs["racing"].words(), "nobody promises what they do not know"
+
+
+def test_what_an_update_costs(shop, pi, racing, monkeypatch):
+    shop.apps["racing"].update(size=5_000_000, packages=[])
+    look(pi)
+    pi.weigh("racing")
+    pi.step()
+    cost = pi.now.costs["racing"]
+    assert cost.update and cost.words().startswith("Downloads up to 5 MB, and then takes about ") and "more than before." in cost.words()
+    assert "less than before" in store.Cost(1, -5_000_000, 0, update=True).words() and "as much room as before" in store.Cost(1, 5, 0, update=True).words()
+
+
+def test_which_packages_an_app_needs_that_is_not_here(shop, pi, monkeypatch):
+    shop.publish("racing", "1.0.0")
+    (offer,) = look(pi).offers
+    asked = []
+
+    def answer(address, _most, _tags=None):
+        asked.append(address)
+        return answer.text
+    monkeypatch.setattr(store, "load", answer)
+    offer = store.replace(offer, code="https://github.com/x/racing")
+    for answer.text, names in (b'{"packages": ["python3-av"]}', ("python3-av",)), (b"{}", ()), (b"[", None), (b"[]", None), (b'{"packages": ["-y"]}', None):
+        assert store.needs(offer) == names
+    assert asked[0] == f"https://raw.githubusercontent.com/x/racing/{offer.commit}/pi-home.json"
+    assert store.needs(store.replace(offer, packages=("a",))) == ("a",) and store.needs(store.replace(offer, id="pi-home")) == () and len(asked) == 5
+
+
+def test_packages_that_only_this_app_needed_go_with_it(shop, pi, monkeypatch, tmp_path):
+    shop.publish("racing", "1.0.0", packages=["one", "two"])
+    shop.publish("studio", "1.0.0", packages=["two"])
+    monkeypatch.setattr(store, "missing", lambda _names: [])
+    monkeypatch.setattr(store.debian, "missing", lambda _names: [])
+    monkeypatch.setattr(store.debian, "going", lambda names, _apps, without: (tuple(names), 5_000_000))
+    asked = []
+    monkeypatch.setattr(store.debian, "clean", asked.append)
+    look(pi)
+    do(pi, ("get", "racing", "studio"))
+    store.debian.LIST.write_text("one\ntwo\ngit\n")
+    pi.weigh("racing", going=True)
+    pi.step()
+    assert pi.now.goes["racing"] == ((), 0), "without the helper nothing can go"
+    Path(store.debian.HELPER).write_text("")
+    pi._weighed.clear()
+    pi.weigh("racing", going=True)
+    pi.step()
+    assert pi.now.goes["racing"] == (("one",), 5_000_000)
+    assert store.farewell(pi.now.goes["racing"]) == "What only this app needs from Raspberry Pi OS goes as well, 5 MB: one." and store.farewell(None) == ""
+    assert store.farewell((("a", "b", "c", "d"), 1000)).endswith(": a, b and 2 others.")
+    assert do(pi, ("remove", "racing")).good and not asked, "nobody has said that they go"
+    do(pi, ("get", "racing"))
+    pi.remove("racing", packages=True)
+    assert do(pi).good and asked == ["packages"]
+    do(pi, ("get", "racing"))
+    pi.remove("studio", packages=True)
+    do(pi)
+    assert asked == ["packages"], "the other one needs it still"

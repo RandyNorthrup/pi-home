@@ -85,13 +85,13 @@ def places():
     return tuple(nm.Place(f"Network {number}", 95 - number * 4, "password") for number in range(20))
 
 
-def home(folder):
+def home(folder, **more):
     """The home screen with four apps, a Wi-Fi, a hotspot and Bluetooth."""
     now = network.Now(ready=True, radios=1, cable="off", wifi="Network 0", wifi_address="192.168.1.50", signal=70, level=-65, hotspot=True, guests=2, ssid="Pi Home", places=places(), known=frozenset({"Network 0"}))
     net, radio = SimpleNamespace(now=now, look=lambda **_: None, settings=settings.Settings()), Bluetooth()
     radio._radio, radio._devices = RADIO, devices()
     apps = [App(id=str(number), name=f"App number {number}", about="What this app is about, in one line", cover=None, folder=folder, command=["x"]) for number in range(4)]
-    return Screen(apps, net.settings, net=net, radio=radio, hidden=True)
+    return Screen(apps, net.settings, net=net, radio=radio, hidden=True, **more)
 
 
 def news(screen):

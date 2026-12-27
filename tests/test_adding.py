@@ -31,7 +31,10 @@ def values(screen):
 def test_from_the_settings_to_the_code_in_two_steps(show):
     screen = show()
     screen.settings_panel()
-    assert values(screen)["Files"] == "21.4 GB free"
+    assert values(screen)["Files"] == "Add with a phone or a PC", "how much is free is in the row of the storage, and two different numbers would only confuse"
+    screen.desk.files.room = lambda: 0
+    assert values(screen)["Files"] == "The card is full"
+    screen.desk.files.room = lambda: 21_400_000_000
     go(screen, "Files")
     assert screen.panel.codes == (("Open the page", f"http://192.168.1.20{ENDING}", "192.168.1.20"),), "the code brings a phone in without typing"
     assert screen.panel.lines == ("Or open 192.168.1.20:8080 in a browser and choose Files.",)

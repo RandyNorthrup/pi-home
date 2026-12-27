@@ -15,13 +15,13 @@ browser would show a file of somebody as a page.
 """
 
 import logging
-import os
 import re
 import socket
 import threading
 
 from . import share as shares
 from .files import Refused
+from .pace import step_back
 from .server import ASSETS, WEB, Handler, Server
 
 log = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ class Clerk(Handler):
         if not desk.hands.acquire(blocking=False):
             raise Refused("Too many files at once.")
         try:
-            _step_back()
+            step_back()
             self.expect(length)
             return desk.files.write(facts.get("id"), facts.get("at"), facts.get("turn"), length, facts.get("sum"), self.rfile.readinto1, self._hang_up)
         finally:
@@ -107,15 +107,6 @@ class Clerk(Handler):
             self.line.expect(PIECE, 2.0)
             while self.rfile.read1(65_536):
                 pass
-        except OSError:
-            pass
-
-
-def _step_back():
-    """The display and the games come first. On Linux every thread has a rank of its own."""
-    if hasattr(os, "setpriority"):
-        try:
-            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
         except OSError:
             pass
 

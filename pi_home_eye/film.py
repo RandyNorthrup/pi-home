@@ -34,7 +34,11 @@ class Film:
     def __init__(self, width, height):
         self.width, self.height = width, height
         self.begin, self.codecs = b"", ""
-        self._facts, self._count, self._end = None, 0, None
+        self._facts, self._count, self._zero, self._end = None, 0, None, None
+
+    def pause(self):
+        """Nobody looks any more. Whoever comes next begins with the next picture, and it does not last as long as the pause."""
+        self._end = None
 
     def add(self, data, key, when, length):
         """The piece for one picture. ``when`` and ``length`` are in seconds.
@@ -53,7 +57,7 @@ class Film:
             self._start(*self._facts)
         if self._end is None:
             self._end = round(when * SCALE)
-            self._zero = self._end
+            self._zero = self._end if self._zero is None else self._zero
         begin, least = self._end, round(length * SCALE / 2)
         self._end = max(begin + least, round((when + length) * SCALE))
         self._count += 1

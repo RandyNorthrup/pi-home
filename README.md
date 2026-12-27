@@ -53,7 +53,7 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows codes for the camera of the phone, and they follow the network. Without a hotspot, there is one code, for the page. With a hotspot beside your Wi-Fi, the first code is for phones that are in your Wi-Fi already, and the two on the right are for all others: join the hotspot, then open the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, and the apps. After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
 **Screen saver:** after three minutes without a touch the picture turns black, and light wanders through it: northern lights, a ribbon of fine threads, drops of color that melt into each other. The scenes take turns. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in.
 
@@ -135,17 +135,35 @@ The picture has 1280 × 720 points and 30 pictures a second. The Raspberry Pi pa
 
 ![The Pi Store](docs/screenshots/store.jpg)
 
-The orange bag opens it. Pick an app to read about it, and choose **Get**. The rest happens by itself, with the packages that the app needs, and you can go on meanwhile. The list of apps is in a repository of its own, [pi-store](https://github.com/RandyNorthrup/pi-store).
+The orange bag opens it. Pick an app to read about it, and choose **Get**. The page says before that how much is downloaded and how much room it takes. The rest happens by itself, with the packages that the app needs, and you can go on meanwhile. If there is not enough room, nothing begins: the page says how much is missing, and *Make room* leads to the storage. The list of apps is in a repository of its own, [pi-store](https://github.com/RandyNorthrup/pi-store).
 
-- **Updates:** a number at the bag tells how many there are. Update an app on its page, or all of them in *Settings → Apps*. Pi Home itself is among them. Nothing is updated without you, so nothing changes on the evening of a show.
-- **Uninstalling:** on the page of the app or in *Settings → Apps*. What an app remembers, such as its settings, stays for the next time. If you want that gone too, choose *Uninstall and delete its settings*.
+- **Updates:** a number at the bag tells how many there are. Update an app on its page, or all of them in *Settings → Apps*. Pi Home itself is among them. Only what has changed is downloaded. Nothing is updated without you, so nothing changes on the evening of a show.
+- **Uninstalling:** on the page of the app or in *Settings → Apps*. What an app remembers, such as its settings, stays for the next time. If you want that gone too, choose *Uninstall and delete what it remembers*. Packages of Raspberry Pi OS that only this app needed go as well, and the question names them.
 - **With a phone:** the page has a link *Pi Store*. As with the network, it asks for the code that the TV shows.
 
 A new version is put together beside the old one and changes places with it only when it is complete. So a lost connection or a power cut never leaves half an app behind. A copy that you have changed yourself, or that did not come from the store, is never replaced, and Pi Home tells you before you uninstall one.
 
-The store asks GitHub for the list after a start and then every six hours, and never while an app is on. It sends nothing about you or your apps, but as with every website, GitHub sees the address of your connection. Another list is possible: `PI_HOME_STORE` in the environment of the service is its address.
+The store asks GitHub for the list after a start and then every six hours, and never while an app is on. A list that is the same as before is not downloaded again. It sends nothing about you or your apps, but as with every website, GitHub sees the address of your connection. Another list is possible: `PI_HOME_STORE` in the environment of the service is its address.
 
 If a new version of Pi Home needs a change in the system, it runs its installer again by itself. That needs a user who may use `sudo` without a password, as the first user of many Raspberry Pis does. Otherwise it asks you to run `sudo pi-home/scripts/install.sh` once.
+
+## Storage
+
+![What takes the room](docs/screenshots/storage.jpg)
+
+*Settings → Storage* shows what takes the room on the card, the largest first: every app, every folder with your files, and the system. The first time it counts for a while. After that it only looks at what has changed.
+
+- **An app** has three parts: the app itself, what it remembers, and its cache, which comes back by itself. *Clear the cache* only takes the last one.
+- **A folder** shows its files, the largest first. Mark what should go, and choose *Delete*. It cannot be undone, so a question names what goes. With a controller, right leads from the files to the buttons below, and left leads back.
+- **Clean up** says what it frees before it begins: packages that are installed already, leftovers of interrupted downloads, programs that no app needs any more, old logs, and caches. Your files, what apps remember, Wi-Fis and paired devices always stay.
+
+**It also looks after the card by itself**, but never while an app is on. Downloaded packages go right after an installation, and leftovers once a day. The journal of the system keeps at most 50 MB, unless you have set another limit. When room gets short, everything goes that *Clean up* would take, caches last. Short means that less than 5 percent of the card are free, but at least 2 GB and at most 5 GB: a card that is nearly full gets slow and wears out, and the new version of a large app needs room beside the old one. If cleaning up is not enough, the home screen says so in one line, and the line leads here.
+
+**With a phone:** the page has a link *Storage*. As with the network, it asks for the code that the TV shows.
+
+![The storage on a phone](docs/screenshots/storage-phone.jpg)
+
+`scripts/storage.sh` sets up what only the system may delete, which are packages and logs. The installer runs it. Where it has not run yet, the page says so in one sentence, and everything else works.
 
 ## Your films, music, pictures and games
 
@@ -211,12 +229,13 @@ An app is a folder in your home folder, in `~/apps` or in `/opt`, with a file `p
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "packages": ["python3-pygame"],
   "data": [".my_app.json", ".local/share/my_app"],
+  "cache": [".cache/my_app"],
   "folders": [{"path": "Games/NES", "title": "Nintendo (NES)", "types": [".nes", ".zip"], "about": "Games for the NES"}],
   "handover": true
 }
 ```
 
-Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. `data` names the files and folders in the home folder where the app remembers something. They have to be its own, so every word of the name of the app has to be in their names, as in this example. People can delete them when they uninstall it. The home screen finds a new app the next time that it appears.
+Only `name` and `command` are needed. The cover is a square picture, best 512 × 512. `packages` are packages of Raspberry Pi OS. `data` names the files and folders in the home folder where the app remembers something. They have to be its own, so every word of the name of the app has to be in their names, as in this example. People can delete them when they uninstall it. `cache` names, by the same rule, what the app makes or downloads again by itself. Pi Home may empty it at any time while the app is not on, so nothing that somebody would miss may be in there. A cache may lie inside of `data`, but never the other way around. The home screen finds a new app the next time that it appears.
 
 To put it into the store, see [pi-store](https://github.com/RandyNorthrup/pi-store#adding-an-app).
 
@@ -259,6 +278,6 @@ ruff check .
 python scripts/bench_home.py
 ```
 
-`python scripts/bench_upload.py` measures how quickly the page for files takes a large file, and how much of the processor that needs.
+`python scripts/bench_upload.py` measures how quickly the page for files takes a large file, and how much of the processor that needs. `python scripts/bench_storage.py` counts 20,000 files, and measures whether the picture notices anything of it.
 
 It runs in a window on a workstation. `bench_home.py` measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).

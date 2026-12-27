@@ -9,10 +9,10 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pytest
 
-from pi_home import network, phones, settings, share, store, system, upload
+from pi_home import clean, network, packages, phones, settings, share, store, system, upload
 
 
-def away(_address, _most):
+def away(_address, _most, _tags=None):
     """Tests never leave this computer."""
     raise store.Trouble(store.OFFLINE)
 
@@ -30,10 +30,27 @@ def own_world(tmp_path, monkeypatch):
     monkeypatch.setattr(network, "REDIRECT", tmp_path / "network.nft")
     monkeypatch.setattr(network, "_ahead", None)
     monkeypatch.setattr(share, "HELPER", tmp_path / "share")              # never shares anything of this computer
+    monkeypatch.setattr(packages, "HELPER", str(tmp_path / "helper"))     # and never cleans it up
+    monkeypatch.setattr(packages, "LIST", tmp_path / "packages")
+    monkeypatch.setattr(packages, "STATES", tmp_path / "states")
+    monkeypatch.setattr(clean, "DEBS", tmp_path / "archives")
+    monkeypatch.setattr(clean, "LOGS", tmp_path / "log")
     monkeypatch.setattr(upload, "WAKE", 0.05)
     monkeypatch.delenv("PI_HOME_FILES", raising=False)
     monkeypatch.setenv("PI_HOME_APPS", str(tmp_path / "apps" / "*"))
     (tmp_path / "apps").mkdir()
+
+
+@pytest.fixture()
+def link():
+    """Makes a link to a folder. Windows lets everybody make only its second kind."""
+    def link(path, target):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(path))
+        else:
+            path.symlink_to(target)
+    return link
 
 
 @pytest.fixture()

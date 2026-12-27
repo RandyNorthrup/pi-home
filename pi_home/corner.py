@@ -1,4 +1,7 @@
-"""The icons in the upper right corner, for the hotspot, Bluetooth and the network. They tell who is connected, and open the panel for that."""
+"""The icons in the upper right corner, for the hotspot, Bluetooth and the network. They tell who is connected, and open the panel for that.
+
+If there is something to say about the room on the card, it is a line in front of them.
+"""
 
 import math
 
@@ -31,6 +34,8 @@ class Corner:
         """(name, what to say about it, what it opens), from the left to the right."""
         screen, now, near = self.screen, self.screen.net.now, self.screen.radio.now
         found = []
+        if screen.storage is not None and screen.storage.now.line:
+            found.append(("card", f"{screen.storage.now.line}. See what takes the room", screen.storing.from_corner))
         if screen.watch is not None and screen.watch.watching:
             others = screen.watch.watching
             found.append(("eye", f"{others} other device{'s show' if others > 1 else ' shows'} this display", screen.looking.from_corner))
@@ -75,7 +80,8 @@ class Corner:
     def point(self, x, y):
         """Whether the mouse is at one of them. It then has the focus."""
         for (name, _, _), middle in self.places():
-            if abs(x - middle) < STEP / 2 and abs(y - Y) < 32:
+            words = self.screen.pen.width(self.screen.storage.now.line, 22) + 44 if name == "card" else 0
+            if -STEP / 2 - words < x - middle < STEP / 2 and abs(y - Y) < 32:
                 self.chosen = name
                 return True
         return False
@@ -99,6 +105,9 @@ class Corner:
                 self._draw_hotspot(look, x)
             elif name == "sound":
                 self._draw_sound(look, x, look.panel if focus and name == chosen else look.ground)
+            elif name == "card":
+                pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent if self.screen.storage.now.short else look.text)
+                pen.text(self.screen.storage.now.line, x - 44, Y - 1, 22, look.soft, align=1.0)
             elif name == "eye":
                 pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent)
             else:

@@ -26,7 +26,7 @@ function row(app, picture) {
   how.textContent = picture ? WORDS[app.state] : app.state === "update" ? `${app.here || "older"} \u2192 ${app.version}` : app.here || WORDS[app.state];
   how.className = app.state;
   button.append(words, how);
-  button.onclick = () => { shown = app.id; show(shop); open("one"); };
+  button.onclick = () => { shown = app.id; show(shop); open("one"); act(); };
   return button;
 }
 
@@ -39,6 +39,7 @@ function show(now) {
   shop = now;
   const updates = now.apps.filter((app) => app.state === "update");
   $("all").hidden = !updates.length;
+  $("shelf-room").hidden = !now.lacking;
   $("look").textContent = now.looking ? "Looking \u2026" : "Look for updates";
   for (const work of document.querySelectorAll(".work")) {
     work.hidden = !now.doing;
@@ -59,17 +60,32 @@ function show(now) {
   put("facts", [app.version && `Version ${app.version}`, app.size && size(app.size), app.state === "update" && app.here && `${app.here} is installed`].filter(Boolean).join(" \u00b7 "));
   put("more", app.state === "own" ? "This copy has not come from the Pi Store. So it is never updated from there." : app.more || app.about);
   put("needs", app.needs && `Good to have: ${app.needs}`);
-  $("get").hidden = !["get", "update"].includes(app.state);
+  put("cost", ["get", "update"].includes(app.state) ? app.cost || "Looking how much room it takes \u2026" : "");
+  $("cost").classList.toggle("bad", Boolean(app.lacking));
+  $("room").hidden = !app.lacking;
+  $("get").hidden = !["get", "update"].includes(app.state) || Boolean(app.lacking);
   $("get").textContent = app.state === "update" ? `Update to ${app.version}` : "Get";
   $("remove").hidden = !app.mine || app.home || app.state === "busy";
+  put("sure-goes", app.goes || "");
+  $("data-text").textContent = `Delete what it remembers as well, such as settings and saves${app.data ? ` (${size(app.data)})` : ""}: ${app.places}`;
 }
 
 async function refresh(what = "shop", data = {}) {
-  show(await ask(what, data));
-  if (!$("enter").hidden) open("shelf");
+  show(await ask(what, { ...(what === "shop" && shown ? { id: shown, going: !$("sure").hidden } : {}), ...data }));
+  if (!$("enter").hidden) { open("shelf"); arrive(); }
 }
 
-const act = (what, data) => refresh(what, data).catch(lost);
+/** The page about the storage leads here: /store#uninstall/arcade */
+function arrive() {
+  const [what, id] = location.hash.slice(1).split("/");
+  history.replaceState(null, "", "/store");
+  if (what !== "uninstall" || !shop.apps.some((app) => app.id === id && app.mine && !app.home)) return;
+  shown = id;
+  show(shop);
+  $("remove").onclick();
+}
+
+const act = (what, data) => refresh(what, data).catch(lost).then(() => again());
 $("get").onclick = () => act("get", { ids: [shown] });
 $("all").onclick = () => act("get", { ids: shop.apps.filter((app) => app.state === "update").map((app) => app.id) });
 $("look").onclick = () => act("check");
@@ -78,13 +94,13 @@ $("remove").onclick = () => {
   const app = shop.apps.find((one) => one.id === shown);
   put("sure-title", `Uninstall ${app.name}?`);
   put("sure-text", app.losses);
-  $("data-label").hidden = !app.data;
+  $("data-label").hidden = !app.places;
   $("data").checked = false;
-  $("data-text").textContent = `Delete its settings as well (${size(app.data)}): ${app.places}`;
   open("sure");
+  act();
 };
 $("sure-no").onclick = () => open("one");
-$("sure-go").onclick = () => { open("shelf"); act("remove", { id: shown, data: $("data").checked }); };
+$("sure-go").onclick = () => { open("shelf"); act("remove", { id: shown, data: $("data").checked, packages: !$("sure-goes").hidden }); };
 
 function lost(reason) {
   if (reason instanceof Outside) { enter(); return; }
@@ -94,6 +110,6 @@ function lost(reason) {
   }
 }
 
-keep(async () => { if (line && $("enter").hidden) await refresh().catch(lost); }, () => (shop?.doing || shop?.looking ? 1500 : 4000));     // a download is worth looking at
-if (line) refresh().then(() => open("shelf")).catch((reason) => { if (reason instanceof Outside) enter(); else { open("shelf"); lost(reason); } });
+const again = keep(async () => { if (line && $("enter").hidden) await refresh().catch(lost); }, () => (shop?.doing || shop?.looking || !$("sure").hidden || $("one").hidden === false && $("cost").textContent.startsWith("Looking") ? 1500 : 4000));     // a download is worth looking at
+if (line) refresh().then(() => { open("shelf"); arrive(); }).catch((reason) => { if (reason instanceof Outside) enter(); else { open("shelf"); lost(reason); } });
 else enter();

@@ -60,6 +60,8 @@ async function look() {
   document.getElementById("bluetooth").hidden = !state.bluetooth;
   document.getElementById("store").hidden = !state.store;
   document.getElementById("files").hidden = !state.files;
+  document.getElementById("storage").hidden = !state.storage;
+  document.getElementById("storage").textContent = state.room ? `Storage: ${state.room[0].toLowerCase()}${state.room.slice(1)}` : "Storage";
   document.getElementById("watch").hidden = !state.watch;
   if (JSON.stringify(state.apps) !== apps) { apps = JSON.stringify(state.apps); show(state.apps); }
 }
