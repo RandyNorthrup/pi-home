@@ -68,6 +68,29 @@ def test_what_there_is():
     assert [(one.kind, one.name) for one in two.outputs] == [("usb", "Speakers 1"), ("usb", "Speakers 2"), ("bluetooth", "Box"), ("board", "Amp")]
 
 
+def test_a_sound_card_knows_how_loud_it_is_while_nothing_plays(ear):
+    """Seen on a Raspberry Pi: the node of an output that rests says 100 percent, whatever was set."""
+    resting = output(65, 43, HDMI, "MAI PCM i2s-hifi-0", 1.0)
+    resting["info"]["props"]["card.profile.device"] = 1
+    card = device(43, "internal")
+
+    def route(place, way, loud, mute):
+        return {"direction": way, "device": place, "props": {"mute": mute, "channelVolumes": [loud, loud], "softVolumes": [1.0, 1.0]}}
+
+    def with_routes(*routes):
+        return {**card, "info": {**card["info"], "params": {"Route": list(routes)}}}
+
+    one = ear([with_routes(route(1, "Input", 0.001, False), route(4, "Output", 0.001, False), route(1, "Output", 0.512, True)), resting, uses(HDMI)])
+    assert one.state == (80, True)
+    one.press(5)
+    assert soon(lambda: len(one.told) == 2) and one.told == [("wpctl", "set-volume", "65", "0.85"), ("wpctl", "set-mute", "65", "0")], "a button makes the sound audible again"
+    one._aim = None
+    one._take([with_routes(route(1, "Output", 0.614125, False))])
+    assert one.state == (85, False), "the card tells it, the node says nothing"
+    one._take([with_routes()])
+    assert one.state == (100, False), "a card without that: then the node has to know"
+
+
 def test_only_what_changes_is_told(ear):
     one = ear()
     said = {"id": 38, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}}

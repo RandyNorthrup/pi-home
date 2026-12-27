@@ -71,6 +71,20 @@ def _kind(node, words, device):
     return "jack" if "bcm2835" in f"{words.get('node.nick')} {words.get('alsa.card_name')}" else "board"
 
 
+def _loudness(node, device):
+    """{"channelVolumes": …, "mute": …} of an output.
+
+    A sound card knows both by itself, in its route. What its node says is only right while something plays: until then
+    that is always the full volume, and never muted.
+    """
+    def told(thing, what):
+        return ((thing.get("info") or {}).get("params") or {}).get(what) or ()
+
+    port = node["info"]["props"].get("card.profile.device")
+    routes = (route.get("props") or {} for route in told(device, "Route") if route.get("direction") == "Output" and route.get("device") == port)
+    return next((state for state in (*routes, *told(node, "Props")) if state.get("channelVolumes")), {})
+
+
 def read(things):
     """What pw-dump tells, as {number: thing}, in the words of this program."""
     def words(thing):
@@ -85,8 +99,8 @@ def read(things):
         node = about.get("node.name", "")
         if about.get("media.class") != "Audio/Sink" or node == "auto_null":     # that one is there when nothing else is
             continue
-        kind = _kind(node, about, words(things.get(about.get("device.id"), {})))
-        state = next((state for state in (thing["info"].get("params") or {}).get("Props", ()) if state.get("channelVolumes")), {})
+        card = things.get(about.get("device.id"), {})
+        kind, state = _kind(node, about, words(card)), _loudness(thing, card)
         name = NAMES.get(kind) or about.get("node.nick") or about.get("node.description") or node
         # People hear a third of the numbers. All programs with PipeWire show it like this.
         level = round(100 * max(state.get("channelVolumes", (0,))) ** (1 / 3))
