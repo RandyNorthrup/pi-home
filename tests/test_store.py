@@ -747,7 +747,7 @@ def test_packages_that_only_this_app_needed_go_with_it(shop, pi, monkeypatch, tm
     shop.publish("studio", "1.0.0", packages=["two"])
     monkeypatch.setattr(store, "missing", lambda _names: [])
     monkeypatch.setattr(store.debian, "missing", lambda _names: [])
-    monkeypatch.setattr(store.debian, "going", lambda names: (tuple(names), 5_000_000))
+    monkeypatch.setattr(store.debian, "going", lambda names, _apps, without: (tuple(names), 5_000_000))
     asked = []
     monkeypatch.setattr(store.debian, "clean", asked.append)
     look(pi)

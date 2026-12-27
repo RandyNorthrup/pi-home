@@ -98,8 +98,8 @@ def unneeded(apps, without=""):
     return sorted(rest - set(missing(sorted(rest)))) if rest else []
 
 
-def going(names):
-    """(all packages that would go with these, how many bytes that frees). apt decides that: what others need stays."""
+def going(names, apps=(), without=""):
+    """(all packages that would go with these, how many bytes that frees). apt decides that: what others need stays. ``apps``, ``without``: as above. What they need stays as well, even if it has come with one of these."""
     if not names:
         return (), 0
     kind = (_ask("dpkg", "--print-architecture") or "").strip()
@@ -107,7 +107,8 @@ def going(names):
         known = [part for part in STATES.read_text(encoding="utf-8").split("\n\n") if part.strip()] if STATES.exists() else []
     except (OSError, UnicodeDecodeError):
         return (), 0
-    known = [part.strip("\n") for part in known if not re.search(rf"^Package: ({'|'.join(map(re.escape, names))})$", part, re.M)]
+    wanted = OWN | {package for app in apps if app.id != without for package in app.packages}
+    known = [part.strip("\n") for part in known if (found := re.search(r"^Package: (\S+)$", part, re.M)) and found[1] not in wanted | set(names)]      # one without a mark is there because somebody wants it
     marks = [f"Package: {name}\nArchitecture: {kind}\nAuto-Installed: 1" for name in names]
     found = []
     with tempfile.TemporaryDirectory(dir=os.environ.get("RUNTIME_DIRECTORY")) as folder:

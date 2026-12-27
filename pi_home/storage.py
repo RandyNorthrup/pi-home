@@ -384,7 +384,7 @@ class Storage(threading.Thread):
                 times.append(0)
         key = tuple(times), frozenset((app.id, app.packages) for app in everything)
         if self._apart[0] != key:
-            self._apart = key, packages.going(packages.unneeded(everything))
+            self._apart = key, packages.going(packages.unneeded(everything), everything)
         return self._apart[1]
 
     def _leftovers(self):

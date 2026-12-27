@@ -74,7 +74,7 @@ def test_which_packages_nobody_needs(install, monkeypatch):
     assert packages.unneeded([]) == []
 
 
-def test_only_what_goes_because_of_us_is_counted(apt):
+def test_only_what_goes_because_of_us_is_counted(apt, install):
     seen = []
 
     def autoremove(*words):
@@ -86,6 +86,11 @@ def test_only_what_goes_because_of_us_is_counted(apt):
     assert packages.going(["kodi"]) == (("kodi", "libfoo1:armhf"), 1024 * 1024)
     assert len(seen) == 2 and all("Package: libfoo1" in text for text in seen) and "Auto-Installed: 0" not in seen[1]
     assert packages.going([]) == ((), 0)
+    packages.STATES.write_text("Package: libfoo1\nArchitecture: armhf\nAuto-Installed: 1\n\nPackage: samba\nArchitecture: armhf\nAuto-Installed: 1\n\nPackage: libbar\nArchitecture: armhf\nAuto-Installed: 1\n\n", encoding="utf-8")
+    install("one", packages=["libbar"])
+    install("two", packages=["libfoo1"])
+    packages.going(["kodi"], apps.find(), without="two")
+    assert all(re.findall(r"Package: (\S+)", text)[0] == "libfoo1" and "samba" not in text and "libbar" not in text for text in seen[2:]), "what Pi Home and other apps need stays, even if it came with something else"
     apt["apt-get -s -o"] = None
     assert packages.going(["kodi"]) == ((), 0), "if apt does not know, nobody does"
 

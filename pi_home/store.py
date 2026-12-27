@@ -863,8 +863,9 @@ class Store(threading.Thread):
 
     def _find_goes(self, number):
         wrong = []
-        found = debian.unneeded(apps.find(wrong=wrong), without=number) if debian.has_helper() else []
-        self._say(goes={**self.now.goes, number: debian.going(found) if found and not wrong else ((), 0)})
+        installed = apps.find(wrong=wrong)
+        found = debian.unneeded(installed, without=number) if debian.has_helper() else []
+        self._say(goes={**self.now.goes, number: debian.going(found, installed, without=number) if found and not wrong else ((), 0)})
 
     @staticmethod
     def _cover(offer):
