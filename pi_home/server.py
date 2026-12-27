@@ -9,6 +9,7 @@ the address for its own.
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import ipaddress
 import json
 import logging
 from pathlib import Path
@@ -48,12 +49,24 @@ PROBES = {
 }
 APPLE = {"/hotspot-detect.html", "/library/test/success.html"}
 SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
-OWN = re.compile(r"localhost|[\w-]+\.local|raspberrypi|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+")
+NEARBY = tuple(map(ipaddress.IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16", "172.16.0.0/12")))      # addresses that only exist in networks of people
 LARGEST = 3000          # bytes of a question. The marks of all files that the page about the storage shows have to go into one
 MARKS = re.compile(r"([\w-]{8}){1,200}", re.ASCII)
 NEAR = "devices", "pair", "connect", "disconnect", "unpair", "answer", "cancel"     # what the page about Bluetooth asks for
 MOST = 40               # Wi-Fis or devices in a list
 RETRY = 3.0             # seconds until the port is tried again
+
+
+def is_own(host):
+    """Whether a Raspberry Pi in the same network can be called like this. Anybody can send any text here, so it is not for a regular expression."""
+    name, _, end = host.partition(".")
+    if end in ("", "local"):
+        return host in ("localhost", "raspberrypi") or end == "local" and name.isascii() and name.replace("-", "").replace("_", "").isalnum()
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return any(address in network for network in NEARBY)
 
 
 class Handler(guard.Patient, BaseHTTPRequestHandler):
@@ -80,12 +93,12 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
     def _host(self):
         """How somebody has called this Raspberry Pi. "" if that is no name of it: then another website may be behind it."""
         host = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
-        return host if OWN.fullmatch(host) else ""
+        return host if is_own(host) else ""
 
     def do_GET(self):
         page, path = self.server.page, self.path.split("?")[0]
         host = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
-        if not OWN.fullmatch(host) or path in PROBES:
+        if not is_own(host) or path in PROBES:
             # An iPhone stays in the Wi-Fi once it gets the expected answer.
             if path in APPLE and self.client_address[0] in page.seen:
                 self.send(SUCCESS, "text/html")

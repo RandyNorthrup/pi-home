@@ -99,6 +99,21 @@ def test_other_websites_cannot_choose(page):
     assert page.ask("POST", "/api/start", b"x" * 5000)[0] == 413 and not page.wanted
 
 
+@pytest.mark.parametrize(("host", "own"), [
+    ("localhost", True), ("raspberrypi", True), ("raspberrypi.local", True), ("my-pi_2.local", True), ("127.0.0.1", True), ("10.1.2.3", True), ("169.254.7.7", True), ("192.168.4.1", True), ("172.16.0.1", True), ("172.31.255.9", True),
+    ("", False), (".local", False), ("-.local", False), ("evil.example", False), ("evil.example.local", False), ("raspberrypi.local.evil.example", False), ("caf\u00e9.local", False), ("a b.local", False), ("x\r\ny.local", False), ("evil", False),
+    ("8.8.8.8", False), ("172.15.0.1", False), ("172.32.0.1", False), ("192.169.0.1", False), ("192.168.4", False), ("192.168.4.1.", False), ("192.168.4.999", False), ("192.168.4.1.evil.example", False), ("192.168.\u0664.1", False),
+])
+def test_names_of_a_raspberry_pi_at_home(host, own):
+    assert server.is_own(host) is own
+
+
+def test_a_name_without_an_end_keeps_nobody_waiting():
+    began = time.monotonic()
+    assert not any(server.is_own(host) for host in ("-" * 60_000, "-" * 60_000 + ".local", "1." * 30_000, "a" * 60_000 + ".loca"))
+    assert time.monotonic() - began < 0.5
+
+
 def test_a_phone_that_joins_the_wifi_gets_the_page(page, monkeypatch):
     monkeypatch.setattr(network, "address", lambda _now, _own: "192.168.4.1")
     for path in sorted(server.PROBES):
