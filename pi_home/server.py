@@ -163,7 +163,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
 
 
 class Server(guard.Calm, ThreadingHTTPServer):
-    daemon_threads, block_on_close, request_queue_size = True, False, 32
+    daemon_threads, block_on_close, request_queue_size = True, False, 64
 
     def server_bind(self):
         """The one of HTTPServer also asks the network for the name of this computer. Nobody needs it, and without a network that takes seconds."""
