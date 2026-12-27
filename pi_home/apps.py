@@ -131,8 +131,11 @@ def read(file):
 
 
 def find(places=None, *, wrong=None):
-    """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense."""
-    places = places or [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place] or PLACES
+    """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense, and the folders that somebody has named and that are not there."""
+    named = [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place]
+    if wrong is not None and not places:
+        wrong += [place for place in named if not Path(place).expanduser().parent.is_dir()]
+    places = places or named or PLACES
     found = {}
     for place in places:
         place = Path(place).expanduser()
