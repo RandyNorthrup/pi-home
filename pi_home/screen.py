@@ -617,8 +617,8 @@ class Screen:
         pen, (ok, back, home) = self.pen, self.pads.names
         pen.rect(34, 640, W - 68, 1, look.text, 0.35)
         app = self.apps[self.at] if self.apps and self.row == TILES and self.shop is None else None
-        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 660       # it lies on some of the words, which begin at 664. Half a word beside it would look broken
-        if app and not tall:
+        low = (H + self._size(self.panel)[1]) / 2 if self.panel is not None and self.keys is None else 0       # where the panel ends. If it lies on some of the words, half a word beside it would look broken
+        if app and low <= 660:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60
         if self.keys is not None:
@@ -629,7 +629,7 @@ class Screen:
             hints = [(ok, "OK" if self.shop.open else "More about it" if self.shop.offers else "Try again"), (back, "Back")]
         else:
             hints = [(ok, "Start" if self.row == TILES else "OK")] + ([(home, "Hold in an app to come home")] if app else [])
-        wall = W / 2 + self._size(self.panel)[0] / 2 + 12 if tall else 0
+        wall = W / 2 + self._size(self.panel)[0] / 2 + 12 if low > 664 else 0       # the signs begin at 664
         for name, what in hints:
             x -= pen.width(what, 22)
             if x - pen.width(name, 19, bold=True) - 32 < wall:

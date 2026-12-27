@@ -165,10 +165,15 @@ def test_the_settings_know_all_apps(show, fake, tmp_path):
     assert fake.asked[-1] == ("get", "app-1", "pi-home"), "itself last, because it starts again afterwards"
     fake.change(waiting=("app-1", "pi-home"), doing="Downloading App 1", share=0.25)
     run(screen, 0.05)
-    assert "Update everything" not in labels(screen) and screen.panel.lines == ("Downloading App 1 25 %",) and screen.panel.choices[1].value() == "25 %" and screen.panel.choices[4].value() == "Waiting"
+    assert screen.panel.lines == ("Downloading App 1 25 %",) and screen.panel.choices[2].value() == "25 %" and screen.panel.choices[5].value() == "Waiting"
+    assert screen.panel.focus == 0 and labels(screen)[0] == "Update everything" and screen.panel.choices[0].value() == "Under way"
+    asked = len(fake.asked)
+    press(screen, "RETURN", "RETURN")
+    assert screen.panel.title == "Apps" and len(fake.asked) == asked, "one press too many opens nothing and orders nothing"
     fake.change(waiting=(), doing="", updates=(), note="App 1 is now version 2.0.0.")
     run(screen, 0.05)
     assert screen.panel.lines == ("App 1 is now version 2.0.0.",) and screen.panel.choices[-2].value() == "All are the newest"
+    assert screen.panel.focus == len(screen.panel.choices) - 2, "and not on an app"
     fake.change(failed=True)
     assert screen.panel.choices[-2].value() == "Not known right now"
     fake.change(failed=False)
@@ -179,6 +184,16 @@ def test_the_settings_know_all_apps(show, fake, tmp_path):
     assert labels(screen) == ["Uninstall", "Back"] and "not come from" in screen.panel.lines[0]
     press(screen, "ESCAPE", "ESCAPE")
     assert screen.panel.title == "Settings" and screen.panel.choices[screen.panel.focus].label == "Apps"
+
+
+def test_the_line_below_the_apps_says_how_to_go_back(show, monkeypatch):
+    screen, said = show(), []
+    screen.settings_panel()
+    go(screen, "Apps")
+    write = screen.pen.text
+    monkeypatch.setattr(screen.pen, "text", lambda text, x, y, *rest, **more: said.append((text, y)) or write(text, x, y, *rest, **more))
+    look(screen)
+    assert screen.panel.most == 7 and ("OK", 680) in said and ("Back", 680) in said
 
 
 def test_the_page_of_an_app_stays_if_the_list_changes(show, fake):

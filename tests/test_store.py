@@ -1,5 +1,6 @@
 """The Pi Store, with a list and with apps that exist only on this computer."""
 
+import importlib.util
 import io
 import json
 import os
@@ -28,7 +29,7 @@ class Shop:
     def __init__(self, folder):
         self.folder, self.apps, self.pictures, self.asked, self.away, self.busy, self.same = folder, {}, {}, [], False, False, 0
 
-    def publish(self, number, version, date=1000, *, code="", broken=False, **facts):
+    def publish(self, number, version, date=1000, *, code="", broken=False, files=(), **facts):
         """A new version of an app."""
         place = self.folder / number
         if not place.exists():
@@ -40,6 +41,9 @@ class Shop:
         (place / "version").write_text(version)
         (place / "pi_home").mkdir(exist_ok=True)
         (place / "pi_home" / "__main__.py").write_text("")
+        for name, text in dict(files).items():
+            (place / name).parent.mkdir(exist_ok=True)
+            (place / name).write_text(text)
         git(place, "add", ".")
         git(place, "commit", "-q", "-m", version, date=date)
         self.apps[number] = {
@@ -215,6 +219,18 @@ def test_an_app_comes_changes_and_goes(shop, pi, tmp_path):
     assert not apps.find() and now.note == "Racing is uninstalled." and remembers.exists() and not os.listdir(tmp_path / "apps")
 
 
+def test_python_translates_an_app_before_its_first_start(shop, pi, tmp_path):
+    ran = "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\n"
+    shop.publish("racing", "1.0.0", files={"racing.py": ran, "tests/test_racing.py": ran, "broken.py": "if"})
+    look(pi)
+    assert do(pi, ("get", "racing")).note == "Racing is installed."
+    folder = tmp_path / "apps" / "racing"
+    assert pi.now.mine["racing"].kind == "store", "it is no change that somebody has made, also if the app does not tell Git to ignore it"
+    assert {file.name.split(".")[0] for file in folder.rglob("*.pyc")} == {"racing", "__main__"} and not (folder / "ran").exists(), "and runs nothing of it"
+    source = importlib.util.cache_from_source(folder / "racing.py")
+    assert int.from_bytes(Path(source).read_bytes()[8:12], "little") == int((folder / "racing.py").stat().st_mtime), "it still counts where the app lies now"
+
+
 def test_what_an_app_remembers_goes_only_if_somebody_wants_that(shop, pi):
     shop.publish("studio", "1.0.0", data=[".studio.json", ".local/share/studio"])
     look(pi)
@@ -377,7 +393,7 @@ def test_files_that_git_ignores_come_along(shop, pi, tmp_path):
     assert do(pi, ("get", "racing")).good and (folder / "version").read_text() == "1.1.0"
     for name in "key.local", "own/deep/tune", "pi_home/a.local":
         assert (folder / name).read_text() == f"mine: {name}"
-    assert (folder / "later").read_text() == "the app has this now" and not (folder / "own" / "__pycache__").exists() and not (folder / "pi_home" / "__pycache__").exists()
+    assert (folder / "later").read_text() == "the app has this now" and not [*folder.rglob("x.pyc")]
 
 
 def test_another_app_with_the_same_name(shop, pi, tmp_path):
