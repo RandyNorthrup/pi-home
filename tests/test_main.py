@@ -1,10 +1,12 @@
 """Running apps, and coming back."""
 
 import os
+from pathlib import Path
 import signal
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -23,11 +25,28 @@ def home():
     home.over.set()
     home.button.close()
     home.store.close()
+    home.desk.close()
+    home.watch.close()
 
 
 def app(install, code, **facts):
     install("Test", code, **facts)
     return apps.find()[0]
+
+
+def test_without_a_display_some_phones_need_no_code(home, monkeypatch):
+    here = SimpleNamespace(display=lambda: False, awake=lambda: 60.0)
+    monkeypatch.setattr(main, "presence", here)
+    monkeypatch.setattr(home, "net", SimpleNamespace(now=network.Now(hotspot=True, portal="192.168.4.1:8080", bluetooth="192.168.5.1")))
+    assert home._is_free("10.0.0.7"), "the first one after the power came"
+    home.watch.phones.keep("KEY", "iPhone")
+    assert not home._is_free("10.0.0.7"), "but only the first one"
+    assert home._is_free("192.168.4.20") and home._is_free("192.168.5.20"), "the hotspot has a password, and a paired phone has been let in before"
+    home.watch.phones.forget()
+    here.awake = lambda: 3600.0
+    assert not home._is_free("10.0.0.7"), "and not for ever"
+    here.display = lambda: True
+    assert not home._is_free("192.168.4.20"), "guests in the hotspot look at the display for the code"
 
 
 def test_an_app_runs_in_its_folder_and_knows_that_there_is_a_home_screen(home, install):
@@ -193,6 +212,21 @@ def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
     assert not home.play(test) and (test.folder / "said").read_text() == str(tmp_path / "pi_home_network.json")
     assert home.door is not None
     home.button.close()
+
+
+def test_apps_are_told_where_the_files_are_and_how_a_phone_brings_more(home, install):
+    code = """import os, urllib.request
+page = os.environ["PI_HOME_FILES_PAGE"]
+urllib.request.urlopen("http://127.0.0.1" + page.partition("#")[0]).read(10)
+open(os.path.join(os.environ["PI_HOME_FILES"], "Games", "seen"), "w").write(page)"""
+    test = app(install, code, folders=[{"path": "Games/NES", "title": "Nintendo (NES)", "types": [".nes"]}])
+    home.files.prepare([test])
+    while not home.desk.port:
+        time.sleep(0.01)
+    assert home.play(test) == "" and not home.files.playing
+    page = (home.files.place / "Games" / "seen").read_text()
+    assert page.startswith(f":{home.desk.port}/#") and len(page.partition("#")[2]) == 16, "the page for files answers while the app is on"
+    assert home.files.place == Path.home() / "Files" and (home.files.place / "Games" / "NES").is_dir()
 
 
 def test_without_networkmanager_apps_look_for_themselves(home, install):

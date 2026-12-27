@@ -74,11 +74,14 @@ class Pads:
             self._held.pop(KEYS.get(event.key), None)
             if event.key == pygame.K_BACKSPACE:
                 self._held.pop("erase", None)
+        elif kind in (pygame.FINGERDOWN, pygame.FINGERMOTION):      # a touch screen, or the page that shows the display
+            wide, high = pygame.display.get_window_size()
+            self.pointer, self.idle, self._moved, self._still = (event.x * wide, event.y * high), 0.0, True, REST       # a finger needs no pointer
+            self.click = self.click or kind == pygame.FINGERDOWN
         elif kind in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
-            touch = getattr(event, "touch", False)
-            if not touch and not self._has_mouse():
+            if getattr(event, "touch", False) or not self._has_mouse():     # with a desktop, a finger comes a second time as a mouse
                 return
-            self.pointer, self.idle, self._moved, self._still = event.pos, 0.0, True, REST if touch else 0.0    # a finger needs no pointer
+            self.pointer, self.idle, self._moved, self._still = event.pos, 0.0, True, 0.0
             if kind == pygame.MOUSEMOTION:
                 return
             if event.button == 1:

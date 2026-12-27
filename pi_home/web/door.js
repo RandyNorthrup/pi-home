@@ -105,10 +105,28 @@ async function attempt(work, place) {
 async function enter() {
   line = null;
   remember();
-  let shown = false;
-  try { shown = (await stillHere()).shown; } catch { /* the first press of a button will say so */ }
-  asked(shown);
+  let hello = {};
+  try { hello = await stillHere(); } catch { /* the first press of a button will say so */ }
+  if (hello.free && Date.now() - freed > 5000) {
+    freed = Date.now();
+    try {
+      await comeInFree();
+      await refresh();
+      return;
+    } catch { /* then with the code */ }
+  }
+  asked(Boolean(hello.shown));
   open("enter");
+}
+
+let freed = 0;
+
+/** There is no display that could show a code, and this phone is one that needs none. */
+async function comeInFree() {
+  const answer = await send("/api/code", {}), { code } = await answer.json();
+  if (!code) throw new No("There is a display again.");
+  await comeIn(code);
+  if (typeof keepMe === "function") await keepMe();
 }
 
 function asked(shown) {
@@ -120,24 +138,31 @@ function asked(shown) {
 $("show-code").onclick = () => attempt(async () => {
   const answer = await send("/api/code", {}).catch(() => { throw new Away(); });
   if (!answer.ok) await stillHere();
+  const { code } = await answer.json();
+  if (code) { await comeIn(code); await refresh(); return; }
   asked(true);
 }, $("code-form"));
+
+/** Somebody has typed the code, or it was in the picture on the display that a phone has scanned. */
+async function comeIn(code) {
+  const hello = await stillHere(), own = typeof ownKeys === "function" ? ownKeys() : nacl.box.keyPair(), shared = nacl.box.before(toBytes(hello.key), own.secretKey);
+  const answer = await send("/api/enter", { key: toText(own.publicKey), sealed: seal(shared, { code }) }).catch(() => { throw new Away(); });
+  if (!answer.ok) {
+    if (!(await stillHere()).shown) asked(false);
+    throw new No("This is not the code on the display. Please look again.");
+  }
+  const reply = await answer.json();
+  if (!unseal(shared, reply.sealed).ok) throw new No("That did not work. Please try again.");
+  line = { session: reply.session, shared, count: 0 };
+  remember();
+}
 
 $("code-form").onsubmit = (event) => {
   event.preventDefault();
   attempt(async () => {
     const code = $("code").value.replace(/\s/g, "").toUpperCase();
     if (code.length !== 6) throw new No("The code has six letters and digits.");
-    const hello = await stillHere(), own = nacl.box.keyPair(), shared = nacl.box.before(toBytes(hello.key), own.secretKey);
-    const answer = await send("/api/enter", { key: toText(own.publicKey), sealed: seal(shared, { code }) }).catch(() => { throw new Away(); });
-    if (!answer.ok) {
-      if (!(await stillHere()).shown) asked(false);
-      throw new No("This is not the code on the display. Please look again.");
-    }
-    const reply = await answer.json();
-    if (!unseal(shared, reply.sealed).ok) throw new No("That did not work. Please try again.");
-    line = { session: reply.session, shared, count: 0 };
-    remember();
+    await comeIn(code);
     $("code").value = "";
     await refresh();
   }, $("code-form"));

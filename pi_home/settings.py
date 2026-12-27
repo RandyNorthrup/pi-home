@@ -9,24 +9,26 @@ import threading
 log = logging.getLogger(__name__)
 
 FILE = Path.home() / ".pi_home.json"
-OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never")}
+OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never"), "watch": ("on", "off")}
 # The first one counts until somebody chooses.
 # saver: minutes without a touch until the screen saver comes
 # hotspot: "automatic" means that it is on while there is no other network
+# watch: whether phones and computers may show the display
 
 
 class Settings:
     def __init__(self, path=None):
         self.path = path or FILE
-        self.theme, self.start, self.saver, self.hotspot = (options[0] for options in OPTIONS.values())
+        self.theme, self.start, self.saver, self.hotspot, self.watch = (options[0] for options in OPTIONS.values())
         self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
+        self.sound = ""         # the output for sound that somebody has chosen (see sound.py)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             for name, options in OPTIONS.items():
                 if data.get(name) in options:
                     setattr(self, name, data[name])
-            self.running = str(data.get("running", ""))
+            self.running, self.sound = str(data.get("running", "")), str(data.get("sound", ""))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as error:
@@ -39,7 +41,7 @@ class Settings:
             fresh = self.path.with_suffix(".new")
             try:
                 with fresh.open("w", encoding="utf-8") as file:
-                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running}, file)
+                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running, "sound": self.sound}, file)
                     file.flush()
                     os.fsync(file.fileno())
                 fresh.replace(self.path)

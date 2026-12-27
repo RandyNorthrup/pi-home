@@ -27,9 +27,12 @@ as_user() { sudo -u "$WHO" -H "$@"; }
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home 2>/dev/null || true
   rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
-  rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
   "$FOLDER/scripts/bluetooth.sh" --remove
+  "$FOLDER/scripts/share.sh" --remove
+  "$FOLDER/scripts/eye.sh" --remove
+  "$FOLDER/scripts/sound.sh" --remove
+  rmdir "$(dirname "$HELPER")" 2>/dev/null || true
   for file in cmdline.txt config.txt; do
     if [[ -f "$BOOT/$file.before-pi-home" ]]; then mv "$BOOT/$file.before-pi-home" "$BOOT/$file"; fi
   done
@@ -90,7 +93,7 @@ visudo -cqf "$DRAFT"
 install -m 440 -o root -g root "$DRAFT" "$RIGHTS"
 rm -f "$DRAFT"
 
-echo "[4/7] The network and Bluetooth..."
+echo "[4/7] The network, Bluetooth, files, sound, and seeing the display from elsewhere..."
 install -d -m 755 "$STATE"
 if [[ "${KEEP_NETWORK:-}" == 0 ]]; then
   rm -f "$STATE/keep-network"
@@ -103,9 +106,12 @@ elif ! HOME_USER="$WHO" "$FOLDER/scripts/network.sh"; then
   echo "  The network stays as it was. Everything else works. To try it again: sudo $FOLDER/scripts/network.sh"
 fi
 "$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/share.sh" || echo "  Files cannot be shared in the network. To try it again: sudo $FOLDER/scripts/share.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/eye.sh" || echo "  The display can only be seen in front of it. To try it again: sudo $FOLDER/scripts/eye.sh"
+HOME_USER="$WHO" "$FOLDER/scripts/sound.sh" || echo "  The sound stays as it was. To try it again: sudo $FOLDER/scripts/sound.sh"
 
 echo "[5/7] The service..."
-sed "s|@USER@|${WHO}|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"
+sed "s|@USER@|${WHO}|g; s|@UID@|$(id -u "$WHO")|g; s|@FOLDER@|${FOLDER}|g" "$FOLDER/scripts/pi-home.service" >"$UNIT"
 systemctl daemon-reload
 # From now on the home screen starts these. The login on the display goes, the one over SSH stays as it is.
 for other in getty@tty1 motion-studio motion-games camera-wall; do
@@ -140,3 +146,10 @@ echo "[7/7] Starting..."
 python3 -I -c 'import re, sys; print(re.search(r"^LEVEL = (\d+)", open(sys.argv[1]).read(), re.M)[1])' "$FOLDER/pi_home/system.py" >"$STATE/level"
 [[ -n "${NO_RESTART:-}" ]] || systemctl restart pi-home
 echo "Done. After a restart the Pi comes straight to the home screen."
+if NAME="$(nmcli -g 802-11-wireless.ssid connection show pi-hotspot 2>/dev/null)" && [[ -n "$NAME" ]]; then      # somebody without a display would never see it
+  echo
+  echo "Without a display, use a phone or a tablet: while there is no other network, it finds"
+  echo "  the Wi-Fi    $NAME"
+  echo "  password     $(nmcli -s -g 802-11-wireless-security.psk connection show pi-hotspot)"
+  echo "  and then     http://192.168.4.1"
+fi

@@ -15,11 +15,15 @@ WorkingDirectory=@FOLDER@
 RuntimeDirectory=pi-home
 RuntimeDirectoryMode=0700
 Environment=SDL_VIDEODRIVER=kmsdrm
+# There is PipeWire, for the sound (see sound.sh).
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 ExecStart=/usr/bin/python3 -u -m pi_home
 Restart=always
 RestartSec=1
 # An app gets time to end by itself before the system goes on.
 TimeoutStopSec=30
+# An app with a sound mixer of its own may put that before everything else, or it would have gaps.
+LimitRTPRIO=20
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal

@@ -7,7 +7,7 @@ import time
 import pytest
 
 from pi_home import button
-from pi_home.button import EVENT, KEY, HomeButton
+from pi_home.button import AXIS, EVENT, HAT, KEY, HomeButton
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the kernel of Linux tells about buttons")
 
@@ -50,3 +50,16 @@ def test_a_controller_that_is_unplugged_while_the_button_is_held(tmp_path, monke
     (tmp_path / "event0").unlink()
     assert not home.pressed.wait(1) and home.is_alive()
     home.close()
+
+
+def test_the_volume(pad):
+    home, send = pad
+    heard = []
+    home.volume = heard.append
+    send((KEY, 115, 1), (KEY, 115, 2), (KEY, 115, 0), (KEY, 114, 1), (KEY, 113, 1), (KEY, 113, 2), (AXIS, HAT, -1), (AXIS, HAT, 0), (KEY, 544, 1))
+    time.sleep(0.2)
+    assert heard == [5, 5, -5, 0], "the cross alone belongs to the app"
+    send((KEY, 316, 1), (AXIS, HAT, -1), (AXIS, HAT, 0), (AXIS, HAT, 1), (KEY, 544, 1), (KEY, 545, 1))
+    assert not home.pressed.wait(0.6) and heard[4:] == [10, -10, 10, -10], "held for the volume, and not to come home"
+    send((KEY, 316, 0), (KEY, 316, 1))
+    assert home.pressed.wait(2)

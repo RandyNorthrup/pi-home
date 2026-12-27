@@ -31,9 +31,16 @@ class Corner:
         """(name, what to say about it, what it opens), from the left to the right."""
         screen, now, near = self.screen, self.screen.net.now, self.screen.radio.now
         found = []
+        if screen.watch is not None and screen.watch.watching:
+            others = screen.watch.watching
+            found.append(("eye", f"{others} other device{'s show' if others > 1 else ' shows'} this display", screen.looking.from_corner))
         if now.hotspot:
             guests = f"{now.guests} phone{'s' if now.guests != 1 else ''} connected" if now.guests else "ready, no phone connected"
             found.append(("hotspot", f"Hotspot {readable(now.ssid)}: {guests}", screen.connect.show if now.ready else screen.connect.explain))
+        if screen.hearing.there:
+            output = screen.sound.now.current
+            level, muted = screen.sound.state
+            found.append(("sound", f"Sound: {output.name if output else 'nothing'}, {'off' if muted else f'{level}%'}", screen.hearing.from_corner))
         if near.there:
             on = [device.name for device in near.devices if device.connected]
             found.append(("bluetooth", f"Bluetooth: {', '.join(on) if on else 'nothing connected'}", screen.devices.show))
@@ -90,6 +97,10 @@ class Corner:
                 self._draw_network(look, x, look.panel if focus and name == chosen else look.ground)
             elif name == "hotspot":
                 self._draw_hotspot(look, x)
+            elif name == "sound":
+                self._draw_sound(look, x, look.panel if focus and name == chosen else look.ground)
+            elif name == "eye":
+                pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.accent)
             else:
                 on = any(device.connected for device in self.screen.radio.now.devices)
                 pen.draw(self.screen.icons[name], x, Y, SIZE, SIZE, color=look.text, alpha=1.0 if on else 0.45)
@@ -102,6 +113,15 @@ class Corner:
         if guests:
             pen.plate(x + 19, Y - 15, 22, 22, 11, color)
             pen.text(str(min(guests, 99)), x + 19, Y - 16, 15, look.ground, bold=True)
+
+    def _draw_sound(self, look, x, ground):
+        """More waves the louder it is, and a line through it while it is off."""
+        pen, icons, (level, muted) = self.screen.pen, self.screen.icons, self.screen.sound.state
+        for part, lit in ("speaker", not muted), ("wave1", level > 0 and not muted), ("wave2", level > 50 and not muted):
+            pen.draw(icons[part], x, Y, SIZE, SIZE, color=look.text, alpha=1.0 if lit else 0.45 if muted else DIM)
+        if muted:
+            pen.draw(icons["cut"], x, Y, SIZE, SIZE, color=ground)
+            pen.draw(icons["slash"], x, Y, SIZE, SIZE, color=look.text)
 
     def _draw_network(self, look, x, ground):
         """As many arcs as the Wi-Fi is strong, and in the color for that. They run while it is being joined, and there is a line through them without any."""

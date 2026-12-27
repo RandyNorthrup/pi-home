@@ -11,7 +11,7 @@ A home screen for the Raspberry Pi. The Pi starts straight into it, without a lo
 ## What you need
 
 - A Raspberry Pi with Raspberry Pi OS Lite. It is tested on a 3 Model B+ with version 13.
-- A TV, a monitor or a projector.
+- A TV, a monitor or a projector. Or none: a phone, a tablet or a computer can be the display and the controller, see [below](#on-a-phone-a-tablet-or-a-computer).
 - One of these: a game controller (Xbox, PlayStation and others that SDL knows), a keyboard, a mouse, the remote control of the TV, or a phone in the same network.
 
 ## Installation
@@ -108,6 +108,29 @@ sudo pi-home/scripts/bluetooth.sh --remove    # back to how it was
 
 Controllers that were paired before this change have to be paired once more.
 
+## Sound
+
+All sound of all apps comes out of one place, and Pi Home finds it by itself: speakers at USB first, then a TV or monitor that has speakers, then the round audio jack. To choose another one, open *Settings → Sound → Play through*. *TV and audio jack together* plays through both at the same moment. *Play a test sound* tells whether it works.
+
+The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down.
+
+`scripts/sound.sh` sets up PipeWire for this. The installer runs it.
+
+## On a phone, a tablet or a computer
+
+The page at port 8082 shows what is on the display, with the sound, and it is a controller and a touch screen at the same time. It works in every app and every game. So a Raspberry Pi needs no display at all: give it power, take a phone or a tablet, and begin.
+
+1. **Get there.** With a display: choose the green button at the top and scan the code. Without one: join the hotspot, which the Raspberry Pi makes while it has no other network, and open `http://192.168.4.1`. The installer tells its name and its password at the end, so write them down. In a Wi-Fi of your own the address is the one of the Raspberry Pi, with `:8082` behind it.
+2. **Prove that you may.** The display shows a code of six letters and digits, once for each phone. Without a display nobody could read one, so a phone in the Wi-Fi of the Raspberry Pi needs none. In another network, the first one that opens the page within 15 minutes after the power came needs none either.
+3. **Play.** Touch the picture like a touch screen, or use the buttons below it. *Both*, *Picture* and *Buttons* choose what the page shows, and four phones can be four controllers. Turn a phone on its side, and the picture fills it.
+
+- **Buttons on the glass go by themselves** as soon as a real controller is connected, at the Raspberry Pi or at the phone, and they come back when it is gone.
+- **Sound here** plays the sound on the phone as well. Without a display that is on from the beginning. Browsers only play something after you have touched the page once. *How loud the Raspberry Pi is* changes the volume of its own speakers, and nothing on the phone.
+- **More screens:** every phone, tablet or computer that opens the page shows the same picture, about a fifth of a second late. For OBS or VLC, the page has an address that needs no code.
+- **To turn it off:** *Settings → Watch from elsewhere*. An eye in the corner of the display tells how many are watching.
+
+The picture has 1280 × 720 points and 30 pictures a second. The Raspberry Pi packs it with its video chip, and only while somebody looks. An app like Motion Studio that needs all of the graphics chip gets a smaller video for its own page. `scripts/eye.sh` sets all of this up, and the installer runs it.
+
 ## The Pi Store
 
 ![The Pi Store](docs/screenshots/store.jpg)
@@ -123,6 +146,26 @@ A new version is put together beside the old one and changes places with it only
 The store asks GitHub for the list after a start and then every six hours, and never while an app is on. It sends nothing about you or your apps, but as with every website, GitHub sees the address of your connection. Another list is possible: `PI_HOME_STORE` in the environment of the service is its address.
 
 If a new version of Pi Home needs a change in the system, it runs its installer again by itself. That needs a user who may use `sudo` without a password, as the first user of many Raspberry Pis does. Otherwise it asks you to run `sudo pi-home/scripts/install.sh` once.
+
+## Your films, music, pictures and games
+
+![The page for files](docs/screenshots/files.jpg)
+
+Everything goes into the folder `Files` in the home folder, with *Movies*, *Music*, *Pictures* and the folders that your apps ask for. There are two ways to fill it.
+
+**With a phone, or with any browser:** choose *Settings → Files* on the display and scan the code. It opens the page and lets you in. Pick a folder, touch **Choose files**, and take as many as you like. On a computer, open the address below the code, choose *Files*, and drop files and whole folders on the page.
+
+- A film may be as large as you want. If the connection is lost, it goes on by itself where it stopped. If you close the page, choose the same file again within three days, and only the rest is sent.
+- You can start an app meanwhile. The files go on arriving. Only keep the page open and the phone awake.
+- Nothing is overwritten or deleted without a question.
+- 1 GB always stays free, because a Raspberry Pi with a full SD card does not work well.
+- The speed depends on the network. 1 GB takes about a minute with a cable, two to five minutes with Wi-Fi and well over an hour over Bluetooth. That one is good for songs, and not for films.
+
+**As a network drive, for a computer:** turn on *Share files in the network* in *Settings → Files* or on the page. The first time, this gets Samba from Raspberry Pi OS and takes some minutes. The display then shows what to type, for example `\\raspberrypi\Files` in the File Explorer of Windows or `smb://raspberrypi.local/Files` in the Finder of a Mac (press Command and K), with a name and a password that Pi Home has made up. *Help and a new password* tells how it works on a phone. The switch is off until you turn it on, and nothing of it runs while it is off.
+
+**On a USB disk:** if the system mounts one in a place where your user may write, such as `/media/disk`, the folder can move there: `mv ~/Files /media/disk/Files && ln -s /media/disk/Files ~/Files`.
+
+Uninstalling an app or Pi Home never touches these folders.
 
 ## The network
 
@@ -168,6 +211,7 @@ An app is a folder in your home folder, in `~/apps` or in `/opt`, with a file `p
   "environment": {"SDL_AUDIODRIVER": "alsa"},
   "packages": ["python3-pygame"],
   "data": [".my_app.json", ".local/share/my_app"],
+  "folders": [{"path": "Games/NES", "title": "Nintendo (NES)", "types": [".nes", ".zip"], "about": "Games for the NES"}],
   "handover": true
 }
 ```
@@ -201,6 +245,10 @@ def take_display():
 
 `ap_enabled` tells whether the hotspot is on. `addresses` are those in other networks, the best one first, and `wifi` is empty without one. `bluetooth` is the address for paired devices, or empty. Port 80 leads to port 8080. The variable is missing where Pi Home does not look after the network.
 
+**Files of people.** `PI_HOME_FILES` is the folder that people fill with a phone or a computer. `folders` in `pi-home.json` names the ones that your app reads. Pi Home makes them, shows them on its page, and only takes files there whose names end like one of the `types`. A `path` has up to three parts with plain letters, digits and spaces, `title` has up to 40 letters and `about` up to 80. Without `types`, everything is welcome. `Movies`, `Music` and `Pictures` are always there. If two apps name the same folder, it takes what both of them want. An `about` of yours for `Movies`, `Music` or `Pictures` takes the place of the text of Pi Home, so tell there what your app can play. Names that begin with a dot are files that are still arriving, so skip those. The folder may change at any time.
+
+`PI_HOME_FILES_PAGE` is what comes behind an address of the Raspberry Pi to get to that page, such as `:8081/#...`. It works while your app is on, when port 8080 is yours. If there is nothing to play yet, show a code for `http://192.168.1.20` + `PI_HOME_FILES_PAGE`, with an address from `PI_HOME_NETWORK`. Whoever scans it is let in, so do not write it into a log.
+
 ## Working on it
 
 ```bash
@@ -211,4 +259,6 @@ ruff check .
 python scripts/bench_home.py
 ```
 
-It runs in a window on a workstation. The last line measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).
+`python scripts/bench_upload.py` measures how quickly the page for files takes a large file, and how much of the processor that needs.
+
+It runs in a window on a workstation. `bench_home.py` measures what Pi Home costs: the time for each frame, the time that its threads take, and how often it starts other programs. A Raspberry Pi 3 has 16.7 ms for a frame and is far slower than a PC, so run it before and after a change to the screen. The font is [M PLUS 1p](https://fonts.google.com/specimen/M+PLUS+1p), under the [SIL Open Font License](pi_home/assets/OFL.txt). [TweetNaCl.js](https://tweetnacl.js.org) is in the public domain. The code is under the [MIT License](LICENSE).

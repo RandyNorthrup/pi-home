@@ -8,9 +8,10 @@ from PIL import Image
 import pygame
 import pytest
 
-from pi_home import apps, bluetooth, network
+from pi_home import apps, bluetooth, network, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
+from pi_home.draw import Pen, far
 from pi_home.gl import GLError
 from pi_home.nm import Place
 from pi_home.screen import EDGE, GAP, ROW, REST, SIDE, Screen
@@ -38,6 +39,19 @@ def show(install):
     yield show
     for screen in shown:
         screen.close()
+
+
+@pytest.mark.parametrize("size", [(301, 64), (300, 65), (60, 60)])
+def test_the_frame_of_a_choice_is_made_of_mirror_images(size):
+    pen, found = object.__new__(Pen), []
+    pen._rings, pen._add = {}, lambda *_: None
+    pen.image = lambda pixels: found.append(pixels) or SimpleNamespace(width=pixels.shape[1], height=pixels.shape[0])
+    wide, high, radius, thick, glow, much = *size, 14, 4.0, 8.0, 14
+    pen.ring(0, 0, wide, high, radius, [(255, 255, 255)] * 4, thick=thick, glow=glow)
+    out = far(wide + 2 * much, high + 2 * much, wide, high, radius)
+    line = np.clip(out + 0.5, 0, 1) * np.clip(thick + 0.5 - out, 0, 1)
+    shine = np.clip(out + 0.5, 0, 1) * np.exp(-np.maximum(out - thick, 0) / glow * 3) * 0.45 * np.clip((much - out) / 4, 0, 1)
+    np.testing.assert_array_equal(found[0], (np.maximum(line, shine) * 255).astype(np.uint8))
 
 
 def run(screen, seconds, *events):
@@ -192,7 +206,7 @@ def test_the_pointer_is_only_there_with_a_mouse(show, monkeypatch, tmp_path):
     motion = SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW))
     run(screen, 0.05, motion)
     assert screen.at == 0 and not screen.pads.pointing and (look(screen)[ROW - 40:ROW + 40, middle - 40:middle + 40] == before).all(), "a touchpad of a controller is no mouse"
-    run(screen, 0.05, SimpleNamespace(type=pygame.MOUSEMOTION, pos=(middle, ROW), touch=True))
+    run(screen, 0.05, SimpleNamespace(type=pygame.FINGERMOTION, x=middle / 1280, y=ROW / 720))
     assert screen.at == 2 and not screen.pads.pointing, "a finger chooses, without a pointer"
     there.append("mouse")
     screen.pads._checked = -1e9
@@ -737,3 +751,86 @@ def test_a_tall_panel_does_not_cut_the_icons_in_half(show):
     assert (seen == seen[0, 0]).all(), "they are not drawn"
     screen._power()
     assert look(screen)[20:80, 850:1240].std() > 3, "a small one leaves room for them"
+
+
+def test_a_finger_starts_an_app(show):
+    screen = show()
+    run(screen, 0.05, SimpleNamespace(type=pygame.FINGERDOWN, x=screen._tile_x(2) / 1280, y=ROW / 720))
+    until = 60
+    while screen.result is None and until:
+        run(screen, 0.05)
+        until -= 1
+    assert screen.result == ("start", screen.apps[2])
+
+
+class Loud:
+    """Obeys at once."""
+
+    def __init__(self, settings):
+        self.settings, self.note, self.tested = settings, "", 0
+        self.now = sound.Now((sound.Output("a", 1, "jack", "Audio jack"), sound.Output("b", 2, "hdmi", "TV or monitor (HDMI)"), sound.Output("c", 3, "usb", "USB Speakers")), "b")
+        self.state, self.there = (60, False), True
+
+    def put(self, level):
+        self.state = min(100, max(0, level)), False
+
+    def step(self, by):
+        self.put(self.state[0] + by)
+
+    def mute(self):
+        self.state = self.state[0], not self.state[1]
+
+    def use(self, node):
+        self.settings.change(sound=node)
+        self.now = replace(self.now, on=node or "b")
+
+    def test(self):
+        self.tested += 1
+
+
+def test_the_volume_and_where_the_sound_comes_out(show):
+    screen = show()
+    loud = screen.sound = Loud(screen.settings)
+    names = [name for name, _, _ in screen.corner.marks()]
+    assert names[-2:] == ["sound", "network"]
+    press(screen, "UP", "LEFT")
+    x = round(screen.corner.places()[names.index("sound")][1])
+    assert screen.corner.mark[1] == "Sound: TV or monitor (HDMI), 60%"
+    pictures = [look(screen)[38:78, x - 20:x + 20]]
+    for state in (40, False), (0, False), (60, True):
+        loud.state = state
+        pictures.append(look(screen)[38:78, x - 20:x + 20])
+    assert all(np.abs(a - b).max() > 40 for a, b in zip(pictures, pictures[1:], strict=False)), "it shows how loud it is"
+    press(screen, "RETURN", "RIGHT", "RIGHT")
+    assert screen.panel.title == "Sound" and loud.state == (70, False)
+    press(screen, "LEFT", "RETURN")
+    assert loud.state == (65, True) and screen.panel.choices[1].value() == "On"
+    x, y = 640 - 180 + 430 * 0.3, screen._rows(screen.panel)[0][1][1]
+    screen.pads.pointer = x, y
+    screen._point(True)
+    assert loud.state == (30, False), "a finger on the bar"
+    screen.pads.pointer = 300, y
+    screen._point(True)
+    assert loud.state == (30, True), "and beside it"
+    press(screen, "DOWN", "DOWN", "RETURN")
+    assert screen.panel.title == "Play through" and [(choice.label, choice.value() if choice.value else None) for choice in screen.panel.choices[:4]] == [
+        ("Automatic", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
+    press(screen, "DOWN", "RETURN")
+    assert screen.settings.sound == "a" and screen.panel.choices[1].value() == "Chosen" and screen.panel.lines == ("The sound comes out of: Audio jack",)
+    loud.now = replace(loud.now, outputs=loud.now.outputs[1:], on="b")
+    run(screen, 0.1)
+    assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
+    press(screen, "DOWN", "DOWN", "RETURN", "ESCAPE")
+    assert loud.tested == 1 and screen.panel.title == "Sound" and screen.panel.focus == 2
+    press(screen, "ESCAPE")
+    assert screen.panel is None
+    loud.note = "Volume 45%"
+    run(screen, 0.1)
+    assert screen.news[0] == "Volume 45%" and not loud.note
+    screen.settings_panel()
+    row = next(choice for choice in screen.panel.choices if choice.label == "Sound")
+    assert row.value().startswith("TV or monitor (HDMI), ")
+    row.act()
+    loud.there = False
+    run(screen, 0.1)
+    assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
