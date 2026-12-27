@@ -179,6 +179,18 @@ def test_from_the_bolt_to_what_helps(show, alarm, plug):  # noqa: F811
     assert screen.panel is None
 
 
+def test_the_line_below_still_says_how_to_go_back(show, alarm, plug, monkeypatch):  # noqa: F811
+    plug("1-1.2", "Webcam", 500)
+    plug("1-1.3", "Recorder", 500)
+    screen, said = show(supply=weak(20)), []
+    screen.settings_panel("Power supply")
+    press(screen, "RETURN")
+    write = screen.pen.text
+    monkeypatch.setattr(screen.pen, "text", lambda text, x, y, *rest, **more: said.append((text, y)) or write(text, x, y, *rest, **more))
+    look(screen)
+    assert ("OK", 680) in said and ("Back", 680) in said
+
+
 def test_in_the_settings(show, alarm, plug):  # noqa: F811
     screen = show(supply=weak(0))
     screen.settings_panel("Power supply")

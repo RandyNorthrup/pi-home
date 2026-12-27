@@ -617,7 +617,7 @@ class Screen:
         pen, (ok, back, home) = self.pen, self.pads.names
         pen.rect(34, 640, W - 68, 1, look.text, 0.35)
         app = self.apps[self.at] if self.apps and self.row == TILES and self.shop is None else None
-        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 640       # it lies on some of this. Half a word beside it would look broken
+        tall = self.panel is not None and self.keys is None and (H + self._size(self.panel)[1]) / 2 > 660       # it lies on some of the words, which begin at 664. Half a word beside it would look broken
         if app and not tall:
             pen.text(app.about, 60, 680, 22, look.soft, align=0.0, fit=520)
         x = W - 60
