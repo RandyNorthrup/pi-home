@@ -6,6 +6,7 @@ image share a draw call, and everything goes to the graphics chip at the end.
 
 from collections import OrderedDict
 import ctypes as C
+import functools
 import logging
 from pathlib import Path
 import struct
@@ -57,10 +58,14 @@ def far(width, height, box_w, box_h, radius):
     return np.hypot(np.maximum(x, 0), np.maximum(y, 0)) + np.minimum(np.maximum(x, y), 0) - radius
 
 
+@functools.lru_cache(maxsize=1)         # it takes longer than everything else about a cover, and all of them have the same one
+def _corners(size, share):
+    return np.clip(0.5 - far(size, size, size - 1, size - 1, size * share), 0, 1)[:, :, None]
+
+
 def rounded(pixels, share):
     """A square RGB picture with round corners. ``share`` is their radius as a share of its width."""
-    size = len(pixels)
-    alpha = np.clip(0.5 - far(size, size, size - 1, size - 1, size * share), 0, 1)[:, :, None]
+    alpha = _corners(len(pixels), share)
     return np.dstack((pixels * alpha, alpha * 255)).astype(np.uint8)
 
 

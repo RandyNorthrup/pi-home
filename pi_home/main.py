@@ -46,6 +46,7 @@ class Home:
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
+        self.pictures = {}      # of the apps, see Screen. They stay in memory while an app is on, about 0.6 MB each
         self.sound = Sound(settings)
         self.sound.start()
         self.button = HomeButton(volume=self.sound.press)
@@ -118,7 +119,7 @@ class Home:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, storage=self.storage)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, focus=focus, message=message, hidden=self.hidden)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
