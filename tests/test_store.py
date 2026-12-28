@@ -651,6 +651,7 @@ def test_packages_come_before_the_new_version(shop, pi, monkeypatch, tmp_path):
 
     monkeypatch.setattr(store.shutil, "which", lambda _name: "/usr/bin/x")
     monkeypatch.setattr(store.subprocess, "run", answer)
+    monkeypatch.setattr(store, "HELPER", str(tmp_path / "not there"))       # on a Raspberry Pi with Pi Home it is
     answer.code = 1
     now = do(pi, ("get", "racing"))
     assert not now.good and "installer" not in now.note and "run once" in now.note and not os.listdir(tmp_path / "apps")
