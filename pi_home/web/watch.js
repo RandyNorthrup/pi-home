@@ -194,7 +194,7 @@ function fail(text, only = false) {
 function close() {
   if (stop) stop();
   stop = null;
-  document.body.classList.remove("looking", "over", "flat", "low", "beside", "still");
+  document.body.classList.remove("looking", "over", "flat", "low", "beside", "lone", "still");
 }
 
 async function start() {
@@ -324,8 +324,8 @@ function dress(colors) {
   if (dress.last === text) return;
   dress.last = text;
   document.body.classList.toggle("inside", Boolean(playing));
-  const own = playing ? { "--ground": ground, "--key": mix(ground, "#ffffff", 0.15), "--line": mix(ground, "#ffffff", 0.35), "--text": "#f6f6f8", "--soft": mix(ground, "#ffffff", 0.68), "--accent": accent, "--ring": accent, "--on": bright(accent) > 0.25 ? "#101012" : "#ffffff" } : {};
-  for (const name of ["--ground", "--key", "--line", "--text", "--soft", "--accent", "--ring", "--on"]) if (own[name]) style.setProperty(name, own[name]); else style.removeProperty(name);
+  const own = playing ? { "--ground": ground, "--key": mix(ground, "#ffffff", 0.15), "--line": mix(ground, "#ffffff", 0.35), "--text": "#f6f6f8", "--soft": mix(ground, "#ffffff", 0.68), "--accent": accent, "--ring": accent, "--over": bright(accent) > 0.25 ? accent : mix(accent, "#ffffff", 0.4), "--on": bright(accent) > 0.25 ? "#101012" : "#ffffff" } : {};
+  for (const name of ["--ground", "--key", "--line", "--text", "--soft", "--accent", "--ring", "--over", "--on"]) if (own[name]) style.setProperty(name, own[name]); else style.removeProperty(name);
   for (const mark of document.querySelectorAll("meta[name=theme-color]")) { mark.dataset.usual ||= mark.content; mark.content = playing ? ground : mark.dataset.usual; }
 }
 

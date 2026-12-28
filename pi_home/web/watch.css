@@ -67,11 +67,14 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 #pad .turn { grid-column: 1 / -1; align-self: center; max-width: 300px; margin: auto; color: var(--soft); text-align: center; }
 .watch .pills button { width: auto; min-width: 74px; height: 46px; padding: 0 16px; border-radius: 23px; font-size: 15px; }
 #pad .top { display: flex; justify-content: space-between; gap: 10px; width: 100%; }
-#pad .top button { flex: 1; min-width: 0; height: 42px; border-radius: 14px; font-size: clamp(12px, 3.9vw, 15px); white-space: nowrap; }
+#pad .top button { flex: 1; min-width: 0; height: 42px; border-radius: 14px; font-size: clamp(12px, 3.9vw, 15px); line-height: 1; }
+.over #pad .top button { padding: 0 3px; font-size: clamp(12px, 1.9vw, 13px); }
+#pad .top button { overflow-wrap: normal; }
 #pad.tight { padding-block: 2px; }
 #pad.tight .side { gap: 8px; }
 #pad.tight .top button, .watch .tight .pills button { height: 38px; }
-#pad.tight .pills { padding: 6px 0 2px; }
+#pad.tight .pills { gap: 6px; padding: 6px 0 2px; }
+.watch .tight .pills button { min-width: 60px; padding: 0 11px; font-size: 14px; }
 #pad .cross, #pad .stick { position: relative; flex: none; width: var(--s); height: var(--s); }
 #pad .face { position: relative; flex: none; width: calc(var(--s) * var(--wide)); height: var(--s); }
 #pad .face button { --px: calc(var(--s) * var(--d)); position: absolute; left: calc(var(--s) * var(--x)); top: calc(var(--s) * var(--y)); width: var(--px); height: var(--px); border-radius: 50%; font-size: calc(var(--px) * var(--f)); translate: -50% -50%; }
@@ -106,7 +109,7 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .over #edge i { display: block; width: 58px; height: 5px; margin: calc(6px + env(safe-area-inset-top)) auto 0; border-radius: 3px; background: rgb(255 255 255 / .75); box-shadow: 0 0 0 1px rgb(0 0 0 / .45); }
 .over:not(.away) #edge { display: none; }
 .over.away #edge { display: block; }
-.over.away.wide #edge { width: 100%; }       /* where nobody touches the picture, the whole edge will do */
+.over.away.gripped #edge { width: 100%; }       /* where nobody touches the picture, the whole edge will do */
 .over #notes { position: absolute; z-index: 2; inset: calc(var(--above) + 50px) 0 auto; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
 .over #notes p { max-width: min(560px, 90%); border-radius: 14px; }
 .over #guest { pointer-events: auto; }
@@ -143,6 +146,12 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .beside #pad[data-stories="1"] .top { flex-direction: column; gap: 6px; width: var(--s); }
 .beside #pad[data-stories="1"] .top button { flex: none; width: 100%; }
 .beside #pad .pills { grid-area: auto; padding: 0; }
+.beside #pad .pills button { min-width: 0; max-width: calc(var(--column) - 16px); padding: 0 12px; line-height: 1; }
+.lone:not(.writing) #stage, .lone:not(.writing) #notes, .lone:not(.writing) #strip { margin-inline: 0 var(--column); }
+.stack { display: grid; gap: 6px; width: calc(var(--column) - 24px); }
+#pad .stack button { grid-auto-flow: column; justify-content: center; gap: 7px; width: 100%; height: var(--k, 40px); padding: 0 8px; border-radius: 14px; font-size: 13.5px; line-height: 1; overflow-wrap: normal; }
+#pad .stack small { font-size: 12px; }
+#pad .stack svg { width: 20px; height: 20px; }
 .beside #pad .left { align-items: start; }
 .beside #pad .right { align-items: end; }
 

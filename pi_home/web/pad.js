@@ -146,8 +146,8 @@ function cross() {
 const stick = (name, as) => element("div", { className: "stick", data: { stick: name, as } }, element("b"));
 /** The display speaks of the letters of a controller. So they stand above a word, but not above the names that a console has for its buttons. */
 const LETTERS = { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT" };
-const button = (key, buttons) => element("button", { type: "button", tabIndex: -1, data: { key } },
-  buttons[key].length > (LETTERS[key]?.length ?? 99) && !SIGNS[buttons[key]] && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
+const button = (key, buttons, words = false) => element("button", { type: "button", tabIndex: -1, data: { key } },
+  buttons[key].length > (LETTERS[key]?.length ?? 99) && (words || !SIGNS[buttons[key]]) && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] && (!words || buttons[key].length < 2) ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
 /** The four of a PlayStation, because a font makes each of them as large as it likes, and a word that is too long for a round button. */
 const SIGNS = { Favorite: "M12 3.6l2.5 5.4 5.9.7-4.4 4 1.2 5.8-5.2-2.9-5.2 2.9L8 13.7l-4.4-4 5.9-.7z", "\u2715": "M5.5 5.5l13 13M18.5 5.5l-13 13", "\u25cb": "M12 4.5a7.5 7.5 0 1 0 .01 0z", "\u25a1": "M5.5 5.5h13v13h-13z", "\u25b3": "M12 4.2l8 14H4z" };
 function sign(name) {
@@ -180,7 +180,7 @@ function share(wanted) {
   if (!wanted?.menu || mode !== "both") return "over";
   if (pad.hidden) return "low";
   const { clientWidth: across, clientHeight: high } = $("look"), most = (high - TOOLS) * 16 / 9;
-  const low = Math.min(across, most - (takes(wanted, LOW)[1] + 2 * GAP) * 16 / 9), beside = Math.min(across - 2 * (takes(wanted, slim(across), true)[0] + 2 * GAP), most);
+  const low = Math.min(across, most - (takes(wanted, LOW)[1] + 2 * GAP) * 16 / 9), beside = Math.min(across - (wanted.way || wanted.look ? 2 : 1) * (takes(wanted, slim(across), true)[0] + 2 * GAP), most);
   return low >= beside ? "low" : "beside";
 }
 const LOW = 150, slim = (across) => Math.max(96, Math.min(150, across * 0.135));
@@ -194,19 +194,23 @@ function build() {
   loose();
   const { buttons, way, look, rows } = wanted, { wide, found } = way || look ? places(wanted) : { wide: 1, found: [] }, inside = new Set([...rows.flat(), ...found.map(([key]) => key)]);
   const some = (kind, keys) => { const here = keys.filter((key) => buttons[key] && !inside.has(key)); return here.length && element("div", { className: `group ${kind}` }, ...here.map((key) => button(key, buttons))); };
-  const face = found.length && element("div", { className: "group face" }, ...found.map(([key, across, high, size]) => {
+  /* Beside a menu there is room for a list of words, and round buttons would be too small for a thumb. */
+  const lone = how === "beside" && !way && !look, four = [...lone ? Object.keys(buttons).filter((key) => !CROSS[key]) : [], "y", "x", "b", "a"].filter((key) => buttons[key]);
+  const stacked = lone || how === "beside" && !look && !rows.length && (four.length > 2 || four.some((key) => buttons[key].includes(" ")));
+  const face = stacked ? element("div", { className: "group stack" }, ...four.map((key) => button(key, buttons, true))) : found.length && element("div", { className: "group face" }, ...found.map(([key, across, high, size]) => {
     const made = button(key, buttons), longest = Math.max(...buttons[key].split(" ").map((word) => word.length));
-    for (const [name, value] of [["--x", across], ["--y", high], ["--d", size], ["--f", Math.min(0.36, 1.3 / Math.max(longest, buttons[key].length / 2))]]) made.style.setProperty(name, value);
+    for (const [name, value] of [["--x", across], ["--y", high], ["--d", size], ["--f", Math.min(buttons[key].includes(" ") ? 0.24 : 0.36, 1.3 / Math.max(longest, buttons[key].length / 2))]]) made.style.setProperty(name, value);
     return made;
   }));
   const directions = way === "cross" ? [stickly ? stick("left", "ways") : cross()] : way === "stick" ? [stick("left", "lean")] : way === "both" ? [cross(), stick("left", "lean")] : [];
   /* Upright, the small ones stand in a row below. On its side there is no place in the middle: Select is above the cross, Start above the buttons, and the rest is in the bar. */
-  const sides = way || look, small = ["b", "a", "x", "y", "lt", "lb", "rb", "rt", "select", "start", "ls", "rs", ...Object.keys(buttons).filter((key) => key.includes("+"))].filter((key) => !sides || !LETTERS[key]);
-  const beside = over && sides, extra = over && some("pills", small.filter((key) => !beside || key !== "select" && key !== "start"));
+  const sides = way || look || lone, small = ["b", "a", "x", "y", "lt", "lb", "rb", "rt", "select", "start", "ls", "rs", ...Object.keys(buttons).filter((key) => key.includes("+"))].filter((key) => !sides || !LETTERS[key]);
+  document.body.classList.toggle("lone", lone);
+  const beside = over && sides && !lone, extra = over && !lone && some("pills", small.filter((key) => !beside || key !== "select" && key !== "start"));
   const pills = !over && some("pills", small);
   $("extra").replaceChildren(...[extra].filter(Boolean));
-  const left = [beside && some("pills", ["select"]), sides && some("top", ["lt", "lb"]), ...directions], right = [beside && some("pills", ["start"]), sides && some("top", ["rb", "rt"]), face, look && stick("right", "lean")];
-  const turn = !over && !sides && element("p", { className: "turn", textContent: "Touch the picture. It is larger when you turn this device on its side." });
+  const left = [beside && some("pills", ["select"]), sides && !lone && some("top", ["lt", "lb"]), ...directions], right = [beside && some("pills", ["start"]), sides && !lone && some("top", ["rb", "rt"]), face, look && stick("right", "lean")];
+  const turn = how === "up" && !sides && element("p", { className: "turn", textContent: "Touch the picture. It is larger when you turn this device on its side." });
   pad.replaceChildren(...[turn,
     left.some(Boolean) && element("div", { className: "side left" }, ...left), pills, right.some(Boolean) && element("div", { className: "side right" }, ...right),
   ].filter(Boolean));
@@ -214,7 +218,7 @@ function build() {
   pad.dataset.stories = way === "both" || look ? "2" : directions.length || face ? "1" : "0";
   pad.dataset.tops = pad.querySelector(".top") ? "1" : "0";
   pad.dataset.wide = wide;
-  document.body.classList.toggle("wide", Boolean(sides && playing));
+  document.body.classList.toggle("gripped", Boolean(sides && !lone && playing));
   arrange();
   stay();
 }
@@ -244,6 +248,10 @@ function arrange() {
   const size = Math.max(84, Math.floor(is("low") ? most : Math.min(most, room(tight))));
   pad.style.setProperty("--s", `${size}px`);
   $("look").style.setProperty("--column", `${Math.max(size * Math.max(1, wide), tops === 1 ? 128 : 0) + 2 * GAP}px`);
+  const stack = pad.querySelector(".stack");
+  if (!stack?.children) return;
+  const others = [...stack.parentElement?.children || []].reduce((sum, one) => sum + (one === stack ? 0 : one.offsetHeight + GAP), 0);
+  pad.style.setProperty("--k", `${Math.max(30, Math.min(46, Math.floor((high - others) / stack.children.length) - 6))}px`);
 }
 addEventListener("resize", () => { build(); arrange(); });
 
