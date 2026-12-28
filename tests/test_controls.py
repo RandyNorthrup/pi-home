@@ -2,11 +2,13 @@
 
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
-from pi_home import apps, controls
+from pi_home import apps, controls, main
 from pi_home.controls import EVERYTHING, Said, read
+from pi_home.keys import Keyboard
 
 GAME = {"name": "NES", "way": "cross", "buttons": {"a": "B", "b": "A", "start": "Start", "select+start": "Menu"}}
 
@@ -17,6 +19,22 @@ def test_what_an_app_asks_for_is_there_and_nothing_else():
     assert read({**GAME, "menu": True, "typing": True, "look": True, "rows": [["b", "a"]]}).items() >= {"menu": True, "typing": True, "look": True, "rows": [["b", "a"]]}.items()
     assert read({**GAME, "film": True})["film"] and not found["film"]
     assert read({"way": ""})["buttons"] == {}, "an app that is only touched"
+
+
+def test_an_app_says_only_yes_or_no_about_a_password():
+    assert read({**GAME, "typing": True, "secret": True})["secret"] is True
+    assert read({**GAME, "typing": True})["secret"] is False and EVERYTHING["secret"] is False, "older apps do not know the word, and everything stays as it was"
+    for wrong in "moon", 1, ["moon"], None:
+        assert read({**GAME, "secret": wrong})["secret"] is False, "a text would go to every phone that is in"
+
+
+def test_the_password_of_a_wifi_is_one_as_well():
+    def told(keys):
+        return main.Nearby(SimpleNamespace(app=None, stage=(SimpleNamespace(keys=keys),))).controls()
+    password, name = Keyboard("Password", None, None, secret=True), Keyboard("Name", None, None)
+    assert told(password)["secret"] and told(password)["typing"] and not told(name)["secret"] and told(name)["typing"] and told(None) == controls.HOME
+    password.secret = False
+    assert told(password)["secret"], "somebody has made it readable on the display, and not on every phone"
 
 
 @pytest.mark.parametrize("value", [None, [], "a", {"buttons": []}, {"way": "sideways"}, {"way": 3}])

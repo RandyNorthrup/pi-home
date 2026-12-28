@@ -50,6 +50,12 @@
 #strip { display: flex; flex: none; gap: 8px; padding: 8px 12px; }
 .net #strip input::placeholder { color: var(--text); opacity: .8; }
 .net #strip input { flex: 1; min-width: 0; min-height: 48px; margin: 0; user-select: text; -webkit-user-select: text; }
+#strip .secret { position: relative; display: flex; flex: 1; min-width: 0; }
+.net #strip .secret input { color: transparent; caret-color: transparent; }
+#strip .dots { position: absolute; inset: 0 16px; overflow: hidden; line-height: 48px; font-size: 24px; letter-spacing: 1px; white-space: nowrap; pointer-events: none; }
+.writing #strip .dots::after { content: ""; display: inline-block; width: 2px; height: 22px; margin-left: 2px; vertical-align: middle; background: var(--accent); }
+#strip .secret input::-ms-reveal { display: none; }
+#strip .secret input::-webkit-credentials-auto-fill-button { display: none; }
 #strip button { flex: none; width: auto; min-height: 48px; padding: 0 14px; border-radius: 12px; background: var(--key); }
 body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .writing #pad { display: none; }

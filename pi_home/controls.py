@@ -17,6 +17,8 @@ sticks that are pressed. Two with a "+" are pressed together. ``way``: "cross", 
 "both", or "" for something that is only touched. ``look``: whether there is a right stick.
 ``rows``: for consoles whose buttons stand in rows and not in a diamond, the names from the
 left to the right, the upper row first. ``typing``: whether a text is wanted at the moment.
+``secret``: whether that is a password. The page then hides what somebody types, and the
+keyboard of a phone learns nothing. The app says only yes or no, and nothing about the text.
 ``menu``: whether there is something to read everywhere. Then no button lies on the picture.
 ``film``: whether people only look at it. Buttons on the picture then go after some seconds,
 and a tap brings them back.
@@ -36,10 +38,10 @@ LONGEST, NAME = 14, 40      # letters
 LARGEST = 4000              # bytes of the file
 ROWS, WIDE = 3, 4
 
-HOME = {"name": "", "way": "cross", "look": False, "buttons": {"b": "Back", "a": "OK"}, "rows": [], "typing": False, "menu": True, "film": False}
+HOME = {"name": "", "way": "cross", "look": False, "buttons": {"b": "Back", "a": "OK"}, "rows": [], "typing": False, "secret": False, "menu": True, "film": False}
 TYPING = {**HOME, "buttons": {"a": "OK", "b": "Back", "x": "Delete", "y": "Capitals", "start": "Done"}, "typing": True}
 EVERYTHING = {
-    "name": "", "way": "both", "look": True, "rows": [], "typing": False, "menu": False, "film": False,
+    "name": "", "way": "both", "look": True, "rows": [], "typing": False, "secret": False, "menu": False, "film": False,
     "buttons": {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT", "select": "Select", "start": "Start"},
 }
 
@@ -62,7 +64,7 @@ def read(value):
     rows, wanted = [], value.get("rows")
     if isinstance(wanted, list) and len(wanted) <= ROWS and all(isinstance(row, list) and len(row) <= WIDE for row in wanted):
         rows = [found for row in wanted if (found := [name for name in row if isinstance(name, str) and name in buttons])]
-    return {"name": _words(value.get("name"), NAME), "way": value.get("way", "cross"), "buttons": buttons, "rows": rows} | {name: value.get(name) is True for name in ("look", "typing", "menu", "film")}
+    return {"name": _words(value.get("name"), NAME), "way": value.get("way", "cross"), "buttons": buttons, "rows": rows} | {name: value.get(name) is True for name in ("look", "typing", "secret", "menu", "film")}
 
 
 class Said:

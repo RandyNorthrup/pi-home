@@ -62,7 +62,7 @@ async function tell() {
       if (words.mouse) { words.mouse = { ...words.mouse, wheel: Math.max(-20, Math.min(20, mouse.wheel)) }; mouse.wheel = 0; }
       const answer = await askAgain("hold", words);
       full(answer === false);
-      if (answer?.lost) without(answer.lost);
+      if (answer?.lost) without(answer.lost, layout?.secret);
     }
   } catch {
     if ([last, ...pending].some((one) => one?.words.keys?.length)) unsure("Not every letter has arrived.");
@@ -83,7 +83,7 @@ function unsure(why) {
   hint(`${why} Look at the picture before you go on.`, 8000);
   for (const { parts, words } of pending) if (words.keys?.includes("Enter")) { parts.splice(parts.indexOf("key Enter"), 1); words.keys = words.keys.filter((name) => name !== "Enter"); }
 }
-function without(lost) { unsure(`The keyboard of the Raspberry Pi has no ${[...new Set(lost)].join(" ")}.`); }
+function without(lost, secret) { unsure(secret ? "The keyboard of the Raspberry Pi does not have all of these letters." : `The keyboard of the Raspberry Pi has no ${[...new Set(lost)].join(" ")}.`); }
 /** Whether Enter may go out. */
 function sure() {
   if (doubt) hint(`${doubt} If the text in the picture is right, press Enter again.`, 8000); else if (again) hint("", 0);
@@ -209,7 +209,7 @@ function build() {
   const wanted = every() ? EVERYTHING : layout, how = share(wanted), lay = document.body.classList.contains("over");
   for (const [name, is] of Object.entries({ over: how === "over", flat: how === "low" || how === "beside", low: how === "low", beside: how === "beside" })) document.body.classList.toggle(name, is);
   if (how === "over" && !lay) peek(5000); else if (how !== "over" && $("line").textContent === BEHIND) hint("", 0);        // the bar begins to lie on the picture, or does not any more
-  const stickly = localStorage.getItem("stick") === "yes", over = how === "over" || how === "beside", text = JSON.stringify([wanted, stickly, how]);
+  const stickly = localStorage.getItem("stick") === "yes", over = how === "over" || how === "beside", text = JSON.stringify([{ ...wanted, secret: false }, stickly, how]);        // a password changes the line for typing and no button
   if (!wanted || text === shown) return;
   shown = text;
   loose();
@@ -422,11 +422,12 @@ function explain() {
 
 /* ---------- the keyboard of a phone ---------- */
 /* There are some letters in the field before anybody writes, so that a phone also tells when somebody deletes. */
-const type = $("type"), FILL = "\u200b".repeat(8), ONCE = 24;
+const plain = $("type"), FILL = "\u200b".repeat(8), ONCE = 24;
+let type = plain, cover = null;          // the line that somebody writes into, and what is around the one for a password while there is one
 let before = FILL, letters = Promise.resolve();
 let failed = 0;                 // how often something was lost on the way. What somebody wrote before that is not sent any more
 function write(text) {
-  const mine = failed;
+  const mine = failed, secret = Boolean(cover);
   for (let from = 0; from < text.length; from += ONCE) letters = letters.then(async () => {
     const part = text.slice(from, from + ONCE);
     if (mine !== failed || part === "\n" && !sure()) return;
@@ -435,7 +436,8 @@ function write(text) {
     if (!lost) return;
     for (const letter of lost) type.value = type.value.replaceAll(letter, "");          // the field shows what is in the picture
     before = type.value;
-    without(lost);
+    dot();
+    without(lost, secret);
   }).catch(() => {
     failed += 1;
     if (document.activeElement === type) fill();
@@ -450,18 +452,52 @@ function compare() {
   const text = "\b".repeat(wide(before.slice(same))) + now.slice(same).replaceAll("\u200b", "");
   before = now;
   if (text) write(text);
-  if (now.length < 3 || !now.startsWith("\u200b")) fill();
+  if (now.length < 3 || !now.startsWith("\u200b")) fill(); else dot();
 }
-function fill() { type.value = before = FILL; type.setSelectionRange(FILL.length, FILL.length); }
-type.addEventListener("input", compare);
-type.addEventListener("focus", () => { fill(); document.body.classList.add("writing"); fitScreen(); });
-type.addEventListener("blur", () => { document.body.classList.remove("writing"); type.value = ""; fitScreen(); });
+function fill() { type.value = before = FILL; type.setSelectionRange(FILL.length, FILL.length); dot(); }
+function hears(one) {
+  one.addEventListener("input", () => { if (one === type) compare(); });
+  one.addEventListener("focus", () => { fill(); document.body.classList.add("writing"); fitScreen(); });
+  one.addEventListener("blur", () => { document.body.classList.remove("writing"); one.value = ""; before = FILL; dot(); fitScreen(); });
+}
+hears(plain);
+
+/* A password has a line of its own. There a phone hides what somebody types, learns nothing and offers nothing. The line is made
+   when a password is wanted, and thrown away with all that was in it when it is not wanted any more. An ordinary line that only
+   changes its kind would not do: a phone looks at the kind when the line is touched, and its keyboard may be open already. */
+function hide(secret) {
+  if (secret === Boolean(cover)) return;
+  const old = cover, writing = document.activeElement === type;
+  if (secret) {
+    if (doubt) unsure("Not every letter has arrived.");         // a message from before may name one
+    type = Object.assign(document.createElement("input"), { type: "password", id: "secret", placeholder: "Touch here to type", enterKeyHint: "done", spellcheck: false });
+    for (const [name, value] of Object.entries({ "aria-label": "Type the password here", autocomplete: "one-time-code", autocapitalize: "off", autocorrect: "off" })) type.setAttribute(name, value);      // "one-time-code": nothing that is saved fits here, and nothing gets saved
+    cover = Object.assign(document.createElement("span"), { className: "secret" });
+    cover.append(type, Object.assign(document.createElement("span"), { className: "dots", ariaHidden: "true" }));
+    hears(type);
+  } else {
+    type = plain;
+    cover = null;
+  }
+  $("strip").prepend(cover || plain);
+  if (writing) type.focus();            // first the new one, so that the keyboard of a phone stays open
+  if (old) old.firstChild.value = ""; else plain.value = "";
+  (old || plain).remove();              // Enter sends nothing off while there are two lines
+}
+/** The browser would also draw a dot for each letter that is there before anybody writes. So its dots cannot be seen, and these are ours. */
+function dot() {
+  if (!cover) return;
+  const dots = cover.children[1];
+  dots.textContent = "\u2022".repeat([...type.value.replaceAll("\u200b", "")].length);
+  dots.scrollLeft = dots.scrollWidth;
+}
 $("strip").onsubmit = (event) => { event.preventDefault(); write("\n"); fill(); };
 $("strip-off").addEventListener("pointerdown", (event) => event.preventDefault());       // the field would lose the keyboard before this has been pressed
 $("strip-off").onclick = () => { asksText = false; type.blur(); strip(); };
 let asksText = false, gave = false;        // whether somebody has chosen the keyboard in the menu, and whether the strip is there because a text is wanted
 function strip() {
   const wants = active() && mode !== "picture" && (asksText || Boolean(layout?.typing) && glassy());
+  hide(wants && Boolean(layout?.secret));
   $("strip").hidden = !wants;
   $("strip").classList.toggle("asked", asksText);
   if (!wants && document.activeElement === type) type.blur();

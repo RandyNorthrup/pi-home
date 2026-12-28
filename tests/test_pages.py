@@ -161,6 +161,22 @@ def test_enter_never_sends_off_half_a_text():
     assert "Not every letter has arrived" in lines["the network is gone"] and "press Enter again" in lines["Enter alone"]
 
 
+def test_nobody_can_read_a_password_on_the_phone():
+    """Also if the field becomes one for a password only while somebody writes. Its line is another one, so that the keyboard of the phone learns nothing."""
+    _, said = visit("watch", "secret", app="Browser", controls=NINTENDO | {"typing": True})
+    steps = {one.pop("name"): one for one in said}
+    usual, named, changed, letters, missing, closed, back, over = steps.values()
+    assert (usual["kind"], usual["written"], usual["dots"], usual["sent"]) == ("text", "Ze", None, ["Ze"]), "nothing is different without a password"
+    assert (changed["kind"], changed["written"], changed["known"], changed["usual"], changed["dots"]) == ("password", "", "", "", ""), "it hides, and what was written before is gone"
+    assert "has no \u00e8" in named["line"] and "\u00e8" not in changed["line"], "also not one from before"
+    assert changed["open"] and changed["lines"] == 1, "the keyboard stays open, and Enter still sends off, which it does not with two lines"
+    assert (letters["dots"], letters["usual"], letters["sent"]) == ("\u2022" * 3, "", ["bra"]), "each letter arrives, and the phone shows a dot"
+    assert "does not have all" in missing["line"] and "\u00e9" not in missing["line"] and missing["dots"] == "\u2022" * 3, "no message names a letter of a password"
+    assert (closed["written"], closed["known"], closed["dots"]) == ("", "", ""), "closed is forgotten"
+    assert (back["kind"], back["written"], back["known"], back["dots"], back["lines"], back["open"]) == ("text", "", "", None, 1, True), "and back again"
+    assert (over["kind"], over["written"], over["known"], over["dots"], over["open"]) == ("text", "", "", None, False), "nothing is left of it"
+
+
 def test_the_keyboard_of_a_computer_is_there_before_the_first_letter_as_well():
     _, said = visit("watch", "laptop", app="Arcade", controls=NINTENDO)
     (_, before), (_, letter), (_, held_back, line), (_, again) = said
