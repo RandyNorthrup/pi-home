@@ -338,7 +338,7 @@ async function deliver(job) {
     } catch (reason) {
       if (halted) break;
       if (reason instanceof No) throw reason;
-      if (!(await readable(job.file))) throw new No("This device does not let the page read it any more.");
+      if (!(await readable(job.file))) throw new No("This device does not let the page read it anymore.");
       if (reason instanceof Outside) {
         draw(job, "It goes on once you have typed the code.");
         await outside();
@@ -410,7 +410,7 @@ function finish() {
   const done = jobs.filter((job) => job.state === "done"), failed = jobs.filter((job) => job.state === "failed"), stopped = jobs.find((job) => job.state === "stopped");
   const words = [done.length ? (done.length === 1 ? `${done[0].name} is on the Raspberry Pi.` : `${done.length} files are on the Raspberry Pi.`) : ""];
   if (stopped) words.push(stopped.have ? `${stopped.name} is not complete. What is here of it waits for three days: choose it again, and it goes on.` : "Stopped.");
-  if (failed.length) words.push(failed.length === 1 ? "This file did not make it:" : "These files did not make it:");
+  if (failed.length) words.push(failed.length === 1 ? "This file did not arrive:" : "These files did not arrive:");
   tell(words.filter(Boolean).join(" "), failed.map((job) => `${job.name}: ${job.why}`));
   fine = !failed.length && !stopped;
   refresh().catch(lost);
@@ -519,7 +519,7 @@ keep(async () => {
   } catch (reason) {
     if (reason instanceof Outside) {
       await outside();
-      if (pass) document.querySelector("#code-form .error").textContent = "The code in the picture is not good any more. Scan it once more, or type the one below.";
+      if (pass) document.querySelector("#code-form .error").textContent = "The code in the picture is not good anymore. Scan it once more, or type the one below.";
     } else tell("The Raspberry Pi does not answer. Is this device in the same network?");
   }
 })();

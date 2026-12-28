@@ -63,7 +63,7 @@ class Clerk(Handler):
     def _give(self, desk, number):
         gift = desk.giving.find(number, self.client_address[0])
         if gift is None:
-            self.json({"error": "This address is not good any more"}, 404)
+            self.json({"error": "This address is not good anymore"}, 404)
             return
         step_back()
         try:

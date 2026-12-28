@@ -49,8 +49,8 @@ RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)            
 PICTURES = ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"
 
 FULL = "There is not enough space. {} are free for files, because 1 GB always stays free for the Raspberry Pi."
-GONE = "This folder is not there any more."
-LOST = "This upload is not known any more."
+GONE = "This folder is not there anymore."
+LOST = "This upload is not known anymore."
 MISSING = "There is no such file."
 TAKEN = "{} is there already. Please take another name."
 
