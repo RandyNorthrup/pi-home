@@ -49,8 +49,10 @@ RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)            
 PICTURES = ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"
 
 FULL = "There is not enough space. {} are free for files, because 1 GB always stays free for the Raspberry Pi."
-GONE = "This folder is not there any more."
-LOST = "This upload is not known any more."
+GONE = "This folder is not there anymore."
+LOST = "This upload is not known anymore."
+MISSING = "There is no such file."
+TAKEN = "{} is there already. Please take another name."
 
 
 class Refused(Exception):
@@ -182,6 +184,19 @@ def _hidden(name, size, modified):
     return f".pi-home-{check}-{size}-{name}.part"
 
 
+def ending(name):
+    """".mkv" of "Film.mkv", or nothing. What comes behind the point in "Mr. Nobody" is no ending."""
+    end = Path(name).suffix
+    return end if KIND.fullmatch(end.lower()) else ""
+
+
+def _wish(name):
+    """The name that somebody has typed, as it can be."""
+    if not isinstance(name, str) or not 0 < len(name) <= 2_000 or not name.strip(". \t\n"):
+        raise Refused("Please type a name.")
+    return safe(name)
+
+
 def _another(target, number):
     """"Film (2).mkv"."""
     return target if number < 2 else target.with_name(f"{target.name.removesuffix(target.suffix)} ({number}){target.suffix}")
@@ -286,14 +301,73 @@ class Files:
         _, size, name = HIDDEN.fullmatch(path.name).groups()
         return {"name": name, "id": path.name, "size": int(size), "have": facts.st_size, "now": self._is_active(path)}
 
+    # -- what is there already -------------------------------------------------------------------
+    def open(self, text, name):
+        """A file for somebody who wants to have it on another device."""
+        _, path = self.find(text)
+        if not isinstance(name, str) or len(_parts(name)) != 1:
+            raise Refused(MISSING)
+        try:
+            file = open(os.open(path / name, _READ), "rb", buffering=0)
+        except OSError as error:
+            raise Refused(MISSING if isinstance(error, FileNotFoundError) else "The Raspberry Pi cannot read this file.") from error
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            file.close()
+            raise Refused(MISSING)
+        return file
+
+    def make(self, text, name):
+        """A new folder. Returns its name."""
+        _, path = self.find(text)
+        name = _wish(name)
+        if text.count("/") + 2 > 2 * DEEP:
+            raise Refused("These folders are too deep.")
+        try:
+            (path / name).mkdir()
+            _sync(path)
+        except FileExistsError:
+            raise Refused(TAKEN.format(name)) from None
+        except OSError as error:
+            log.warning("cannot make %s: %s", path / name, error)
+            raise Refused("The folder could not be made.") from error
+        return name
+
+    def rename(self, text, name, new):
+        """Another name for a file or a folder. The end of a file, such as ".mkv", says what it is, so it stays. Returns the new name."""
+        folder, path = self.find(text)
+        if not isinstance(name, str) or len(_parts(name)) != 1 or not os.path.lexists(path / name):
+            raise Refused(MISSING)
+        self._ours(text, name)
+        old, end = path / name, "" if is_folder(path / name) else ending(name)
+        new = _wish(new)
+        new = safe(new if end and new.lower().endswith(end.lower()) else new + end)
+        with self._lock:
+            if any(old in parcel.hidden.parents for parcel in self._parcels.values()):
+                raise Refused("Files are still arriving in this folder.")
+            if new == name:
+                return new
+            if os.path.lexists(path / new) and not (new.lower() == name.lower() and os.path.samefile(old, path / new)):
+                raise Refused(TAKEN.format(new))
+            try:
+                old.rename(path / new)
+                _sync(path)
+            except OSError as error:
+                log.warning("cannot rename %s: %s", old, error)
+                raise Refused(f"{name} could not get another name.") from error
+        return new
+
+    def _ours(self, text, name):
+        """What apps have named stays."""
+        full = f"{text}/{name}" if text else name
+        if any(known == full or known.startswith(f"{full}/") for known in self.folders):
+            raise Refused("This folder belongs to an app. You can change what is in it.")
+
     def delete(self, text, name, *, anywhere=False):
         """A file, or a folder with everything in it. ``anywhere``: as in ``find``."""
         _, path = self.find(text, anywhere=anywhere)
         if not isinstance(name, str) or name.startswith(".") and not HIDDEN.fullmatch(name) or len(_parts(name.lstrip("."))) != 1:
-            raise Refused("There is no such file.")
-        full = f"{text}/{name}" if text else name
-        if any(known == full or known.startswith(f"{full}/") for known in self.folders):
-            raise Refused("This folder belongs to an app. You can delete what is in it.")
+            raise Refused(MISSING)
+        self._ours(text, name)
         target = path / name
         self._forget(target)
         try:
@@ -470,7 +544,7 @@ class Files:
                     parcel.have += count
                     parcel.used = time.monotonic()
                     if parcel.have - flushed >= FLUSH or not length:
-                        _relieve(file.fileno(), parcel.have)
+                        relieve(file.fileno(), parcel.have)
                         flushed = parcel.have
                 if found != check:
                     raise Refused("This piece was damaged on its way.")
@@ -507,6 +581,7 @@ class Files:
 
 
 # -- the disk -------------------------------------------------------------------------------------
+_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 _WRITE = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
 
 
@@ -544,7 +619,7 @@ def _write_all(file, data):
         data = data[file.write(data):]
 
 
-def _relieve(number, at):
+def relieve(number, at):
     """The disk starts to write now, and what it has written leaves the memory.
 
     Otherwise Linux collects up to a fifth of the memory first, and then everything waits

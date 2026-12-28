@@ -39,6 +39,32 @@ def test_a_page_that_nobody_sees_asks_for_nothing(page):
     assert between(asked, 609.9, 610), "and at once when somebody looks at it again"
 
 
+def test_the_back_button_of_a_phone_leads_through_the_folders():
+    """And not away from the page, which would stop what is on its way."""
+    asked, said = visit("files")
+    looked = [one["with"]["folder"] for one in asked if one.get("what") == "look"]
+    assert looked[0] == "Music" != looked[2] == looked[1], "without a connection the folder stays that is on the page"
+    assert not [one for one in asked if one.get("what") == "delete"], "going back is never a yes"
+    assert said[:5] == [
+        ["Music", 2, "folder", "All folders"], ["Album", 3, "folder", "All folders > Music"], ["a question", 3, "sure", "All folders > Music"], ["the answer is no", 3, "folder", "All folders > Music"],
+        ["no connection", 3, "folder", "All folders > Music"],
+    ]
+    assert [one[:3] for one in said[5:7]] == [["all of them at once", 1, "folders"], ["one back", 2, "folder"]] and said[6][3] == "All folders"
+    assert said[-1][:3] == ["and one more", 1, "folders"]
+
+
+def test_what_somebody_can_do_with_a_file():
+    asked, said = visit("files")
+    said = said[7:-1]
+    assert said[0][:3] == ["a file", 3, "one"]
+    assert said[1:4] == ["/get/g One.mp3", 1, "20% of 5\u00a0MB"], "the browser gets it, and the page shows how far it is"
+    assert said[4] == 0 and said[5].startswith("One.mp3 is on this device now.")
+    assert said[6][:3] == ["a new name", 3, "sure"] and said[7:9] == ["One", "The ending .mp3 stays."]
+    assert said[9][:3] == ["renamed", 2, "folder"] and said[10][:3] == ["not deleted", 3, "one"] and said[11][:3] == ["somebody else has deleted it", 2, "folder"]
+    done = {one["what"]: one["with"] for one in asked if one.get("what") in ("get", "rename", "delete")}
+    assert done == {"get": {"folder": "Music", "name": "One.mp3"}, "rename": {"folder": "Music", "name": "One.mp3", "new": "Two"}}
+
+
 def holds(asked, start=0, end=9999):
     return [(one["at"], one["with"]) for one in between(asked, start - 0.01, end) if one.get("what") == "hold"]
 

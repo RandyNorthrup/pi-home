@@ -26,7 +26,7 @@ async function pass(seconds) {
 }
 
 /* ---------- the page ---------- */
-const parts = {}, listeners = [];
+const parts = {}, listeners = [], clicked = [];
 function part(id = "") {
   const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false, dataset: {}, above: null };
   const own = (children) => { for (const child of children) if (child && typeof child === "object") child.above = its; return children; };
@@ -48,6 +48,7 @@ function part(id = "") {
   its.setAttribute = its.removeAttribute = its.load = its.blur = () => {};
   its.play = async () => {};
   its.focus = () => {};
+  its.click = () => clicked.push(its);
   its.previousElementSibling = {};
   its.buffered = { length: 0 };
   Object.defineProperty(its, "firstChild", { get: () => its.children[0] });
@@ -65,7 +66,7 @@ const document = {
 const see = async (seen) => { document.hidden = !seen; for (const work of listeners) work(); await settle(); };
 
 /* ---------- the Raspberry Pi ---------- */
-const pi = { nacl: null, asked: [], state: null, news: JSON.parse(news), replies: {}, known: true, answer: { left: 60, alone: true, others: false } };
+const pi = { nacl: null, asked: [], state: null, news: JSON.parse(news), replies: {}, known: true, away: false, answer: { left: 60, alone: true, others: false } };
 /** The Raspberry Pi tells by itself what changes. */
 class EventSource { constructor() { pi.line = this; } }
 const tell = async (fresh) => { Object.assign(pi.news, fresh); pi.line.onmessage({ data: JSON.stringify(pi.news) }); await settle(); };
@@ -74,6 +75,7 @@ const text = (bytes) => Buffer.from(bytes).toString("base64");
 async function fetch(address, options = {}) {
   const asked = { at: Math.round((now - 1e12) / 100) / 10, address };
   pi.asked.push(asked);
+  if (pi.away) throw new TypeError("Failed to fetch");
   if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false, storage: true, room: "" });
   if (address === "/api/hello") return answer({ key: text(shared), shown: false, on: true, app: "", hands: true, ...pi.news });
   if (address === "/api/ask") return answer(pi.answer);
@@ -103,11 +105,16 @@ class MediaSource {
 const shared = new Uint8Array(32).fill(7);
 const kept = scene === "enter" ? {} : { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
 const everywhere = {}, pads = [], stored = {}, sideways = { matches: false, addEventListener: (_, work) => { sideways.turn = work; } };
+const steps = [null];           // of the button for "back"
+const history = {
+  replaceState() {}, pushState(state) { steps.push(state); }, back() { history.go(-1); },
+  go(way) { steps.splice(steps.length + way); later(() => everywhere.popstate({ state: steps.at(-1) }), 1, false); },
+};
 class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
   document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console: { ...console, info: console.error }, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
-  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/", hostname: "pi", origin: "http://pi:8082" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
+  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/", hostname: "pi", origin: "http://pi:8082" }, history, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
   localStorage: { getItem: (name) => stored[name] ?? null, setItem(name, value) { stored[name] = String(value); }, removeItem(name) { delete stored[name]; } }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, EventSource, matchMedia: (which) => (which.includes("landscape") ? sideways : { matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
 });
 world.self = world;
@@ -153,7 +160,63 @@ const scenes = {
   async index() { await pass(10); await see(false); await pass(600); await see(true); },
   async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
   async store() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
-  async files() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
+  async files() {
+    await pass(10);
+    await see(false);
+    await pass(600);
+    await see(true);
+    await pass(10);
+    const note = (what) => said.push([what, steps.length, sections.find((id) => !parts[id].hidden), parts.path.children.map((one) => one.textContent).join(" > ")]);
+    const back = async (press) => { press(); await pass(0.1); };
+    const press = async (one) => { one.onclick(); await settle(); };
+    await press(parts["folder-list"].children[0]);
+    note("Music");
+    await press(parts.list.children[0]);
+    note("Album");
+    await press(parts["folder-delete"]);
+    note("a question");
+    await back(history.back);
+    note("the answer is no");
+    pi.away = true;
+    await back(history.back);
+    pi.away = false;
+    note("no connection");
+    await pass(6);
+    await back(parts.path.children[0].onclick);
+    note("all of them at once");
+    await press(parts["folder-list"].children[0]);
+    await press(parts.list.children[0]);
+    await back(history.back);
+    note("one back");
+    pi.state = { ...pi.state, files: [{ name: "One.mp3", size: 5e6 }] };
+    await pass(6);
+    await press(parts.list.children.at(-1));
+    note("a file");
+    pi.state = { ...pi.state, id: "g", name: "One.mp3", size: 5e6, address: "/get/g", g: { state: "goes", have: 1e6 } };
+    await press(parts["one-get"]);
+    await pass(1.1);
+    said.push(clicked.map((link) => `${link.href} ${link.download}`).join(), parts.getting.children.length, parts.getting.children[0].children[2].textContent);
+    pi.state = { ...pi.state, g: { state: "done", have: 5e6 } };
+    await pass(1.1);
+    said.push(parts.getting.children.length, parts["result-text"].textContent);
+    await press(parts["one-rename"]);
+    note("a new name");
+    said.push(parts["sure-field"].value, parts["sure-text"].textContent);
+    parts["sure-field"].value = "Two";
+    parts["sure-form"].onsubmit({ preventDefault() {} });
+    await settle();
+    await pass(0.1);
+    note("renamed");
+    await press(parts.list.children.at(-1));
+    await press(parts["one-delete"]);
+    await back(history.back);
+    note("not deleted");
+    pi.state = { ...pi.state, files: [] };
+    await pass(6);
+    note("somebody else has deleted it");
+    await back(parts["folder-back"].onclick);
+    note("and one more");
+  },
   async storage() {
     await pass(10);
     await see(false);
@@ -540,7 +603,7 @@ const scenes = {
 };
 const said = [];
 pi.state = {
-  bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, lacking: 0, apps: [] },
+  bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [{ path: "Music", title: "Music", types: [], about: "", count: 1 }], files: [], waiting: [], more: 0, room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, lacking: 0, apps: [] },
   storage: { total: 117e9, free: 95e9, parts: [1e9, 17e9, 3e9, 1e9, 95e9], known: true, busy: "", note: "", good: true, other: [], spare: 1e9, missing: "", shop: true, folder: null, waste: [{ words: "Old logs", size: 1e9, can: true }],
     things: [{ kind: "folder", id: "Games", name: "Games", size: 17e9, files: 8, code: 0, data: 0, cache: 0, costly: [] }, { kind: "app", id: "arcade", name: "Arcade", size: 1e9, files: 0, code: 7e8, data: 2e8, cache: 1e8, costly: [{ path: ".cache/arcade/moments", title: "Pictures of games", loss: "Games show drawn covers.", size: 6e7 }] }] },
   sound: { there: true, level: 40, line: "", on: "TV or monitor (HDMI)", chosen: "", outputs: [{ node: "h", name: "TV or monitor (HDMI)" }, { node: "j", name: "Audio jack" }] },

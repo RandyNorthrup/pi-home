@@ -10,8 +10,7 @@ file comes as it is, because sealing gigabytes would take a phone too long. In f
 each piece is a sealed note that says where it belongs and what its checksum is, and
 each note is good for once.
 
-Files only come in. Nothing here ever sends one out, so there is no address at which a
-browser would show a file of somebody as a page.
+Getting a file from here is the business of giving.py. A browser never shows one as a page.
 """
 
 import logging
@@ -21,6 +20,7 @@ import threading
 
 from . import share as shares
 from .files import Refused
+from .giving import Giving, hang_up
 from .pace import step_back
 from .server import ASSETS, WEB, Handler, Server
 
@@ -51,12 +51,26 @@ class Clerk(Handler):
         elif path in PAGES:
             file, kind = PAGES[path]
             self.send(file.read_bytes(), kind)
+        elif path.startswith("/get/"):
+            self._give(desk, path.removeprefix("/get/"))
         elif path == "/api/hello" and desk.has_door:
             self.hello(desk.door, app=desk.files.playing)
         else:
             self.json({"error": "There is no such page"}, 404)
 
     do_HEAD = do_GET
+
+    def _give(self, desk, number):
+        gift = desk.giving.find(number, self.client_address[0])
+        if gift is None:
+            self.json({"error": "This address is not good anymore"}, 404)
+            return
+        step_back()
+        try:
+            wanted = self.headers.get("Range", "")
+            desk.giving.send(gift, self, wanted if self.headers.get("If-Range", f'"{gift.mark}"') == f'"{gift.mark}"' else "")
+        except Refused as error:
+            self.json({"error": str(error)}, 404)
 
     def do_POST(self):
         if not self._host:
@@ -89,15 +103,9 @@ class Clerk(Handler):
         try:
             step_back()
             self.expect(length)
-            return desk.files.write(facts.get("id"), facts.get("at"), facts.get("turn"), length, facts.get("sum"), self.rfile.readinto1, self._hang_up)
+            return desk.files.write(facts.get("id"), facts.get("at"), facts.get("turn"), length, facts.get("sum"), self.rfile.readinto1, lambda: hang_up(self.connection))
         finally:
             desk.hands.release()
-
-    def _hang_up(self):
-        try:
-            self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
 
     def _send_away(self, why, code):
         """A browser only reads an answer once it has sent what it wanted to. So this takes a little of that and forgets it."""
@@ -116,7 +124,7 @@ class Desk:
 
     def __init__(self, files, *, door=None, share=None, net=None, port=PORT, host="", home=8080):
         self.files, self.door, self.share, self.net, self.home = files, door, share, net, home
-        self.address, self._server = (host, port), None
+        self.address, self._server, self.giving = (host, port), None, Giving(files)
         self.hands, self._over = threading.BoundedSemaphore(AT_ONCE), threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="files")
         self._thread.start()
@@ -167,6 +175,16 @@ class Desk:
             if what == "delete":
                 files.delete(words.get("folder"), words.get("name"))
                 return {"value": files.look(words.get("folder"))}
+            if what in ("make", "rename"):
+                more = (words.get("new"),) if what == "rename" else ()
+                return {"value": {"name": getattr(files, what)(words.get("folder"), words.get("name"), *more)}}
+            if what == "get":
+                return {"value": self.giving.offer(words.get("folder"), words.get("name"), client)}
+            if what in ("got", "stop"):
+                numbers = [number for number in words.get("ids", ()) if isinstance(number, str)] if isinstance(words.get("ids"), list) else []
+                for number in numbers if what == "stop" else ():
+                    self.giving.stop(number)
+                return {"value": self.giving.states(numbers)}
             if what == "share" and self.share is not None:
                 self.share.switch(words.get("on") is True, renew=words.get("renew") is True)
                 return {"value": self._everything()}
