@@ -284,8 +284,8 @@ def test_bluetooth_on_a_phone(page, near):
     assert state["bluetooth"] and not state["network"] and not state["store"]
     state = near.do("devices")["value"]
     assert state["devices"] == [
-        {"id": "BB", "name": "Keyboard", "kind": "Keyboard", "paired": True, "connected": True, "battery": 70},
-        {"id": "AA", "name": "Pad", "kind": "Controller", "paired": False, "connected": False, "battery": None}]
+        {"id": "BB", "name": "Keyboard", "kind": "Keyboard", "paired": True, "connected": True, "battery": 70, "other": False},
+        {"id": "AA", "name": "Pad", "kind": "Controller", "paired": False, "connected": False, "battery": None, "other": False}]
     near.do("disconnect", id="BB")
     near.do("connect", id="BB")
     near.do("unpair", id="BB")
@@ -300,6 +300,17 @@ def test_it_only_searches_while_a_page_says_that_somebody_looks(near):
     assert not near.radio.asked, "an open page alone does not search: Wi-Fi and Bluetooth share an antenna"
     near.do("devices", find=True)
     assert near.radio.asked == [("look",)]
+
+
+def test_headphones_on_a_phone(page, near):
+    played, box = [], Device("EE", "Evening Star", "sound", paired=True, connected=True)
+    near.radio.change(devices=(box, KEYS), quiet=True)
+    assert "error" in near.do("test", id="EE"), "there is no PipeWire"
+    page.sound = SimpleNamespace(near=lambda: {"EE": "bluez_output.EE.1"}, test=played.append)
+    assert near.do("test", id="EE")["value"]["quiet"] and played == ["bluez_output.EE.1"] and not near.radio.asked
+    assert "error" in near.do("test", id="BB") and "error" in near.do("test") and len(played) == 1
+    near.do("devices", find=True, seek=True)
+    assert near.radio.asked == [("seek",), ("look",)], "somebody wants to pair a controller as well"
 
 
 def test_pairing_with_a_phone(near):

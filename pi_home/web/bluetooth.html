@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/home.css">
 </head>
 <body class="net">
-  <header><h1>Bluetooth</h1><p>Controllers, keyboards and mice of the Raspberry Pi</p></header>
+  <header><h1>Bluetooth</h1><p>Controllers, headphones, keyboards and mice of the Raspberry Pi</p></header>
   <main>
     <section id="enter" hidden>
       <form id="code-form">
@@ -44,6 +44,11 @@
       <h2>New devices</h2>
       <p id="look-note"></p>
       <div id="found"></div>
+      <details id="more" hidden>
+        <summary id="more-title">Other devices nearby</summary>
+        <p class="hint">These may belong to somebody else. Choose one only if you know that it is yours.</p>
+        <div id="others"></div>
+      </details>
       <button type="button" class="go" id="find">Find devices</button>
 
       <h2>How to pair something</h2>
@@ -66,6 +71,7 @@
       <p id="facts"></p>
       <p class="hint" id="itself" hidden>It connects by itself as soon as somebody switches it on.</p>
       <p class="hint" id="late" hidden>In games you hear everything a moment late: that is how Bluetooth works.</p>
+      <button type="button" class="go" id="test" hidden>Play a test sound</button>
       <button type="button" class="go" id="connect"></button>
       <button type="button" class="plain" id="forget">Forget it</button>
       <button type="button" class="plain" id="back">Back</button>

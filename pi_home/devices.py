@@ -11,12 +11,16 @@ HELP = (
     "Then choose it in the list. Its light stays on when it is done.",
 )
 LATE = "In games you hear everything a moment late: that is how Bluetooth works."
+GAPS = "The sound can stutter while this searches."
+FOREIGN = "These may belong to somebody else.", "Choose one only if you know that it is yours."
+SLIDES = 1.0        # seconds in which nothing is paired that has come under the choice by itself
 
 
 class Devices:
     def __init__(self, screen, panel, choice):
         self.screen, self.panel, self.choice = screen, panel, choice
         self.back = None        # where the list leads back to. None: to the apps
+        self._slid = -SLIDES    # when something else has come under the choice, because the list is new or has changed
 
     @property
     def now(self):
@@ -47,34 +51,53 @@ class Devices:
         self.back = back
         return self._list()
 
-    def _list(self):
+    def _list(self, other=False):
+        """``other``: only what most likely belongs to somebody else."""
         def rows():
-            found = []
+            found, rest = [], sum(device.other for device in self.now.devices)
             for device in self.now.devices:
-                how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind]
-                found.append(self.choice(device.name, lambda device=device: self._chosen(device), lambda how=how: how, icon=ICON[device.kind], key=device.address))
-            return [*found, self.choice("How to pair something", self._help), self.choice("Connect a phone", self._phone), self.choice("Back" if self.back else "Close", self._leave)]
+                if device.other == other:
+                    how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind] or "Unknown"
+                    found.append(self.choice(device.name, lambda device=device: self._chosen(device), lambda how=how: how, icon=ICON[device.kind], key=device.address))
+            if other:
+                return [*found, self.choice("Back", self._list)]
+            return [*found, *([self.choice("Look for new devices", self._seek)] if self.now.quiet else []),
+                    *([self.choice(f"Other devices nearby ({rest})", lambda: self._list(other=True), key="other")] if rest else []),
+                    self.choice("How to pair something", self._help), self.choice("Connect a phone", self._phone), self.choice("Back" if self.back else "Close", self._leave)]
 
         def update(panel):
             self.screen.radio.look()
             now = self.now
             if self._asked(now):
                 return
+            if panel.focus != update.focus:     # somebody has just chosen that one
+                self._slid = -SLIDES
             if now.typing:
                 panel.lines = (f"Type {now.typing} on the new keyboard, and press Enter there.",)
             elif now.busy:
                 panel.lines = (now.busy + self._dots(),)
+            elif other:
+                panel.lines = FOREIGN
+            elif now.quiet:
+                panel.lines = (now.note or "Nothing is searched for, so that the sound does not stutter.",)
             else:
-                panel.lines = (now.note or f"Hold the pairing button of your device, then choose it here{self._dots()}",)
-            before, update.seen = update.seen, now.devices
-            if now.devices is not before and now.devices != before:     # comparing many devices takes time, so only after each look at them, and not in each frame
+                panel.lines = (now.note or f"Hold the pairing button of your device, then choose it here{self._dots()}", *((GAPS,) if any(device.connected and device.kind == "sound" for device in now.devices) else ()))
+            (before, quiet), update.seen = update.seen, (now.devices, now.quiet)
+            if now.quiet != quiet or now.devices is not before and now.devices != before:     # comparing many devices takes time, so only after each look at them, and not in each frame
                 chosen = panel.choices[panel.focus]
                 panel.choices = rows()
                 panel.focus = next((number for number, choice in enumerate(panel.choices) if (choice.key or choice.label) == (chosen.key or chosen.label)), 0) if update.moved else 0
-            update.moved = update.moved or panel.focus > 0
+                if (panel.choices[panel.focus].key or panel.choices[panel.focus].label) != (chosen.key or chosen.label):
+                    self._slid = self.screen.time
+            update.moved, update.focus = update.moved or panel.focus > 0, panel.focus
 
-        update.seen, update.moved = self.now.devices, False
-        return self._open("Bluetooth", rows(), back=self._leave, update=update, width=860)
+        update.seen, update.moved, update.focus = (self.now.devices, self.now.quiet), False, 0
+        self._slid = self.screen.time       # somebody may have pressed twice
+        return self._open("Other devices nearby" if other else "Bluetooth", rows(), back=self._list if other else self._leave, update=update, width=860)
+
+    def _seek(self):
+        self.screen.radio.seek()
+        return True
 
     def _leave(self):
         """What is going on ends first."""
@@ -109,8 +132,10 @@ class Devices:
         if self.now.busy:
             return True
         if not device.paired:
+            if self.screen.time - self._slid < SLIDES:      # whoever presses now has wanted what was there before
+                return True
             radio.pair(device.address)
-            return True
+            return self._list()
 
         def then(act):
             def do():
@@ -119,10 +144,11 @@ class Devices:
             return do
 
         first = self.choice("Disconnect", then(radio.disconnect)) if device.connected else self.choice("Connect", then(radio.connect))
-        sound = device.kind == "sound"
+        sound, plays = device.kind == "sound", self.screen.sound
         lines = ((LATE,) if sound else ()) if device.connected else ("It connects by itself as soon as somebody switches it on.",) if sound or device.kind == "pad" else ()
-        return self._open(device.name, [first, self.choice("Forget it", then(radio.forget)), self.choice("Back", self._list)], lines,
-                          back=self._list, update=lambda panel: radio.look(), width=800)
+        test = [self.choice("Play a test sound", lambda: plays.test(plays.near().get(device.address, "")) or True, lambda: "Playing" if plays.testing else "")] if sound and device.connected and plays is not None else []
+        return self._open(device.name, [*test, first, self.choice("Forget it", then(radio.forget)), self.choice("Back", self._list)], lines,
+                          back=self._list, update=lambda panel: radio.look(search=False), width=800)
 
     def _help(self):
         return self._open("How to pair something", [self.choice("Back", self._list)], HELP, back=self._list, update=lambda panel: self.screen.radio.look(), width=900)

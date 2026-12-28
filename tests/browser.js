@@ -204,6 +204,17 @@ const scenes = {
     said.push(parts.say.textContent, parts.near.hidden);
     await pass(40);
     said.push(parts.say.textContent);
+    const star = { ...DEVICE, id: "EE", name: "Evening Star", kind: "Speaker or headphones", paired: true, connected: true };
+    pi.state = { ...calm, devices: [star, { ...DEVICE, id: "XX", name: "Star", kind: "" }, { ...DEVICE, id: "YY", name: "Lamp", kind: "", other: true }] };
+    await click("find");
+    await pass(2);
+    said.push(parts.found.children.length, parts["more-title"].textContent, parts.more.hidden, parts["look-note"].textContent.includes("stutter"));
+    pi.state = { ...pi.state, quiet: true };
+    await pass(2);
+    said.push(parts.find.textContent);
+    await parts.paired.children[0].onclick();
+    said.push(parts.test.hidden);
+    await click("test");
   },
 };
 const said = [];

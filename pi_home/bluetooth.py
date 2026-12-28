@@ -6,7 +6,12 @@ somebody looks for devices: it keeps the search going, and hears what BlueZ want
 know while a device is being paired.
 
 On a Raspberry Pi, Wi-Fi and Bluetooth share an antenna. So nothing is searched for
-unless somebody looks at the list.
+unless somebody looks at the list. Headphones need that antenna as well: once they are
+connected, the search ends, and only goes on if somebody wants it to.
+
+Beside the own devices, those of the neighbors are in the air. What is known to be of
+use here comes first, and so does what is close or has just come. All the rest is
+``other``, so that nobody chooses it by accident.
 
 All changes happen in one thread. Others read ``now`` and call the first few methods.
 """
@@ -37,11 +42,17 @@ PAIRING, JOINING = 45, 20   # seconds that these may take
 LOOPS, WITHIN = 4, 12.0     # so many new connections in so many seconds: the device has another key than the Raspberry Pi
 APPEARS = 15                # seconds that such a device gets to be found again
 WAKES = 10.0                # seconds until a connected controller has told which buttons it has
-HUSH = 10.0                 # seconds without a search after headphones have connected. The sound would have gaps from the beginning
+SOUNDS = 0.5, 4             # seconds between two looks at what a new device of an unknown kind is, and how many of them
+PATIENT = 60.0              # seconds that a search takes at most while sound goes to headphones. It can have gaps then
+SETTLES = 15.0              # seconds until everything around has been heard once. What comes later has just been switched on
+CLOSE = -75                 # dBm. What is louder is most likely in the same room. This is an estimate, so it only decides where a device is in the list. The log tells how loud each one was that somebody has paired
+NAMELESS = "Headphones, name not known yet"     # they often tell it seconds later
 KINDS = {"input-gaming": "pad", "input-keyboard": "keyboard", "input-mouse": "mouse", "input-tablet": "mouse", "phone": "phone", "computer": "computer"}
 PLAYS = " All sound comes out there now."
 ORDER = "pad", "keyboard", "mouse", "phone", "sound", "computer", ""
 PAD = re.compile(r"controller|gamepad|joy-?con|joystick|dualsense|dualshock|xbox|8bitdo|stadia|\bpad\b", re.IGNORECASE)
+EARS = re.compile(r"head(?:phone|set)|ear(?:phone|bud)|\bbuds\b|speaker|sound ?bar", re.IGNORECASE)
+TWIN = re.compile(r"LE[-_]")
 NUMBER = re.compile(r"(?:[0-9A-F]{2}[:-]?){6}", re.IGNORECASE)      # some say their address instead of a name
 COLORS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02]")
 ASKS = re.compile(r"Confirm passkey (\d+) \(yes/no\):")
@@ -50,7 +61,9 @@ WANTS = re.compile(r"Enter (?:PIN code|passkey \([^)]*\)):")
 TELLS = re.compile(r"(?:Passkey|PIN code): (\w+)\s*\n")
 ENDS = re.compile(r"Request cancell?ed")
 # Quotation marks inside of a name have a backslash before them, so no device can pretend to be another one with its name.
-FACTS = re.compile(r'"(Address|Name|Alias|Icon)" s "((?:[^"\\]|\\.)*)"|"(Paired|Connected|Powered)" b (true|false)|"(Percentage)" y (\d+)', re.DOTALL)
+FACTS = re.compile(r'"(Address|AddressType|Name|Alias|Icon)" s "((?:[^"\\]|\\.)*)"|"(Paired|Connected|Powered)" b (true|false)|"(Percentage|Class|RSSI)" [yun] (-?\d+)', re.DOTALL)
+SINK = '"0000110b-0000-1000-8000-00805f9b34fb"'     # the service of everything that plays music
+SCREENS = 0x09, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12     # TVs, cameras and toys have the same icon as speakers. This is what tells them apart
 PLACES = re.compile(r'"(/org/bluez[^"\\]*)" \d+ (?="org)|"(org\.bluez\.(?:Adapter1|Device1|Battery1))" \d+ (?=")')
 ESCAPES = re.compile(rb"\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|(.))", re.DOTALL)
 LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
@@ -64,6 +77,7 @@ class Device:
     paired: bool = False
     connected: bool = False
     battery: int | None = None  # percent
+    other: bool = False         # whether it most likely belongs to somebody else
 
 
 @dataclass(frozen=True)
@@ -72,6 +86,7 @@ class Now:
     name: str = ""              # as others see this Raspberry Pi
     devices: tuple = ()         # the known ones first, then what is in the air
     searching: bool = False
+    quiet: bool = False         # whether nothing is searched for because sound goes to headphones
     visible: int = 0            # for how many more seconds a phone can find the Raspberry Pi
     busy: str = ""              # what happens right now
     note: str = ""              # how the last change went
@@ -109,6 +124,8 @@ def read(text):
         its[interface] = {}
         for name, value, what, yes, number, count in FACTS.findall(facts):
             its[interface][name or what or number] = _plain(value) if name else yes == "true" if what else int(count)
+        if interface == DEVICE and SINK in facts:
+            its[interface]["Sink"] = True
         rest()
     return found
 
@@ -180,9 +197,29 @@ def connections():
         return ()
 
 
-def kind_of(facts):
-    icon, name = facts.get("Icon", ""), facts.get("Name", "")
-    return KINDS.get(icon) or ("sound" if icon.startswith("audio") else "pad" if PAD.search(name) else "")
+def kind_of(facts, plays=()):
+    """``plays``: the addresses of all that PipeWire sends sound to with Bluetooth.
+
+    Headphones do not always have an icon. BlueZ may hear them with Bluetooth LE first, and that way they do not say
+    what they are. If they are then chosen at once, they stay without one, although they are connected and play.
+    """
+    icon, name, number = facts.get("Icon", ""), facts.get("Name", ""), facts.get("Class", 0)
+    if icon in KINDS:
+        return KINDS[icon]
+    playing = facts.get("Connected", False) and facts.get("Address") in plays     # PipeWire may know an output for a while that is gone
+    if number >> 8 & 0x1F == 4 and number >> 2 & 0x3F in SCREENS:
+        return "sound" if playing or facts.get("Connected") and facts.get("Sink") else ""
+    if facts.get("Sink") or icon.startswith("audio") or playing:
+        return "sound"
+    return "pad" if PAD.search(name) else "sound" if EARS.search(name) and facts.get("AddressType") != "random" else ""
+
+
+def is_twin(facts, sounds):
+    """Many headphones are there twice, once more with Bluetooth LE. Nothing can be heard that way, so nobody should choose it. ``sounds``: the names of all headphones."""
+    name, random = facts.get("Name", ""), facts.get("AddressType") == "random"
+    if facts.get("Paired") or facts.get("Icon"):
+        return False
+    return (random or TWIN.sub("", name, count=1) in sounds) if TWIN.match(name) else random and bool(name in sounds or EARS.search(name))
 
 
 class Plain:
@@ -196,24 +233,28 @@ class Plain:
 
 
 class Bluetooth(threading.Thread):
-    def __init__(self, *, clock=time.monotonic):
+    def __init__(self, *, clock=time.monotonic, plays=tuple):
         super().__init__(daemon=True, name="bluetooth")
+        self._plays = plays                                     # see kind_of
         self._clock, self._orders, self._wake, self._over = clock, deque(), threading.Event(), False
         self._radio, self._name, self._devices, self._paths, self._met = "", "", (), {}, {}
         self._helper, self._searching = None, False
         self._reading = self._watched = self._looked = -1e9     # when somebody has last read the list, seen the home screen, and when this has looked
+        self._seeking = self._opened = self._sought = -1e9      # when somebody has last wanted a search, when they have opened the list, and when a search was allowed
+        self._heard, self._close = {}, set()                    # {address: when it was heard first since then}, and what was close
+        self._signal = {}                                       # {address: how loud it was last, in dBm}
+        self._loud, self._hushed = None, False                  # the headphones that are connected (None: nobody has looked since then), and whether they have ended the search
         self._until = 0.0                                       # how long phones can find the Raspberry Pi
         self._busy, self._note, self._good = "", "", True
         self._question = self._typing = ""
         self._arrived, self._loops = {}, {}                     # the last number of each device (see arrivals), and when it has changed
         self._links, self._again = None, 0.0                    # what is connected as the kernel sees it, and when to look once more
         self._stop = threading.Event()                          # somebody does not want to wait any longer
-        self._quiet = 0.0                                       # until when nothing is searched for
 
     # -- for other threads --------------------------------------------------------------------
     @property
     def now(self):
-        return Now(bool(self._radio), self._name, self._devices, self._searching, self.visible, self._busy, self._note, self._good, self._question, self._typing)
+        return Now(bool(self._radio), self._name, self._devices, self._searching, self.quiet, self.visible, self._busy, self._note, self._good, self._question, self._typing)
 
     @property
     def visible(self):
@@ -223,12 +264,25 @@ class Bluetooth(threading.Thread):
         """The home screen is there and shows what is connected."""
         self._watched = self._clock()
 
-    def look(self):
-        """Somebody reads the list."""
-        if self._clock() - self._reading > STAYS:
+    @property
+    def quiet(self):
+        return bool(self._loud) and (self._hushed or self._clock() - self._sought > PATIENT)
+
+    def look(self, search=True):
+        """Somebody reads the list, or without ``search`` about one of the devices."""
+        now = self._clock()
+        if now - self._reading > STAYS:
             self._note = ""         # old news
-            self._wake.set()
-        self._reading = self._clock()
+            self._opened, self._heard, self._close, self._loud = now, {}, set(), None
+            self.seek()
+        self._reading = now
+        if search:
+            self._seeking = now
+
+    def seek(self):
+        """Search, although sound goes to headphones."""
+        self._sought, self._hushed = self._clock(), False
+        self._wake.set()
 
     def pair(self, address):
         self._order(self._pair, address, busy="Pairing {}")
@@ -299,8 +353,9 @@ class Bluetooth(threading.Thread):
             self._refresh()
         if self._until and not self.visible:
             self._show(False)
-        if wanted and self._radio and (self.visible or now > self._quiet):
-            self._search()
+        seeks = now - self._seeking < STAYS and not self.quiet
+        if self._radio and (seeks or self.visible):
+            self._search(seeks or not self._loud)
         elif self._helper:
             self._rest()
 
@@ -332,18 +387,37 @@ class Bluetooth(threading.Thread):
         if self.wanted and not facts.get("Powered") and not self._set(self._radio, ADAPTER, "Powered", True):
             self._say("Bluetooth is off, and cannot be switched on.", good=False)
         found, before = [], {device.address for device in self._devices if device.paired}
+        plays, kinds, names = self._plays(), {}, {}
         for path, its in known.items():
             device = its.get(DEVICE)
-            # One without a name is a device of somebody else that does not want to be found.
-            if device is None or not path.startswith(f"{self._radio}/") or not (device.get("Paired") or len(device.get("Name", "")) > 1 and not NUMBER.fullmatch(device["Name"])):
+            if device is None or not path.startswith(f"{self._radio}/"):
                 continue
-            address = device["Address"]
+            kind, called = kind_of(device, plays), len(device.get("Name", "")) > 1 and not NUMBER.fullmatch(device["Name"])
+            # One without a name is a device of somebody else that does not want to be found, unless it says that it plays sound.
+            if device.get("Paired") or called or kind == "sound":
+                kinds[path], names[path] = kind, device.get("Alias") or device.get("Name") if device.get("Paired") or called else NAMELESS
+        sounds = {known[path][DEVICE].get("Name") for path, kind in kinds.items() if kind == "sound"} - {None}
+        heard, opened, late = self._heard, self._opened, {}     # another thread may begin with new ones at any time
+        for path, kind in kinds.items():
+            device = known[path][DEVICE]
+            if is_twin(device, sounds):
+                continue
+            address, paired = device["Address"], bool(device.get("Paired"))
             self._met.setdefault(address, len(self._met))
             self._paths[address] = path
-            found.append(Device(address, device.get("Alias") or device.get("Name") or address, kind_of(device), bool(device.get("Paired")), bool(device.get("Connected")),
-                                its.get(BATTERY, {}).get("Percentage")))
-        # Nothing changes its place while somebody chooses, so what is near does not matter.
-        self._devices = tuple(sorted(found, key=lambda device: (not device.connected, not device.paired, ORDER.index(device.kind), self._met[device.address])))
+            self._signal[address] = device.get("RSSI", self._signal.get(address))
+            if device.get("RSSI", -999) >= CLOSE:
+                self._close.add(address)
+            after = heard.setdefault(address, self._looked) - opened
+            late[address] = after if after > SETTLES and not paired else 0.0
+            other = not paired and (kind == "computer" or not (kind or late[address] or address in self._close))
+            found.append(Device(address, names[path] or address, kind, paired, bool(device.get("Connected")), known[path].get(BATTERY, {}).get("Percentage"), other))
+        # Nothing changes its place while somebody chooses, so it does not matter how close something is. Only what has just come is on top.
+        self._devices = tuple(sorted(found, key=lambda device: (not device.connected, not device.paired, device.other, -late[device.address], ORDER.index(device.kind), self._met[device.address])))
+        loud = {device.address for device in found if device.connected and device.kind == "sound"}
+        if self._loud is not None and loud - self._loud:
+            self._hushed = True
+        self._loud = loud
         fresh = next((device for device in found if device.paired and device.address not in before), None)
         if fresh is not None and self.visible:  # a phone has found the Raspberry Pi
             self._set(self._paths[fresh.address], DEVICE, "Trusted", True)
@@ -370,14 +444,16 @@ class Bluetooth(threading.Thread):
         self._busy, self._note, self._good = "", note, good
 
     # -- the helper ------------------------------------------------------------------------------------
-    def _search(self):
-        """Keep the search going."""
+    def _search(self, scan=True):
+        """Keep the search going, or without ``scan`` only the helper: a phone that pairs itself has questions, too."""
         if self._helper is None or self._helper.poll() is not None:
             self._rest()
             self._helper = helper()
             threading.Thread(target=self._hear, args=(self._helper,), daemon=True, name="pairing").start()
             self._write("default-agent")
-        if not self._searching:
+        if not scan:
+            self._pause()
+        elif not self._searching:
             self._write("scan on")
             self._searching = True
 
@@ -489,17 +565,24 @@ class Bluetooth(threading.Thread):
     def _pair(self, address):
         self._search()              # for its questions
         self._pause()
-        name = self._called(address)
+        name, signal = self._called(address), self._signal.get(address)
+        behind = any(device.other for device in self._devices if device.address == address)
         wrong = self._wait_for(address, "Pair", PAIRING)
         if wrong and "Already" not in wrong and not self._is(address, "paired"):
-            log.warning("%s cannot be paired: %s", name, wrong)
+            log.warning("%s cannot be paired: %s", self._kind(address) or "a device", wrong)     # its name may be one of a neighbor
             self._say("" if wrong == "stopped" else f"{name} has not answered. Put it into pairing mode again." if "imeout" in wrong
                       else f"Pairing {name} did not work. Put it into pairing mode again.", good=False)
             return
         self._set(self._paths[address], DEVICE, "Trusted", True)    # so that it may come back by itself
-        kind = self._kind(address)
-        if kind == "phone" or self._join(address):
-            self._say(f"{name} is {'paired' if kind == 'phone' else 'connected'}.{' Now unplug its cable.' if kind == 'pad' and is_wired() else PLAYS if kind == 'sound' else ''}")
+        phone = self._kind(address) == "phone"
+        joined = not phone and self._join(address)
+        kind = self._known(address)
+        name = self._called(address)        # some have not told it before
+        log.info("paired: %s, %s dBm%s", kind or "unknown kind", "?" if signal is None else signal, ", was behind Other devices nearby" if behind else "")
+        if phone:
+            self._say(f"{name} is paired.")
+        elif joined:
+            self._say(f"{name} is connected.{' Now unplug its cable.' if kind == 'pad' and is_wired() else PLAYS if kind == 'sound' else ''}")
         elif kind == "sound":
             self._say(f"{name} is paired, but does not connect. Switch it off and on again.", good=False)
         else:
@@ -512,8 +595,6 @@ class Bluetooth(threading.Thread):
             wrong = self._wait_for(address, "Connect", JOINING)
             if not wrong or self._is(address, "connected"):
                 if kind not in ("pad", "keyboard", "mouse") or self._works(address, before):
-                    if kind == "sound":
-                        self._quiet = self._clock() + HUSH
                     return True
                 wrong = "its buttons do not arrive"
                 self._wait_for(address, "Disconnect", JOINING)
@@ -521,6 +602,16 @@ class Bluetooth(threading.Thread):
                 break
         log.warning("%s does not connect: %s", self._called(address), wrong)
         return False
+
+    def _known(self, address):
+        """Its kind, now that it is paired. Some only tell then what they are, and PipeWire needs a moment for headphones."""
+        pause, times = SOUNDS
+        self._refresh()
+        for _ in range(times):
+            if self._kind(address) or self._stop.wait(pause):
+                break
+            self._refresh()
+        return self._kind(address)
 
     def _works(self, address, before):
         """Whether its buttons have arrived. A device can be connected without any. Not each one tells its address there, so any new one will do."""
@@ -546,7 +637,7 @@ class Bluetooth(threading.Thread):
         self._pause()
         name = self._called(address)
         if self._join(address):
-            self._say(f"{name} is connected.{PLAYS if self._kind(address) == 'sound' else ''}")
+            self._say(f"{name} is connected.{PLAYS if self._known(address) == 'sound' else ''}")
         elif not self._stop.is_set():
             self._say(f"{name} does not answer. Switch it on, or forget it and pair it again.", good=False)
 

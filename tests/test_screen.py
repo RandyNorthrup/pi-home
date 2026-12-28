@@ -626,7 +626,10 @@ class Radio:
     def watch(self):
         pass
 
-    look = cancel = watch
+    cancel = watch
+
+    def look(self, search=True):
+        self.searches = search
 
     def __getattr__(self, name):
         if name.startswith("_"):
@@ -692,6 +695,73 @@ def test_headphones(show):
     run(screen, 0.05)
     go(screen, box.name)
     assert screen.panel.lines == (devices.LATE,) and look(screen).std() > 5, "only here, and not at each start"
+    assert labels(screen) == ["Disconnect", "Forget it", "Back"], "without PipeWire there is nothing to play it"
+
+
+def test_the_test_sound_of_headphones(show):
+    box = Device("EE", "Evening Star", "sound", paired=True, connected=True)
+    radio = Radio(box, quiet=True)
+    screen = show(net=Net(), radio=radio)
+    noise = screen.sound = Loud(screen.settings)
+    press(screen, "UP", "LEFT", "RETURN")
+    assert labels(screen) == [box.name, "Look for new devices", "How to pair something", "Connect a phone", "Close"] and "does not stutter" in screen.panel.lines[0] and radio.searches
+    press(screen, "RETURN")
+    assert labels(screen) == ["Play a test sound", "Disconnect", "Forget it", "Back"] and screen.panel.focus == 0
+    press(screen, "RETURN")
+    assert noise.tested == ["bluez_output.EE.1"] and screen.panel.title == box.name
+    noise.testing = True
+    look(screen)
+    assert screen.panel.choices[0].value() == "Playing" and not radio.searches, "the search would make gaps in it"
+    press(screen, "ESCAPE")
+    go(screen, "Look for new devices")
+    assert radio.asked == [("seek",)] and screen.panel.title == "Bluetooth"
+    radio.change(quiet=False)
+    run(screen, 0.05)
+    assert "Look for new devices" not in labels(screen) and screen.panel.lines[1] == devices.GAPS
+
+
+def test_devices_of_somebody_else_have_an_entry_of_their_own(show):
+    lamp, star = Device("L1", "Lamp", "", other=True), Device("S1", "Evening Star", "")
+    radio = Radio(star, lamp, Device("N1", "Notebook", "computer", other=True))
+    screen = show(net=Net(), radio=radio)
+    press(screen, "UP", "LEFT", "RETURN")
+    assert labels(screen) == [star.name, "Other devices nearby (2)", "How to pair something", "Connect a phone", "Close"] and screen.panel.choices[0].value() == "Unknown"
+    press(screen, "DOWN")
+    radio.change(devices=(star, lamp))
+    run(screen, 0.05)
+    assert screen.panel.choices[screen.panel.focus].label == "Other devices nearby (1)", "it stays chosen while the number changes"
+    radio.change(devices=(star, lamp, Device("N1", "Notebook", "computer", other=True)))
+    run(screen, 0.05)
+    go(screen, "Other devices nearby (2)")
+    assert labels(screen) == ["Lamp", "Notebook", "Back"] and screen.panel.lines == devices.FOREIGN and look(screen).std() > 5
+    press(screen, "ESCAPE")
+    assert screen.panel.title == "Bluetooth" and not radio.asked
+    go(screen, "Other devices nearby (2)")
+    press(screen, "RETURN")
+    assert not radio.asked and screen.panel.title == "Other devices nearby", "somebody has pressed twice"
+    run(screen, 1.2)
+    press(screen, "RETURN")
+    assert radio.asked == [("pair", "L1")] and screen.panel.title == "Bluetooth", "where one sees how it goes"
+
+
+def test_nobody_pairs_what_has_just_slid_under_the_choice(show):
+    star, other = Device("S1", "Evening Star", "sound"), Device("X1", "Speaker of a neighbor", "sound")
+    radio = Radio(star)
+    screen = show(net=Net(), radio=radio)
+    press(screen, "UP", "LEFT", "RETURN")
+    run(screen, 1.2)
+    radio.change(devices=(other, star))
+    run(screen, 0.05)
+    press(screen, "RETURN")
+    assert screen.panel.focus == 0 and not radio.asked
+    run(screen, 1.2)
+    press(screen, "RETURN")
+    assert radio.asked.pop() == ("pair", "X1")
+    run(screen, 0.05)
+    radio.change(devices=(Device("X2", "Another speaker", "sound"), other, star))
+    run(screen, 0.05)
+    press(screen, "DOWN", "RETURN")
+    assert radio.asked == [("pair", "X1")], "what somebody has gone to by hand counts at once"
 
 
 def test_a_phone_and_its_code(show):
@@ -818,7 +888,7 @@ class Loud:
     """Obeys at once."""
 
     def __init__(self, settings):
-        self.settings, self.note, self.tested = settings, "", 0
+        self.settings, self.note, self.tested, self.testing = settings, "", [], False
         self.now = sound.Now((sound.Output("a", 1, "jack", "Audio jack"), sound.Output("b", 2, "hdmi", "TV or monitor (HDMI)"), sound.Output("c", 3, "usb", "USB Speakers")), "b")
         self.state, self.there = (60, False), True
 
@@ -839,8 +909,11 @@ class Loud:
         self.settings.change(sound=node)
         self.now = replace(self.now, on=node or "b")
 
-    def test(self):
-        self.tested += 1
+    def test(self, node=""):
+        self.tested.append(node)
+
+    def near(self):
+        return {"EE": "bluez_output.EE.1"}
 
 
 def test_the_volume_and_where_the_sound_comes_out(show):
@@ -876,7 +949,7 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     run(screen, 0.1)
     assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
     press(screen, "DOWN", "DOWN", "RETURN", "ESCAPE")
-    assert loud.tested == 1 and screen.panel.title == "Sound" and screen.panel.focus == 2
+    assert loud.tested == [""] and screen.panel.title == "Sound" and screen.panel.focus == 2
     press(screen, "ESCAPE")
     assert screen.panel is None
     loud.note = "Volume 45%"

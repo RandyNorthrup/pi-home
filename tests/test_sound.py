@@ -276,7 +276,7 @@ def test_how_loud(ear):
         one.step(by)
         assert one.state[0] == then
     one.test()
-    assert soon(lambda: ("pw-cat", len(sound.chime())) in one.told)
+    assert soon(lambda: ("pw-cat", len(sound.sample())) in one.told)
 
 
 def test_the_tv_and_the_jack_together(ear):
@@ -301,6 +301,33 @@ def test_it_does_not_wait_for_what_is_not_there(ear):
 def test_the_test_sound_is_left_and_then_right():
     left, right = np.frombuffer(sound.chime(), "<i2").reshape(-1, 2)[: int(0.55 * sound.RATE)].T, np.frombuffer(sound.chime(), "<i2").reshape(-1, 2)[int(0.6 * sound.RATE):].T
     assert abs(left[0]).max() > 5000 and not left[1].any() and abs(right[1]).max() > 5000 and abs(right[0]).max() < 1000
+
+
+def test_the_sound_to_judge_headphones_by():
+    parts = np.frombuffer(sound.sample(), "<i2").reshape(-1, 2) / 32768
+
+    def loud(start, end):
+        return [round(float(np.sqrt((parts[int(start * sound.HALF):int(end * sound.HALF), ear] ** 2).mean())), 3) for ear in (0, 1)]
+
+    assert len(parts) == 9.6 * sound.HALF and loud(0, 0.4) == [0, 0], "headphones need a moment"
+    assert loud(0.4, 1.3) == [loud(1.4, 2.3)[1], 0] and loud(0.4, 1.3)[0] > 0.05 and loud(1.4, 2.3)[0] < 0.001, "at the left, and then as loud at the right"
+    both, music = loud(2.4, 3.5), loud(3.6, 9.5)
+    assert both[0] == both[1] > 0.03 and min(music) > 0.05 and abs(parts).max() < 0.35 and not parts[-1].any()
+
+
+def test_the_test_sound_plays_once_at_a_time_and_to_its_end(ear, monkeypatch):
+    one, wait, calls = ear([*ALL[:-1], uses(HDMI), with_bluetooth(90, HEADPHONES, "My Headphones")]), threading.Event(), []
+    monkeypatch.setattr(one, "_tell", lambda *command, data=None: calls.append(command) or wait.wait(5))
+    one.test(one.near()["AA:00:00:00:00:11"])
+    assert soon(lambda: calls) and one.testing
+    one.test()
+    wait.set()
+    assert soon(lambda: not one.testing) and [call for call in calls if call[0] == "pw-cat"] == [("pw-cat", "--playback", "--target", HEADPHONES, "--rate", "24000", *sound.RAW, "-")]
+    given = []
+    monkeypatch.setattr(sound.subprocess, "run", lambda *_, timeout, **__: given.append(timeout))
+    Sound._tell("pw-cat", data=sound.sample())
+    Sound._tell("wpctl")
+    assert given == [17.6, 8]
 
 
 def test_a_display_with_speakers(tmp_path, monkeypatch):

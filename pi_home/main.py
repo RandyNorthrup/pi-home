@@ -58,7 +58,7 @@ class Home:
         if network.REDIRECT.exists():  # network.sh has been here
             self.net = Keeper(settings)
             self.net.start()
-        self.radio = Bluetooth()
+        self.radio = Bluetooth(plays=self.sound.near)
         self.radio.start()
         self.door = open_door()
         self.store = Store()
@@ -121,7 +121,7 @@ class Home:
         if self.storage.ident is None:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
-        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, storage=self.storage, supply=self.supply)
+        page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply)
         screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
         def ask():

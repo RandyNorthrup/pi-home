@@ -16,6 +16,7 @@ they are switched on again.
 """
 
 from dataclasses import dataclass, replace
+import functools
 import json
 import logging
 import math
@@ -45,9 +46,10 @@ TRUST = 1.0             # seconds in which a level counts that has been asked fo
 GENTLE = 40             # percent for headphones that have never been here. They are close to an ear
 FIRST = 3.0             # seconds in which they may not be louder. They tell their own level a moment after they have come
 MANY = 20               # so many headphones are remembered
-RATE = 48_000
+RATE, HALF = 48_000, 24_000     # the second one is enough for the test sound, and takes half the time to make
+NEAR = re.compile(r"bluez_output\.((?:[0-9A-F]{2}_){5}[0-9A-F]{2})", re.IGNORECASE)
 ALONE = {**os.environ, "DISABLE_RTKIT": "1"}         # or else each short program asks a service whether it may be more important than others, and has to wait for the answer before it can end. If that never comes, nothing happens for 8 seconds
-RAW = "--rate", str(RATE), "--channels", "2", "--format", "s16", "--raw"
+RAW = "--channels", "2", "--format", "s16", "--raw"
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,40 @@ def chime():
     return (np.stack([tone(0, 523.25), tone(0.6, 783.99)], 1) * 11_000).astype("<i2").tobytes()
 
 
+def sample():
+    """Something to judge headphones or speakers by, as raw sound: a tone at the left, one at the right, one on both sides, and then some music.
+
+    It begins with a little silence, because headphones with Bluetooth need a moment until they play.
+    """
+    sound = np.zeros((2, int(HALF * 9.6)), np.float32)
+
+    @functools.cache
+    def note(pitch, fades, length):
+        t = np.arange(int(HALF * length), dtype=np.float32) / HALF
+        wave = np.sin(2 * math.pi * pitch * t)
+        wave += 0.35 * np.sin(4 * math.pi * pitch * t)
+        return wave * np.minimum(t * 200, 1) * np.minimum((length - t) * 50, 1) * np.exp(-fades * t)
+
+    def play(start, pitch, loud=1.0, side=0.5, fades=5.0, length=1.4):
+        wave, begin = note(pitch, fades, length), int(HALF * start)
+        for ear, share in enumerate((math.cos(side * math.pi / 2), math.sin(side * math.pi / 2) if side else 0.0)):
+            if share > 0.001:
+                sound[ear, begin:begin + len(wave)] += loud * share * wave
+
+    play(0.4, 523.25, side=0.0)
+    play(1.4, 523.25, side=1.0)
+    play(2.4, 783.99)
+    for bar, (bass, *chord) in enumerate(((130.81, 261.63, 329.63, 392.0), (98.0, 246.94, 293.66, 392.0), (110.0, 261.63, 329.63, 440.0), (87.31, 261.63, 349.23, 440.0))):
+        start = 3.6 + bar * 1.2
+        play(start, bass, 0.8, fades=2.0)
+        for number in range(8):     # up and down again, from the left to the right
+            step = (0, 1, 2, 3, 2, 1, 2, 3)[number]
+            play(start + number * 0.15, 2 * (chord[step] if step < 3 else 2 * chord[0]), 0.35, 0.15 + 0.7 * number / 7, 6.0, 0.8)
+    for pitch in 65.41, 261.63, 329.63, 392.0:
+        play(8.4, pitch, 0.45, fades=3.0, length=1.2)
+    return (sound * (11_000 / float(np.abs(sound).max()))).astype("<i2").T.tobytes()
+
+
 class Sound(threading.Thread):
     """``now`` says how things are. What people ask for is done by a second thread, so nobody has to wait."""
 
@@ -178,6 +214,7 @@ class Sound(threading.Thread):
         self._near, self._guests = (), []       # the outputs with Bluetooth, and those of them that the sound goes to, the last one first
         self._new = {}          # {output with Bluetooth that has never been here: until when it may not be loud}
         self._worker = threading.Thread(target=self._work, daemon=True, name="sound work")
+        self._test = None       # the thread that plays the test sound
 
     @property
     def there(self):
@@ -262,7 +299,7 @@ class Sound(threading.Thread):
                 self.settings.change(met=[*self.settings.met, node][-MANY:])
                 self._new[node] = now + FIRST
                 self._soften(there[node])
-                self._jobs.put(lambda node=node: self.test(node))       # so that people hear that it has worked
+                self._jobs.put(lambda node=node: self._play(chime, node))       # so that people hear that it has worked
         for node, until in list(self._new.items()):
             if now > until or node not in there or self._aim is not None and self._aim[0] == node:      # or somebody has changed it
                 del self._new[node]
@@ -346,10 +383,25 @@ class Sound(threading.Thread):
         level, muted = self.state
         self.note = "Sound is off" if muted else f"Volume {level}%"
 
+    @property
+    def testing(self):
+        return self._test is not None and self._test.is_alive()
+
     def test(self, node=""):
+        """The test sound, once at a time."""
+        if not self.testing:
+            self._test = self._play(sample, node, HALF)
+
+    def _play(self, what, node, rate=RATE):
         """It takes a moment, and meanwhile somebody may change the volume. ``node``: at this output, and not where all sound is."""
         there = ("--target", node) if node else ()
-        threading.Thread(target=lambda: self._tell("pw-cat", "--playback", *there, *RAW, "-", data=chime()), daemon=True, name="chime").start()
+        thread = threading.Thread(target=lambda: self._tell("pw-cat", "--playback", *there, "--rate", str(rate), *RAW, "-", data=what()), daemon=True, name="test sound")
+        thread.start()
+        return thread
+
+    def near(self):
+        """{address: output} of the headphones and speakers with Bluetooth that are here."""
+        return {found[1].replace("_", ":").upper(): output.node for output in self.now.outputs if (found := NEAR.match(output.node))}
 
     # -- the second thread ------------------------------------------------------------------------
     def _work(self):
@@ -380,8 +432,9 @@ class Sound(threading.Thread):
 
     @staticmethod
     def _tell(*command, data=None):
+        lasts = len(data) / HALF / 4 if data else 0
         try:
-            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=True)
+            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=True)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("the sound does not obey: %s", error)
 
@@ -398,7 +451,7 @@ class Copy:
         self._line, theirs = socket.socketpair()
         with theirs:
             try:
-                self._recorder = subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=theirs, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
+                self._recorder = subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", "--rate", str(RATE), *RAW, "-"], stdout=theirs, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
             except OSError:
                 self._line.close()
                 raise

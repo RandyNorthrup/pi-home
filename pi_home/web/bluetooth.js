@@ -7,6 +7,7 @@ let doing = "", since = 0;              // what this page has asked for, and whe
 let trouble = "";                       // why that was not possible
 const put = (id, text) => { $(id).textContent = text; $(id).hidden = !text; };
 const finding = () => Date.now() < until;
+const plays = (device) => device.connected && device.kind === "Speaker or headphones";
 const how = (device) => (!device.connected ? "Not connected" : device.battery === null ? "Connected" : `Connected, ${device.battery}%`);
 
 function row(device) {
@@ -14,7 +15,7 @@ function row(device) {
   button.type = "button";
   button.className = "row app";
   name.textContent = device.name;
-  kind.textContent = device.kind;
+  kind.textContent = device.kind || (device.paired ? "" : "Unknown");
   now.textContent = device.paired ? how(device) : "Pair";
   now.className = !device.paired ? "get" : device.connected ? "" : "off";
   words.append(name, kind);
@@ -27,9 +28,13 @@ function show(now) {
   const before = state, lists = (from) => JSON.stringify(from && from.devices);
   state = now;
   if (before?.busy.startsWith("Pairing") && !now.busy && now.good) until = 0;     // it has what it has looked for
+  if (now.quiet) until = 0;       // sound goes to headphones. Whoever wants to look for more anyway says so again
   if (lists(before) !== lists(now)) {
     $("paired").replaceChildren(...now.devices.filter((device) => device.paired).map(row));
-    $("found").replaceChildren(...now.devices.filter((device) => !device.paired).map(row));
+    $("found").replaceChildren(...now.devices.filter((device) => !device.paired && !device.other).map(row));
+    $("others").replaceChildren(...now.devices.filter((device) => device.other).map(row));
+    $("more").hidden = !$("others").children.length;
+    $("more-title").textContent = `Other devices nearby (${$("others").children.length})`;
     doing = "";
   }
   if (now.busy || now.note || Date.now() - since > HOPE) doing = "";
@@ -41,11 +46,11 @@ function show(now) {
   $("typing").hidden = !now.typing;
   $("typing-code").textContent = now.typing;
   $("none").hidden = now.devices.some((device) => device.paired);
-  put("look-note", finding() && !now.busy ? "Looking for devices \u2026 Hold the pairing button of yours." : "");
+  put("look-note", finding() && !now.busy ? `Looking for devices \u2026 Hold the pairing button of yours.${now.devices.some(plays) ? " The sound can stutter meanwhile." : ""}` : "");
   $("find").textContent = finding() ? "Stop looking" : "Find devices";
   $("find").className = finding() ? "plain" : "go";
   $("find").hidden = Boolean(now.busy);         // the search pauses meanwhile
-  for (const button of document.querySelectorAll("#found button, #connect, #forget")) button.disabled = Boolean(now.busy);
+  for (const button of document.querySelectorAll("#found button, #others button, #connect, #forget")) button.disabled = Boolean(now.busy);
   if (now.question && $("near").hidden && $("enter").hidden) open("near");
   const device = now.devices.find((one) => one.id === shown && one.paired);
   if (!device) { if (!$("one").hidden || !$("sure").hidden) open("near"); return; }
@@ -53,7 +58,7 @@ function show(now) {
   put("facts", [device.kind, how(device)].filter(Boolean).join(" \u00b7 "));
   const sound = device.kind === "Speaker or headphones";
   $("itself").hidden = device.connected || !(sound || device.kind === "Controller");
-  $("late").hidden = !(sound && device.connected);
+  $("late").hidden = $("test").hidden = !plays(device);
   $("connect").textContent = device.connected ? "Disconnect" : "Connect";
   $("sure-title").textContent = `Forget ${device.name}?`;
 }
@@ -74,6 +79,7 @@ function act(what, device, data = {}) {
 
 const chosen = () => state.devices.find((one) => one.id === shown);
 $("connect").onclick = () => act(chosen().connected ? "disconnect" : "connect", chosen());
+$("test").onclick = () => ask("test", { id: chosen().id }).catch(lost);
 $("forget").onclick = () => open("sure");
 $("sure-go").onclick = () => act("unpair", chosen());
 $("sure-no").onclick = () => open("one");
@@ -84,7 +90,7 @@ $("no").onclick = () => act("answer", null, { code: state.question, yes: false }
 $("find").onclick = () => {
   until = finding() ? 0 : Date.now() + LONG;
   trouble = "";
-  refresh().catch(lost);
+  refresh("devices", { seek: finding() }).catch(lost);
 };
 
 function lost(reason) {
