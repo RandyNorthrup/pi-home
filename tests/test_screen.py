@@ -891,7 +891,7 @@ class Loud:
     """Obeys at once."""
 
     def __init__(self, settings):
-        self.settings, self.note, self.tested, self.testing = settings, "", [], False
+        self.settings, self.note, self.tested, self.testing, self.news, self.line = settings, "", [], False, None, ""
         self.now = sound.Now((sound.Output("a", 1, "jack", "Audio jack"), sound.Output("b", 2, "hdmi", "TV or monitor (HDMI)"), sound.Output("c", 3, "usb", "USB Speakers")), "b")
         self.state, self.there = (60, False), True
 
@@ -945,12 +945,15 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     assert loud.state == (30, True), "and beside it"
     press(screen, "DOWN", "DOWN", "RETURN")
     assert screen.panel.title == "Play through" and [(choice.label, choice.value() if choice.value else None) for choice in screen.panel.choices[:4]] == [
-        ("Automatic", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
+        ("Automatic (TV)", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
     press(screen, "DOWN", "RETURN")
     assert screen.settings.sound == "a" and screen.panel.choices[1].value() == "Chosen" and screen.panel.lines == ("The sound comes out of: Audio jack",)
     loud.now = replace(loud.now, outputs=loud.now.outputs[1:], on="b")
     run(screen, 0.1)
-    assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
+    assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic (TV)", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
+    loud.line = "This display takes no sound. It comes out of: Audio jack"
+    run(screen, 0.1)
+    assert screen.panel.lines == (loud.line,)
     press(screen, "DOWN", "DOWN", "RETURN", "ESCAPE")
     assert loud.tested == [""] and screen.panel.title == "Sound" and screen.panel.focus == 2
     press(screen, "ESCAPE")
@@ -965,6 +968,27 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     loud.there = False
     run(screen, 0.1)
     assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
+
+
+def test_the_display_says_that_it_takes_no_sound(show):
+    screen = show()
+    loud = screen.sound = Loud(screen.settings)
+    loud.news = "This display takes no sound. It comes out of: Audio jack"
+    run(screen, 0.1)
+    assert screen.news[0].startswith("This display") and screen.news[1] > 10 and loud.news is None, "once"
+    loud.news = ""
+    run(screen, 0.1)
+    assert screen.news[1] == 0, "another display"
+
+
+def test_three_presses_lead_to_the_sound(show):
+    """For somebody who has never been here: the name of what each icon is about stands below it."""
+    screen = show(net=Net(), radio=Radio())
+    screen.sound = Loud(screen.settings)
+    press(screen, "UP", "LEFT", "LEFT")
+    assert screen.corner.mark[1] == "Sound: TV or monitor (HDMI), 60%"
+    press(screen, "RETURN")
+    assert "Play through" in [choice.label for choice in screen.panel.choices[:3]]
 
 
 class Hours:

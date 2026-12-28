@@ -112,6 +112,9 @@ a.go { text-decoration: none; }
 .net .row > span { flex: none; text-align: right; }
 .net .row input { flex: none; width: 24px; height: 24px; accent-color: var(--accent); }
 .net label.row { margin-top: 8px; cursor: pointer; }
+.net .loud { display: flex; align-items: center; gap: 14px; min-height: 54px; }
+.net .loud output { flex: none; min-width: 48px; color: var(--accent); }
+.net .loud input { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
 .net div.row { background: none; border: 2px solid var(--key); }
 .net #waste dl, .net #app dl { grid-template-columns: 1fr auto; }
 #waste dd, #app dd { white-space: nowrap; }

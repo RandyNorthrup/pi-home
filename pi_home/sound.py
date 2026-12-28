@@ -5,9 +5,11 @@ jack, a TV at HDMI, something at USB, or headphones with Bluetooth. An app only 
 to know about any of this. ``pw-dump`` tells what there is, and tells again when something
 changes. It costs nothing in between.
 
-Until somebody chooses an output, this program does. It changes with what is plugged in:
-speakers at USB come first, because somebody has just put them there. Then a display that
-has speakers, and then the jack.
+Until somebody chooses an output, the sound is at the TV, whatever else is plugged in. Only
+if no display takes any sound, it is at the jack, and people are told so.
+
+What somebody has chosen stays, for good. While it is not there, the TV fills in, and as soon
+as it is there again, the sound goes back to it.
 
 Headphones and speakers with Bluetooth go before all of that, also before what somebody
 has chosen: whoever switches them on wants to hear something there. When they go off, the
@@ -144,18 +146,9 @@ def _together(both, found):
 
 
 def best(outputs, speakers):
-    """The one that somebody most likely wants to hear, or None. ``speakers``: whether the display has any."""
-    def rank(output):
-        if output.kind == "bluetooth":
-            return -1
-        if output.kind == "both":
-            return 5
-        if output.kind == "hdmi":
-            return 1 if speakers else 4
-        if output.kind == "jack":
-            return 2
-        return 3 if output.records else 0       # a recorder or a webcam is there for something else
-    return min(outputs, key=rank, default=None)
+    """Where the sound is until somebody chooses, or None. ``speakers``: whether the display has any."""
+    order = "bluetooth", *(("hdmi",) if speakers else ()), "jack", "board", "usb", "hdmi", "both"
+    return min(outputs, key=lambda output: (order.index(output.kind), output.records), default=None)       # a recorder or a webcam is there for something else
 
 
 def chime():
@@ -206,7 +199,8 @@ class Sound(threading.Thread):
     def __init__(self, settings, speakers=presence.speakers):
         super().__init__(daemon=True, name="sound")
         self.settings, self.now, self.note = settings, Now(), ""        # note: what a button has done, for the display
-        self._speakers, self._heard = speakers, speakers()
+        self.news, self._told = None, ""        # news: a new ``line`` that the display has not shown yet
+        self._speakers, self._heard, self._deaf = speakers, speakers(), 0       # heard: what the display says about its speakers. deaf: how often in a row it has not said that it has any
         self._things, self._jobs, self._over, self._listener = {}, queue.SimpleQueue(), threading.Event(), None
         self._aim = None        # (node, level, muted, since when) that has been asked for
         self._asked = 0.0       # when PipeWire was last told which output to use
@@ -320,8 +314,27 @@ class Sound(threading.Thread):
     def wanted(self):
         return self.chosen or best(self.now.outputs, self._heard)
 
+    @property
+    def line(self):
+        """What people have to know if the display takes no sound, or nothing."""
+        wanted = self.wanted
+        if self._heard or wanted is None or wanted.kind == "bluetooth" or wanted.kind != "hdmi" and self.chosen is not None:
+            return ""
+        why = "This display takes no sound." if self._heard is False else "The display does not say that it takes sound."
+        return f"{why} {'Choose another output' if wanted.kind == 'hdmi' else f'It comes out of: {wanted.name}'}"
+
+    def _look(self):
+        """A display may have come or gone. While it changes its picture, it says nothing for a moment. So that only counts the second time."""
+        heard = self._speakers()
+        self._deaf = 0 if heard else self._deaf + 1
+        if heard != self._heard and (heard or self._deaf > 1):
+            self._heard, self._asked = heard, 0.0
+        self._settle()
+
     def _settle(self):
-        wanted, now = self.wanted, time.monotonic()
+        wanted, now, line = self.wanted, time.monotonic(), self.line
+        if line != self._told:
+            self.news = self._told = line
         if wanted is not None and wanted.node != self.now.on and now - self._asked > RETRY:
             self._asked, self._check = now, now + SURE
             log.info("the sound comes out of: %s", wanted.name)
@@ -399,6 +412,19 @@ class Sound(threading.Thread):
         thread.start()
         return thread
 
+    def page(self, words):
+        """For the pages: how things are, after a change if somebody wants one."""
+        node, level = words.get("output"), words.get("level")
+        if node == "" or node in [output.node for output in self.now.outputs]:
+            self.use(node)
+        if type(level) is int and 0 <= level <= 100:
+            self.put(level)
+        if words.get("test") is True:
+            self.test()
+        (level, muted), chosen, on = self.state, self.chosen, self.now.current
+        return {"there": self.there, "level": 0 if muted else level, "line": self.line, "on": on.name if on else "", "chosen": chosen.node if chosen else "",
+                "outputs": [{"node": output.node, "name": output.name} for output in self.now.outputs]}
+
     def near(self):
         """{address: output} of the headphones and speakers with Bluetooth that are here."""
         return {found[1].replace("_", ":").upper(): output.node for output in self.now.outputs if (found := NEAR.match(output.node))}
@@ -414,8 +440,7 @@ class Sound(threading.Thread):
                     self._check = math.inf
                     self._make_sure()
                     continue
-                self._heard = self._speakers()      # a display may have come or gone
-                self._settle()
+                self._look()
                 continue
             if job is None:     # only the newest level counts
                 aim, output = self._aim, self.now.current

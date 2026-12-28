@@ -1,5 +1,6 @@
 """The panels about the sound: how loud it is, and where it comes out."""
 
+AUTOMATIC = "Automatic (TV)"
 ICON = {"hdmi": "computer", "bluetooth": "bluetooth"}       # all others: a speaker
 
 
@@ -83,7 +84,7 @@ class Hearing:
             def how(node):
                 return lambda: "Chosen" if (sound.chosen.node if sound.chosen else "") == node else ""
 
-            return [self.choice("Automatic", use(""), how("")),
+            return [self.choice(AUTOMATIC, use(""), how("")),
                     *(self.choice(output.name, use(output.node), how(output.node), icon=ICON.get(output.kind, "sound"), key=output.node) for output in sound.now.outputs),
                     self.choice("Play a test sound", lambda: sound.test() or True), self.choice("Back", back)]
 
@@ -92,7 +93,7 @@ class Hearing:
                 self._back()
                 return
             if sound.now.current:
-                panel.lines = (f"The sound comes out of: {sound.now.current.name}",)
+                panel.lines = (sound.line or f"The sound comes out of: {sound.now.current.name}",)
             nodes = [output.node for output in sound.now.outputs]
             if nodes != update.nodes:
                 update.nodes, panel.choices = nodes, rows()

@@ -118,7 +118,13 @@ Controllers that were paired before this change have to be paired once more.
 
 ## Sound
 
-All sound of all apps comes out of one place, and Pi Home finds it by itself: speakers at USB first, then a TV or monitor that has speakers, then the round audio jack. To choose another one, open *Settings → Sound → Play through*. *TV and audio jack together* plays through both at the same moment. *Play a test sound* tells whether it works: a tone at the left, one at the right, one on both sides, and some music.
+All sound of all apps comes out of the TV or monitor at HDMI, whatever else is plugged in. To choose another output, open the speaker at the top of the home screen and then *Play through*: the round audio jack, something at USB, or *TV and audio jack together*, which plays through both at the same moment. *Play a test sound* tells whether it works: a tone at the left, one at the right, one on both sides, and some music.
+
+**What you choose stays,** also after a restart, an update, or when the TV was off. While it is not plugged in, the TV fills in, and as soon as it is there again, the sound goes back to it. *Automatic (TV)* takes your choice back.
+
+**A display that takes no sound** says so to the Raspberry Pi. Then the sound comes out of the audio jack, and Pi Home tells you once.
+
+**With a phone:** the page has a link *Sound* with the same choices and the volume. It asks for the code that the TV shows.
 
 **Headphones and speakers with Bluetooth** go before all of that. Switch them on, and all sound is there. Switch them off, and it goes on where it was before, a moment later. The first time, they start at 40 percent, because they are close to your ears. Their own buttons and the volume of Pi Home are the same thing.
 

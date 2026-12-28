@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efeff1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
+  <title>Sound</title>
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body class="net">
+  <header><h1>Sound</h1><p>Where all apps play, and how loud</p></header>
+  <main>
+    <section id="enter" hidden>
+      <form id="code-form">
+        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you are in front of it.</p>
+        <button type="button" class="go" id="show-code">Show the code there</button>
+        <label id="code-label" hidden>Code on the display
+          <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="go" id="code-go" hidden>Go on</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="where" hidden>
+      <p id="say" role="status"></p>
+      <h2>Play through</h2>
+      <div id="outputs"></div>
+      <p class="hint">What you choose stays. While it is not plugged in, the TV fills in.</p>
+      <h2>Volume</h2>
+      <label class="loud"><output id="much"></output><input type="range" id="level" min="0" max="100" step="5" aria-label="Volume"></label>
+      <button type="button" class="plain" id="test">Play a test sound</button>
+    </section>
+  </main>
+  <footer><a href="/">All apps</a></footer>
+  <script src="/nacl.js"></script>
+  <script src="/door.js"></script>
+  <script src="/sound.js"></script>
+</body>
+</html>

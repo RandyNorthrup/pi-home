@@ -181,6 +181,26 @@ const scenes = {
     await pass(1);
     said.push(parts.pad.hidden);
   },
+  async sound() {
+    await pass(10);
+    await see(false);
+    await pass(600);
+    await see(true);
+    await pass(10);
+    const rows = () => parts.outputs.children.map((row) => row.children.map((one) => one.textContent).join(":"));
+    said.push(rows().join(), parts.say.textContent, parts.much.textContent, parts.where.hidden);
+    pi.state = { ...pi.state, chosen: "j", on: "Audio jack" };
+    await parts.outputs.children[2].onclick();
+    await settle();
+    said.push(rows().join(), parts.say.textContent);
+    pi.state = { ...pi.state, line: "This display takes no sound. Choose another output", level: 0 };
+    parts.level.value = 30;
+    parts.level.oninput();
+    said.push(parts.much.textContent);
+    await pass(3);
+    said.push(parts.say.textContent, parts.much.textContent);
+    await click("test");
+  },
   async bluetooth() {
     await pass(9);
     await click("find");
@@ -222,6 +242,7 @@ pi.state = {
   bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, lacking: 0, apps: [] },
   storage: { total: 117e9, free: 95e9, parts: [1e9, 17e9, 3e9, 1e9, 95e9], known: true, busy: "", note: "", good: true, other: [], spare: 1e9, missing: "", shop: true, folder: null, waste: [{ words: "Old logs", size: 1e9, can: true }],
     things: [{ kind: "folder", id: "Games", name: "Games", size: 17e9, files: 8, code: 0, data: 0, cache: 0 }, { kind: "app", id: "arcade", name: "Arcade", size: 1e9, files: 0, code: 7e8, data: 2e8, cache: 1e8 }] },
+  sound: { there: true, level: 40, line: "", on: "TV or monitor (HDMI)", chosen: "", outputs: [{ node: "h", name: "TV or monitor (HDMI)" }, { node: "j", name: "Audio jack" }] },
   network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
 }[page];
 if (page === "storage") {

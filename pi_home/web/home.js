@@ -58,6 +58,7 @@ async function look() {
   if (state.watch && !state.display && location.search !== "?apps") { location.replace("/watch"); return; }      // there is nothing else to look at
   document.getElementById("network").hidden = !state.network;
   document.getElementById("bluetooth").hidden = !state.bluetooth;
+  document.getElementById("sound").hidden = !state.sound;
   document.getElementById("store").hidden = !state.store;
   document.getElementById("files").hidden = !state.files;
   document.getElementById("storage").hidden = !state.storage;

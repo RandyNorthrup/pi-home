@@ -38,6 +38,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/bluetooth": (WEB / "bluetooth.html", "text/html; charset=utf-8"), "/bluetooth.js": (WEB / "bluetooth.js", "text/javascript; charset=utf-8"),
     "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
     "/storage": (WEB / "storage.html", "text/html; charset=utf-8"), "/storage.js": (WEB / "storage.js", "text/javascript; charset=utf-8"),
+    "/sound": (WEB / "sound.html", "text/html; charset=utf-8"), "/sound.js": (WEB / "sound.js", "text/javascript; charset=utf-8"),
     "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -109,7 +110,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "room": page.storage.now.line if page.storage is not None else "", "supply": page.short_of_power})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "sound": page.can_hear, "room": page.storage.now.line if page.storage is not None else "", "supply": page.short_of_power})
         elif path == "/files" and page.desk is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
         elif path == "/watch" and page.watch is not None:
@@ -266,8 +267,12 @@ class Page:
         return self.door is not None and self.storage is not None
 
     @property
+    def can_hear(self):
+        return self.door is not None and self.sound is not None and self.sound.there
+
+    @property
     def has_door(self):
-        return self.can_change or self.can_pair or self.can_shop or self.can_clean
+        return self.can_change or self.can_pair or self.can_shop or self.can_clean or self.can_hear
 
     def do(self, what, words, client):
         """{"value"} or {"error"}."""
@@ -275,6 +280,8 @@ class Page:
             return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
         if what in ("storage", "clean", "clear", "erase"):
             return self._storage(what, words) if self.can_clean else {"error": "That is not possible here."}
+        if what == "sound":
+            return {"value": self.sound.page(words)} if self.can_hear else {"error": "There is no sound at the moment."}
         if what in NEAR:
             return self._near(what, words) if self.can_pair else {"error": "There is no Bluetooth at the moment."}
         return self._network(what, words, client) if self.can_change else {"error": "That is not possible here."}

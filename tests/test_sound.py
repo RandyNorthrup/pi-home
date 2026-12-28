@@ -15,6 +15,7 @@ from pi_home.settings import Settings
 from pi_home.sound import Now, Output, Sound, best, read
 
 JACK, HDMI, RECORDER = "alsa_output.platform-3f00b840.mailbox.stereo-fallback", "alsa_output.platform-3f902000.hdmi.hdmi-stereo", "alsa_output.usb-TEAC_Corporation_TASCAM_DR_Series-00.analog-stereo"
+USB = "alsa_output.usb-Some_Speakers-00.analog-stereo"
 
 
 def device(number, bus):
@@ -107,12 +108,91 @@ def test_only_what_changes_is_told(ear):
     assert one.now.current is None, "taken back"
 
 
-def test_which_one_somebody_wants_to_hear():
-    jack, hdmi, recorder, speakers = (Output(kind, 1, kind, kind, records=records) for kind, records in (("jack", False), ("hdmi", False), ("usb", True), ("usb", False)))
-    assert best((jack, hdmi, recorder), True) == hdmi, "a TV"
-    assert best((jack, hdmi, recorder), False) == jack, "a monitor without speakers, or no display at all"
-    assert best((jack, hdmi, recorder, speakers), True) == speakers, "somebody has just plugged them in"
-    assert best((hdmi, recorder), False) == recorder and best((), True) is None
+def test_until_somebody_chooses_it_is_the_tv():
+    jack, hdmi, recorder, speakers, card, both = (Output(f"{kind}{records}", 1, kind, kind, records=records) for kind, records in (("jack", False), ("hdmi", False), ("usb", True), ("usb", False), ("board", False), ("both", False)))
+    everything = recorder, both, card, speakers, jack, hdmi
+    assert best(everything, True) == hdmi, "whatever else is plugged in"
+    for heard in False, None:
+        assert best(everything, heard) == jack, "a monitor without speakers, or no display at all"
+        assert best((recorder, both, hdmi, speakers), heard) == speakers and best((both, hdmi, recorder), heard) == recorder and best((both, hdmi), heard) == hdmi
+    assert best((), True) is None
+
+
+def test_speakers_at_usb_do_not_take_the_sound_from_the_tv(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    one._take([device(95, "usb"), output(96, 95, USB, "Speakers")])
+    assert one.wanted.node == HDMI and not one.told and not one.line
+
+
+@pytest.mark.parametrize("chosen", [JACK, USB, sound.BOTH])
+def test_what_somebody_has_chosen_stays(ear, chosen):
+    """In the words of Randy: HDMI is the default unless another one has already been set."""
+    Settings().change(sound=chosen)     # by any version of Pi Home before this one
+    everything = [*ALL[:-1], device(95, "usb"), output(96, 95, USB, "Speakers"), {**output(37, None, sound.BOTH, None, 1.0), "id": 37}]
+    one = ear([*everything, uses(HDMI)])
+    assert soon(lambda: one.told) == [chooses(chosen)], "after a restart"
+    one._take([uses(chosen)])
+    for tv in None, True, False, True:      # it is switched off and on, or another one is plugged in
+        one.tv = tv
+        for _ in range(3):
+            one._look()
+        assert one.wanted.node == chosen and len(one.told) == 1 and not one.line
+    assert Settings().sound == chosen
+
+
+def test_while_the_chosen_one_is_missing_the_tv_fills_in(ear):
+    Settings().change(sound=USB)
+    one = ear([*ALL[:-1], uses(HDMI)])
+    assert one.wanted.node == HDMI and not one.told and Settings().sound == USB, "it is not plugged in yet"
+    for number in 96, 97:       # each time that it comes
+        one._take([device(95, "usb"), output(number, 95, USB, "Speakers")])
+        assert soon(lambda: one.told[-1:] == [chooses(USB)])
+        one._take([uses(USB)])
+        one._take([{"id": number, "info": None}])
+        assert soon(lambda: one.told[-1] == chooses(HDMI)) and Settings().sound == USB
+        one._take([uses(HDMI)])
+
+
+def test_a_display_that_takes_no_sound(ear):
+    """Then nobody has to guess why it is quiet."""
+    one = ear([*ALL[:-1], uses(JACK)], speakers=False)
+    assert one.wanted.node == JACK and one.news == one.line == "This display takes no sound. It comes out of: Audio jack"
+    one.news = None
+    one.use(HDMI)
+    assert one.news == "This display takes no sound. Choose another output"
+    one.use(JACK)
+    assert one.line == one.news == "", "somebody knows what they want"
+    one.use("")
+    one.tv = None
+    one._look()
+    one._look()
+    assert one.line == "The display does not say that it takes sound. It comes out of: Audio jack"
+    one.tv = True
+    one._look()
+    assert one.wanted.node == HDMI and one.line == one.news == ""
+
+
+def test_a_display_that_changes_its_picture_says_nothing_for_a_moment(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    for tv, node in (None, HDMI), (True, HDMI), (None, HDMI), (None, JACK), (True, HDMI):
+        one.tv = tv
+        one._look()
+        assert one.wanted.node == node
+
+
+def test_what_the_pages_show_and_change(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    assert one.page({}) == {"there": True, "level": 50, "line": "", "on": "TV or monitor (HDMI)", "chosen": "", "outputs": [
+        {"node": HDMI, "name": "TV or monitor (HDMI)"}, {"node": JACK, "name": "Audio jack"}, {"node": RECORDER, "name": "TASCAM DR Series"}]}
+    assert one.page({"output": JACK})["chosen"] == JACK == Settings().sound and soon(lambda: one.told) == [chooses(JACK)]
+    for nonsense in {"output": "alsa_output.other"}, {"output": 5}, {"output": None}, {"output": ["a"]}, {"level": 900}, {"level": True}, {"test": "yes"}:
+        assert one.page(nonsense)["chosen"] == JACK and one.state == (50, False) and not one.testing
+    assert one.page({"output": ""})["chosen"] == "" == Settings().sound
+    assert one.page({"level": 30})["level"] == 30
+    one._aim = None
+    one._take([output(65, 43, HDMI, "MAI PCM i2s-hifi-0", 0.125, True)])
+    assert one.page({"test": True})["level"] == 0, "nobody hears anything of it"
+    assert soon(lambda: ("pw-cat", len(sound.sample())) in one.told)
 
 
 def test_it_chooses_by_itself_and_somebody_else_may_do_that(ear):
@@ -253,7 +333,7 @@ def test_a_display_comes_and_goes(ear, monkeypatch):
     one = ear(speakers=False)
     assert soon(lambda: one.told) == [chooses(JACK)]
     one._take([uses(JACK)])
-    one.tv, one._asked = True, 0.0
+    one.tv = True
     assert soon(lambda: len(one.told) == 2) and one.told[1] == chooses(HDMI)
 
 
@@ -334,9 +414,13 @@ def test_the_test_sound_plays_once_at_a_time_and_to_its_end(ear, monkeypatch):
 
 def test_a_display_with_speakers(tmp_path, monkeypatch):
     monkeypatch.setattr(presence, "SCREENS", tmp_path)
-    assert not presence.speakers()
+    assert presence.speakers() is None
     place = tmp_path / "card0-HDMI-A-1"
     place.mkdir()
-    for words, there in ((b"", False), (bytes(128), False), (bytes(128) + b"\2\3\0\xf1" + bytes(124), True), (bytes(128) + b"\2\3\0\xb1" + bytes(124), False), (bytes(128) + b"\2\3", False)):
+    more, list_with_sound = bytes(126) + b"\1\0", b"\2\3\x0b\0" + b"\x42\1\2" + b"\x23\x09\x07\x07"
+    for words, there in (
+        (b"", None), (bytes(128), False), (more + b"\2\3\0\xf1" + bytes(124), True), (more + b"\2\3\0\xb1" + bytes(124), False), (more + list_with_sound + bytes(117), True),
+        (more + list_with_sound[:7] + bytes(121), False), (more + b"\2\3", True), (more, True), (b"\0\xff", True),
+    ):
         (place / "edid").write_bytes(words)
-        assert presence.speakers() == there
+        assert presence.speakers() is there, words

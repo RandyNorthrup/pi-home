@@ -528,6 +528,15 @@ def test_a_phone_deletes_real_files_and_nothing_else(page, tidy, tmp_path):
     assert not (files / "big.nes").exists() and (files / "small.nes").exists() and (files / "Many" / "one.nes").exists(), "only what somebody has seen"
 
 
+def test_the_sound_on_a_phone(page, tidy):
+    asked = []
+    state = json.loads(page.ask("GET", "/api/apps")[1])
+    assert not state["sound"] and "error" in tidy.do("sound"), "there is none"
+    page.sound = SimpleNamespace(there=True, page=lambda words: asked.append(words) or {"level": 40})
+    assert json.loads(page.ask("GET", "/api/apps")[1])["sound"] and tidy.do("sound", output="x") == {"value": {"level": 40}} and asked == [{"output": "x"}]
+    assert Phone(page).do("sound", output="y") == 403 and len(asked) == 1, "only with the code"
+
+
 def test_without_the_storage_there_is_no_page_for_it(page, shop):
     page.storage = None
     assert json.loads(page.ask("GET", "/api/apps")[1])["storage"] is False and "error" in shop.do("clean")

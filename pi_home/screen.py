@@ -738,6 +738,11 @@ class Screen:
         """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went. The store has news as well."""
         now, note = self.net.now, self.store.now.note if self.store is not None else ""
         text, loud = now.busy or now.note, self.sound.note if self.sound is not None else ""
+        news = self.sound.news if self.sound is not None else None
+        if news is not None:
+            self.sound.news = None
+            if news or self.news[2] == "display":
+                self._tell(news, "display")
         if loud:
             self.sound.note = ""
             if self.panel is None or self.panel.title != "Sound":      # it shows that itself
