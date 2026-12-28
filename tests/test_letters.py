@@ -1,6 +1,7 @@
 """Which keys write what somebody has typed on a phone."""
 
 import ctypes.util
+import sys
 import time
 
 import pytest
@@ -59,6 +60,43 @@ def test_a_new_keyboard_waits_until_everybody_knows_it(linux, monkeypatch):
     keyboard.write(letters.strokes("b"))
     assert heard[2] - begun < 0.2, "the second one does not wait"
     keyboard.close()
+
+
+def test_it_waits_as_long_as_the_programs_need(linux, monkeypatch):
+    """A Raspberry Pi with much to do needs longer than usual. So we look whether somebody has opened the keyboard."""
+    monkeypatch.setattr(hands, "READY", 0.1)
+    monkeypatch.setattr(hands, "SETTLED", 0.1)
+    monkeypatch.setattr(hands, "SLOW", 0.8)
+    monkeypatch.setattr(hands.Typing, "_node", lambda self: "event7")
+    write, heard, opens = hands.os.write, [], [time.monotonic() + 0.4]
+    monkeypatch.setattr(hands.os, "write", lambda device, data: heard.append(time.monotonic()) or write(device, data))
+    monkeypatch.setattr(hands, "_is_open", lambda node: node == "event7" and time.monotonic() >= opens[0])
+    keyboard = hands.Typing("x")
+    assert keyboard.write(letters.strokes("a")) and heard[0] >= opens[0] + 0.09
+    keyboard.close()
+    opens[0] = float("inf")
+    assert not keyboard.write(letters.strokes("a")), "nobody has heard it, and the page says so"
+    opens[0], count = 0.0, len(heard)
+    assert keyboard.write(letters.strokes("a")) and len(heard) > count, "the next try looks again"
+    keyboard.close()
+
+
+def test_keys_that_are_held_wait_for_a_new_keyboard_too(linux, monkeypatch):
+    monkeypatch.setattr(hands, "READY", 0.3)
+    keyboard, begun = hands.Typing("x"), time.monotonic()
+    keyboard.hold("one", set())
+    assert time.monotonic() - begun < 0.2, "nothing is lost yet"
+    keyboard.hold("one", {30})
+    assert time.monotonic() - begun >= 0.28
+    keyboard.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux tells who has opened what")
+def test_who_has_opened_a_keyboard(tmp_path, monkeypatch):
+    monkeypatch.setattr(hands, "OPEN", tmp_path)
+    (tmp_path / "12" / "fd").mkdir(parents=True)
+    (tmp_path / "12" / "fd" / "5").symlink_to("/dev/input/event7")
+    assert hands._is_open("event7") and not hands._is_open("event70")
 
 
 def test_the_keyboard_writes_letter_by_letter(linux, monkeypatch):

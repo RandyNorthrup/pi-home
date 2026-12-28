@@ -147,8 +147,8 @@ def test_the_picture_of_the_app_while_it_loads(show):
 
 def test_a_controller(show, monkeypatch):
     screen = show()
-    pad = SimpleNamespace(name="Xbox Wireless Controller", axes={}, as_joystick=lambda: SimpleNamespace(get_instance_id=lambda: 3))
-    pad.get_axis = lambda axis: pad.axes.get(axis, 700)
+    pad = SimpleNamespace(name="Xbox Wireless Controller", axes={}, down=set(), as_joystick=lambda: SimpleNamespace(get_instance_id=lambda: 3))
+    pad.get_axis, pad.get_button = lambda axis: pad.axes.get(axis, 700), lambda button: button in pad.down
     closed = []
     pad.quit = lambda: closed.append("pad")
     again = SimpleNamespace(name=pad.name, as_joystick=pad.as_joystick, quit=lambda: closed.append("the second one"))
@@ -953,6 +953,8 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     press(screen, "RETURN", "RIGHT", "RIGHT")
     assert screen.panel.title == "Sound" and loud.state == (70, False)
     press(screen, "LEFT", "RETURN")
+    assert loud.state == (65, False), "one press too many at the volume leaves the sound on"
+    press(screen, "DOWN", "RETURN", "UP")
     assert loud.state == (65, True) and screen.panel.choices[1].value() == "On"
     x, y = 640 - 180 + 430 * 0.3, screen._rows(screen.panel)[0][1][1]
     screen.pads.pointer = x, y
@@ -960,7 +962,10 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     assert loud.state == (30, False), "a finger on the bar"
     screen.pads.pointer = 300, y
     screen._point(True)
-    assert loud.state == (30, True), "and beside it"
+    assert loud.state == (30, False), "and beside it, nothing happens"
+    loud.mute()
+    press(screen, "RETURN")
+    assert loud.state == (30, False), "but it turns the sound on again"
     press(screen, "DOWN", "DOWN", "RETURN")
     assert screen.panel.title == "Play through" and [(choice.label, choice.value() if choice.value else None) for choice in screen.panel.choices[:4]] == [
         ("Automatic (TV)", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
@@ -986,6 +991,17 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     loud.there = False
     run(screen, 0.1)
     assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
+
+
+def test_the_panel_says_whose_sound_it_is(show):
+    """Somebody with a phone sees two speakers: this one in the picture is for the TV."""
+    screen = show()
+    screen.sound = Loud(screen.settings)
+    screen.hearing.show(lambda: True)
+    assert len(screen.panel.lines) == 1
+    screen.watch = SimpleNamespace(watching=1)
+    screen.hearing.show(lambda: True)
+    assert "speaker button of its own" in screen.panel.lines[1]
 
 
 def test_the_display_says_that_it_takes_no_sound(show):
@@ -1077,13 +1093,31 @@ def test_half_the_pictures_are_enough_when_nothing_moves(resting):
     assert max(steps) < 5, "and nobody sees steps in them"
 
 
+def test_the_focus_stays_while_the_home_button_is_held(show):
+    """Home and a direction are for the volume, and let a phone in. On the way there, nobody wants to end up on another icon."""
+    screen = show()
+    down, axes = {pygame.CONTROLLER_BUTTON_GUIDE}, {}
+    screen.pads.pads[1] = SimpleNamespace(get_axis=lambda axis: axes.get(axis, 0), get_button=down.__contains__, name="Xbox Wireless Controller", quit=lambda: None)
+    right = SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT)
+    run(screen, 2, right)
+    axes[pygame.CONTROLLER_AXIS_LEFTX] = 32767
+    run(screen, 1)
+    assert screen.at == 0
+    axes.clear()
+    run(screen, 0.1, SimpleNamespace(type=pygame.KEYDOWN, key=pygame.K_RIGHT, mod=pygame.KMOD_LMETA))
+    assert screen.at == 0, "and with a keyboard as well"
+    down.clear()
+    run(screen, 0.1, right)
+    assert screen.at == 1
+
+
 def test_a_stick_that_trembles_does_not_keep_it_busy(resting):
     kinds = pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION
     begin = resting.run(2, *((number / 200, SimpleNamespace(type=kinds[number % 2], value=(900, 0.03)[number % 2])) for number in range(400)))
     assert 28 < resting.rate(begin, begin + 2) < 32
 
 
-STICK = SimpleNamespace(get_axis=lambda axis: 32767 if axis == pygame.CONTROLLER_AXIS_LEFTX else 0, name="Xbox Wireless Controller", quit=lambda: None)
+STICK = SimpleNamespace(get_axis=lambda axis: 32767 if axis == pygame.CONTROLLER_AXIS_LEFTX else 0, get_button=lambda button: False, name="Xbox Wireless Controller", quit=lambda: None)
 
 
 @pytest.mark.parametrize("what", ["key", "button", "stick", "finger"])

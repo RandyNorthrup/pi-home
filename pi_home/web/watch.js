@@ -6,6 +6,7 @@
 
 const NEAR = 0.07, FAR = 0.4, LOST = 1.5, OLD = 20;      // seconds behind the newest picture: the least, the most that is wanted, jump, and throw away
 const SPARE = 0.06;         // seconds that are still there when the next picture comes. More than that only makes everything late
+const HICCUP = 0.1;         // seconds without a picture from which on the network has stopped, and is not only a little uneven
 const SILENT = "The Raspberry Pi does not answer. Is this device in the same network?";
 let stop = null, ending = 0;
 let now = null;                               // how things are at the Raspberry Pi (see Watch.news in watch.py)
@@ -27,6 +28,12 @@ function whoAmI() {
   const text = navigator.userAgent;
   if (text.includes("Mac OS") && navigator.maxTouchPoints > 1 && !text.includes("iPhone")) return "iPad";       // it says that it is a Mac
   return [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Mac OS", "Mac"], ["Windows", "Windows"], ["CrOS", "Chromebook"], ["Linux", "Linux"]].find(([mark]) => text.includes(mark))?.[1] || "Something else";
+}
+
+/** The word for it in a sentence, and beside the speaker, so that nobody takes that for the sound of the TV. */
+function thisDevice() {
+  const name = whoAmI();
+  return /iPhone|iPad/.test(name) ? name : name !== "Android" ? "computer" : Math.min(self.screen?.width || 0, self.screen?.height || 0) < 600 ? "phone" : "tablet";
 }
 
 /** Whether Pi Home knows this phone and lets it in without a code. */
@@ -271,14 +278,15 @@ function done(buffer, work) {
 class Distance {
   constructor() { this.least = NEAR; this.begin(0.1, 0); }
 
-  begin(aim, now) { Object.assign(this, { aim, spare: Infinity, newest: 0, begun: now, judged: now, calm: now, nearer: 0 }); }
+  begin(aim, now) { Object.assign(this, { aim, spare: Infinity, newest: 0, begun: now, judged: now, calm: now, close: now, nearer: 0, dry: 0 }); }
 
   /** A picture has come. ``behind``: how much there is to play, ``end``: when the newest picture is due. */
   came(behind, end, now) {
+    if (this.dry) this.waited(now);
     this.spare = Math.min(this.spare, behind - Math.max(0, end - this.newest));
     this.newest = end;
     if (now - this.judged < 3000) return;
-    if (now - this.calm > 60000) { this.calm = now - 40000; this.least = Math.max(NEAR, this.least - 0.02); }
+    if (now - this.close > 60000) { this.close = now - 40000; this.least = Math.max(NEAR, this.least - 0.02); }
     if (now - this.calm > 10000 && behind < this.aim + 0.08 && this.spare > SPARE && this.aim > this.least) {
       this.aim = Math.max(this.least, this.aim - this.spare + SPARE);
       this.nearer = now;
@@ -287,14 +295,19 @@ class Distance {
     this.spare = Infinity;
   }
 
-  /** The network was slower than the player. */
-  ranDry(now) {
-    if (now - this.begun < 2000) return;            // it has not even begun
-    if (now - this.calm > 2000) {                   // one hiccup counts once
-      if (now - this.nearer < 30000) this.least = Math.min(FAR, this.aim + 0.02);       // that was too near, so not again for a while
-      this.aim = Math.min(FAR, this.aim * 1.4);
+  /** The player has nothing left, because the network was slower. */
+  ranDry(now) { if (now - this.begun > 2000) this.dry ||= now; }          // in the beginning, that says nothing
+
+  /** The next picture is there. If only a little was missing, the player was too near. If it was a lot, the network has stopped for a moment.
+      No distance that somebody wants to play with would have been enough for that, so it stays, unless that happens again and again. */
+  waited(now) {
+    const lack = (now - this.dry) / 1000, small = lack < HICCUP;
+    if (small || now - this.calm < 10000) {
+      this.aim = Math.min(FAR, this.aim + Math.min(lack, HICCUP * 2) + 0.02);
+      this.close = now;
+      if (now - this.nearer < 30000) this.least = this.aim;          // so not that near again for a while
     }
-    this.calm = now;
+    Object.assign(this, { calm: now, dry: 0, spare: Infinity, judged: now });
   }
 }
 const distance = new Distance();
@@ -305,7 +318,7 @@ async function follow(buffer) {
   if (!parts.length) return;
   const begin = parts.start(parts.length - 1), end = parts.end(parts.length - 1), behind = end - video.currentTime, { aim } = distance;
   if (video.currentTime < begin || behind > LOST) video.currentTime = Math.max(begin, end - aim);
-  else video.playbackRate = behind > aim + 0.25 ? 1.25 : behind > aim + 0.05 ? 1.08 : behind < aim / 3 ? 0.95 : 1;
+  else video.playbackRate = behind > aim + 0.25 ? 1.25 : behind > aim + 0.05 ? 1.08 : behind < aim - 0.03 ? 0.95 : 1;
   distance.came(behind, end, Date.now());
   if (video.paused && !document.hidden) video.play().catch(() => {});
   if (video.readyState > 2) say("");
@@ -441,18 +454,22 @@ $("full").onclick = () => {
 };
 
 /* On its side, the bar would lie on the picture, where games show the points. So it goes away and leaves a small line at the edge. Touching that brings it back. */
-let going = 0;
+const BEHIND = "Home, the sound and the rest are behind the small line at the top. Touch it to see them.";
+let going = 0, due = 0;         // due: when it goes
 function peek(milliseconds = 3000) {
   document.body.classList.remove("away");
   clearTimeout(going);
+  due = Date.now() + milliseconds;
   going = setTimeout(() => {
     if (document.querySelector("dialog[open]")) { peek(); return; }
     document.body.classList.add("away");
     if (!document.body.classList.contains("over") || !playing || !hands || localStorage.getItem("edge")) return;
     localStorage.setItem("edge", "told");
-    hint("Home, the sound and the rest are behind the small line at the top. Touch it to see them.", 8000);
+    hint(BEHIND, 8000);
   }, milliseconds);
 }
+/* Whoever plays has seen it. */
+pad.addEventListener("pointerdown", () => { if (due - Date.now() > 1000) peek(1000); }, { capture: true, passive: true });
 $("edge").onclick = () => { $("edge").blur(); peek(); };
 $("tools").addEventListener("pointerdown", () => peek(), { capture: true, passive: true });
 document.addEventListener("pointermove", (event) => { if (event.pointerType === "mouse" && event.clientY < 60) peek(); }, { passive: true });

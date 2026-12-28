@@ -120,6 +120,35 @@ const FOLDER = { path: "Games", looking: false, gone: false, size: 14e6, more: 0
 const key = async (what, name) => { everywhere[what]({ key: name, code: name, target: { closest: () => null }, preventDefault() {} }); await settle(); };
 const touch = async (part, what, x, y, id = 5, target = part) => { part.events[what]?.({ pointerId: id, pointerType: "touch", clientX: x, clientY: y, button: 0, target, preventDefault() {} }); await settle(); };
 const click = async (id) => { parts[id].onclick(); await settle(); };
+
+/** Numbers from 0 to 1 that are the same in each run. */
+const lots = (seed) => () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };
+
+/** Video at 30 pictures a second, over a network where each one is up to ``late`` seconds late, and that stops now and then: [when, for how long].
+    ``seen``: how far behind the newest picture the player is, for each second. ``dry``: when it had nothing left. */
+async function playing(seconds, late, stops) {
+  const { follow, distance } = vm.runInContext("({ follow, distance })", world), video = parts.screen, buffer = part(), chance = lots(7), begun = now, waits = [], seen = [], dry = [];
+  let sent = 0, end = 0, ready = 0, stalled = true;
+  distance.least = 0.07;
+  distance.begin(0.1, now);
+  Object.assign(video, { readyState: 4, currentTime: 0, playbackRate: 1, buffered: { length: 1, start: () => Math.max(0, end - 5), end: () => end } });
+  for (let tick = 0; tick < seconds * 1000; tick += 1) {
+    const at = tick / 1000;
+    now = begun + tick;
+    while (sent / 30 <= at) {
+      const stop = stops.find(([from, long]) => at >= from && at < from + long);
+      ready = Math.max(ready, stop ? stop[0] + stop[1] : 0, at + chance() * late(at));
+      waits.push(ready);
+      sent += 1;
+    }
+    while (waits.length && waits[0] <= at) { waits.shift(); end += 1 / 30; if (end > 0.05) stalled = false; await follow(buffer); }
+    if (!stalled) video.currentTime += 0.001 * video.playbackRate;
+    if (!stalled && video.currentTime >= end) { video.currentTime = end; stalled = true; dry.push(at); video.events.waiting(); }
+    if (tick % 1000 === 999) seen.push(Math.round((end - video.currentTime) * 100) / 100);
+  }
+  return { seen, dry };
+}
+
 const scenes = {
   async index() { await pass(10); await see(false); await pass(600); await see(true); },
   async network() { await pass(10); await see(false); await pass(600); await see(true); await pass(10); },
@@ -276,28 +305,72 @@ const scenes = {
     await pass(30);
     said.push(parts.strip.hidden);
   },
-  /* Two minutes of video at 30 pictures a second, over a network where each one is up to ``late`` seconds late, and one that stops for half a second. */
+  /* Letters that get lost, and what becomes of Enter then. */
+  async lost() {
+    await pass(1);
+    const enter = async () => { parts.strip.onsubmit({ preventDefault() {} }); await pass(0.5); }, type = async (text) => { parts.type.value += text; parts.type.events.input(); await pass(0.5); };
+    const step = (name) => { said.push([name, pi.asked.filter((one) => one.what === "write").map((one) => one.with.text), parts.type.value.replaceAll("\u200b", ""), parts.line.textContent]); pi.asked.length = 0; };
+    document.activeElement = parts.type;
+    parts.type.events.focus();
+    pi.replies.write = { good: true, lost: "" };
+    await type("a");
+    await enter();
+    step("all there");
+    pi.replies.write = { good: true, lost: "\u00e9" };
+    parts.type.value += "caf\u00e9";
+    parts.type.events.input();
+    parts.strip.onsubmit({ preventDefault() {} });          // at once, before the answer is there
+    await pass(0.5);
+    step("one letter that the keyboard does not have");
+    pi.replies.write = { good: true, lost: "" };
+    await enter();
+    step("Enter again");
+    pi.replies.write = null;
+    parts.type.value += "news of today";
+    parts.type.events.input();
+    parts.strip.onsubmit({ preventDefault() {} });
+    await pass(0.5);
+    step("the network is gone");
+    pi.replies.write = { good: true, lost: "" };
+    await enter();
+    step("Enter alone");
+    await type("ab\u2026");
+    parts.type.value = parts.type.value.slice(0, -1);
+    parts.type.events.input();
+    await pass(0.5);
+    step("three dots are one letter for a phone");
+  },
+  /* A computer: its keyboard is there before the first letter as well, and Enter does not send off half a text. */
+  async laptop() {
+    await pass(1);
+    vm.runInContext('has("mouse")', world);
+    await tell({ app: "Browser", controls: { ...pi.news.controls, way: "", typing: false } });
+    await pass(0.5);
+    const holds = () => { const all = pi.asked.filter((one) => one.what === "hold" && one.with.keys).map((one) => one.with.keys.join()); pi.asked.length = 0; return all.filter((one, at) => at === 0 || one !== all[at - 1]); };
+    said.push(["before the first letter", holds()]);
+    const stroke = async (name) => { await key("keydown", name); await pass(0.05); await key("keyup", name); await pass(0.1); };
+    await stroke("h");
+    said.push(["a letter", holds()]);
+    pi.replies.hold = { good: true, lost: "\u00e9" };
+    await stroke("\u00e9");
+    pi.replies.hold = 1;
+    holds();
+    await stroke("Enter");
+    said.push(["Enter after a letter that was lost", holds(), parts.line.textContent]);
+    await stroke("Enter");
+    said.push(["Enter again", holds()]);
+  },
+  /* Two minutes of video over different networks, and a whole evening with hiccups. */
   async distance() {
-    const { follow, distance } = vm.runInContext("({ follow, distance })", world), video = parts.screen, buffer = part();
-    video.readyState = 4;
-    for (const [name, late, stops] of [["quiet", 0.005, []], ["busy", 0.08, []], ["one stop", 0.005, [40]], ["again and again", 0.005, [30, 45, 60, 75]], ["slow in the beginning", 0.005, [0.2, 0.9, 1.4]]]) {
-      const begun = now, waits = [], dry = [];
-      let sent = 0, end = 0, seed = 7, ready = 0, stalled = true;
-      const chance = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };       // the same in each run
-      Object.assign(distance, { least: 0.07 });
-      distance.begin(0.1, now);
-      Object.assign(video, { currentTime: 0, playbackRate: 1, buffered: { length: 1, start: () => Math.max(0, end - 5), end: () => end } });
-      for (let at = 0; at < 120; at += 0.001) {
-        now = begun + at * 1000;
-        while (sent / 30 <= at) { const stop = stops.find((one) => at >= one && at < one + (one < 2 ? 0.4 : 0.5)); ready = Math.max(ready, stop ? stop + (stop < 2 ? 0.4 : 0.5) : 0, at + chance() * late); waits.push(ready); sent += 1; }
-        while (waits.length && waits[0] <= at) { waits.shift(); end += 1 / 30; if (end > 0.05) stalled = false; await follow(buffer); }
-        if (!stalled) video.currentTime += 0.001 * video.playbackRate;
-        if (!stalled && video.currentTime >= end) { video.currentTime = end; stalled = true; dry.push(at); video.events.waiting(); }
-        if (Math.abs(at % 10 - 9.999) < 0.0005) (distance.seen ||= []).push(Math.round((end - video.currentTime) * 100) / 100);
-      }
-      said.push([name, distance.seen, dry.filter((one) => one > 20).length]);
-      distance.seen = null;
+    const hiccup = (at) => [at, 0.5];
+    for (const [name, late, stops] of [["quiet", 0.005, []], ["busy", 0.08, []], ["one stop", 0.005, [hiccup(40)]], ["again and again", 0.005, [30, 45, 60, 75].map(hiccup)], ["slow in the beginning", 0.005, [[0.2, 0.4], [0.9, 0.4], [1.4, 0.4]]], ["every three seconds", 0.005, Array.from({ length: 36 }, (_, at) => [10 + at * 3, 0.3])], ["uneven", 0.2, []]]) {
+      const { seen, dry } = await playing(120, () => late, stops);
+      said.push([name, seen.filter((_, at) => at % 10 === 9), dry.filter((one) => one > 20).length]);
     }
+    const chance = lots(11), stops = [], late = (at) => (at > 900 && at < 1200 ? 0.08 : 0.02);      // for five minutes, somebody else in the house loads something
+    for (let at = 40; at < 1790; at += 20 + 80 * chance()) stops.push([at, 0.12 + 0.6 * chance()]);
+    const { seen, dry } = await playing(1800, late, stops);
+    said.push(["evening", seen, dry, stops]);
   },
   /* What stands beside a menu on a small phone: a cross with round buttons, or words one below the other. */
   async lists() {
@@ -310,6 +383,61 @@ const scenes = {
       await tell({ controls: { ...menu, way, buttons } });
       said.push([document.body.classList.contains("lone"), parts.pad.children.map((side) => side.children.map((group) => [group.className, ...group.children.map((one) => one.dataset.key).filter(Boolean)]))]);
     }
+  },
+  /* The speaker of the page is that of the phone, and says so. */
+  async speaker() {
+    const words = part();
+    parts.hear.querySelector = () => words;
+    parts.hear.setAttribute = (name, value) => { parts.hear[name] = value; };
+    world.AudioContext = class { state = "suspended"; change(state) { this.state = state; this.onstatechange?.(); return Promise.resolve(); } resume() { return this.change("running"); } suspend() { return this.change("suspended"); } };
+    const note = () => said.push([words.textContent, parts.hear["aria-label"], parts.line.textContent]);
+    world.navigator.userAgent = "iPhone";
+    await pass(1);
+    vm.runInContext("sayHeard()", world);
+    note();
+    for (const device of ["iPhone", "Android", "Windows NT 10.0"]) {
+      world.navigator.userAgent = device;
+      parts.hear.onclick();
+      await pass(1);
+      note();
+    }
+    said.push(pi.asked.filter((one) => one.what === "loud" && Object.keys(one.with || {}).length).length);
+  },
+  /* A phone on its side: the bar lies on the picture of a game, so it goes away. */
+  async bar() {
+    await pass(1);
+    Object.assign(parts.look, { clientWidth: 844, clientHeight: 390 });
+    const gone = () => document.body.classList.contains("away"), line = () => parts.line.textContent, menu = { ...pi.news.controls, menu: true }, game = { ...menu, menu: false };
+    await tell({ controls: menu });
+    sideways.matches = true;
+    sideways.turn();
+    await pass(10);
+    said.push(["a menu says nothing about it", line() === ""]);
+    await tell({ controls: game });
+    said.push(["a game begins", gone()]);
+    await pass(4);
+    said.push(["four seconds", gone()]);
+    await pass(2);
+    said.push(["six seconds", gone()], ["the line", line()]);
+    sideways.matches = false;
+    sideways.turn();
+    said.push(["the line, upright", line()]);
+    sideways.matches = true;
+    sideways.turn();
+    const press = async () => { parts.pad.events.pointerdown({ target: parts.pad, pointerId: 1, button: 0, preventDefault() {} }); await pass(0.1); };
+    said.push(["turned", gone()]);
+    await press();
+    await pass(1.2);
+    said.push(["a second after a press", gone()]);
+    parts.edge.onclick();
+    said.push(["a touch on the line", gone()]);
+    await pass(2);
+    said.push(["it can be read", gone()]);
+    await pass(1.5);
+    said.push(["and goes again", gone()]);
+    parts.edge.onclick();
+    for (let turn = 0; turn < 12; turn += 1) { await press(); await pass(0.2); }
+    said.push(["it also goes while somebody plays all the time", gone()]);
   },
   async film() {
     await pass(1);

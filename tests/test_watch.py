@@ -429,6 +429,7 @@ def test_a_page_types_and_points(watch):
     assert phone.do("hold", keys=["a", "Shift"]) is True and phone.do("hold", mouse={"at": [0.5, 0.25], "down": ["left"], "wheel": -1}) is True
     assert watch.hands.held == [["a", "Shift"], (0.5, 0.25, ["left"], -1)]
     assert phone.do("write", text="hello") == {"good": True, "lost": ""} and watch.hands.held[-1] == "hello"
+    assert phone.do("hold", keys=["Shift", "\u4e16"]) == {"good": True, "lost": "\u4e16"}, "a key that this keyboard does not have"
     assert all("error" in phone.do("hold", **words) for words in (
         {"keys": "a"}, {"keys": [1]}, {"keys": ["a"] * 99}, {"mouse": []}, {"mouse": {"at": [2, 0]}}, {"mouse": {"at": [0, 0], "down": "left"}}, {"mouse": {"at": [0, 0], "wheel": 1e9}}))
     assert "error" in phone.do("write", text="a" * 401) and "error" in phone.do("write", text=7)

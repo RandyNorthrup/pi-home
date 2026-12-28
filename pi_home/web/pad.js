@@ -60,10 +60,12 @@ async function tell() {
       said = Date.now();
       const words = { ...last.words };
       if (words.mouse) { words.mouse = { ...words.mouse, wheel: Math.max(-20, Math.min(20, mouse.wheel)) }; mouse.wheel = 0; }
-      const good = await askAgain("hold", words);
-      full(good === false);
+      const answer = await askAgain("hold", words);
+      full(answer === false);
+      if (answer?.lost) without(answer.lost);
     }
   } catch {
+    if ([last, ...pending].some((one) => one?.words.keys?.length)) unsure("Not every letter has arrived.");
     pending.length = 0;
     last = null;
   } finally { telling = false; }
@@ -74,13 +76,29 @@ function full(is) {
   crowded = is;
 }
 
+/* Nothing is sent off that somebody has not written in full. After a letter was lost, the next Enter only asks. */
+let doubt = "", again = false;
+function unsure(why) {
+  doubt = why;
+  hint(`${why} Look at the picture before you go on.`, 8000);
+  for (const { parts, words } of pending) if (words.keys?.includes("Enter")) { parts.splice(parts.indexOf("key Enter"), 1); words.keys = words.keys.filter((name) => name !== "Enter"); }
+}
+function without(lost) { unsure(`The keyboard of the Raspberry Pi has no ${[...new Set(lost)].join(" ")}.`); }
+/** Whether Enter may go out. */
+function sure() {
+  if (doubt) hint(`${doubt} If the text in the picture is right, press Enter again.`, 8000); else if (again) hint("", 0);
+  again = Boolean(doubt);
+  doubt = "";
+  return !again;
+}
+
 /** Linux needs a moment for a new device, and the first press would be lost. So they are there as soon as the page shows them, and stay as long as it does. */
 function greet() {
   if (document.hidden || !active()) return;
   const had = uses.pads;
   uses.glass ||= matchMedia("(any-pointer: coarse)").matches && mode !== "buttons";
   uses.pads = !pad.hidden && Boolean(pad.children.length) || pads > 0 || down.size > 0 || Object.keys(lean).length > 0 || here.has("keyboard") && !literal();     // otherwise this would be one more player that nobody plays
-  uses.keys ||= here.has("keyboard") && literal();
+  uses.keys ||= writes();
   if (had || uses.glass || uses.pads || uses.keys || uses.mouse) note();
 }
 setInterval(greet, AWAKE);
@@ -187,8 +205,9 @@ function share(wanted) {
 const LOW = 150, slim = (across) => Math.max(96, Math.min(150, across * 0.135));
 
 function build() {
-  const wanted = every() ? EVERYTHING : layout, how = share(wanted);
+  const wanted = every() ? EVERYTHING : layout, how = share(wanted), lay = document.body.classList.contains("over");
   for (const [name, is] of Object.entries({ over: how === "over", flat: how === "low" || how === "beside", low: how === "low", beside: how === "beside" })) document.body.classList.toggle(name, is);
+  if (how === "over" && !lay) peek(5000); else if (how !== "over" && $("line").textContent === BEHIND) hint("", 0);        // the bar begins to lie on the picture, or does not any more
   const stickly = localStorage.getItem("stick") === "yes", over = how === "over" || how === "beside", text = JSON.stringify([wanted, stickly, how]);
   if (!wanted || text === shown) return;
   shown = text;
@@ -370,6 +389,7 @@ const CALLED = { a: "Enter", b: "Esc", x: "X", y: "Y", lb: "Q", rb: "E", lt: "1"
 const word = (event) => KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
 /** Whether the letters themselves are wanted, because somebody writes, or because the app is one for a mouse or a finger. */
 const literal = () => layout && (layout.typing || !layout.way);
+const writes = () => literal() && (here.has("keyboard") || here.has("mouse"));          // where a mouse is, there is a keyboard
 const elsewhere = (event) => !active() || document.querySelector("dialog[open]") || event.target.closest?.("button, a, summary, input");
 
 addEventListener("keydown", (event) => {
@@ -379,6 +399,7 @@ addEventListener("keydown", (event) => {
   if (literal()) {
     event.preventDefault();
     uses.keys = true;
+    if (event.key === "Enter" && !event.repeat && !sure()) return;
     if (!event.repeat) { typed.set(event.code, event.key); note(); }
   } else if (word(event)) {
     event.preventDefault();
@@ -402,17 +423,30 @@ function explain() {
 /* There are some letters in the field before anybody writes, so that a phone also tells when somebody deletes. */
 const type = $("type"), FILL = "\u200b".repeat(8), ONCE = 24;
 let before = FILL, letters = Promise.resolve();
+let failed = 0;                 // how often something was lost on the way. What somebody wrote before that is not sent any more
 function write(text) {
-  for (let from = 0; from < text.length; from += ONCE) {
+  const mine = failed;
+  for (let from = 0; from < text.length; from += ONCE) letters = letters.then(async () => {
     const part = text.slice(from, from + ONCE);
-    letters = letters.then(() => askAgain("write", { text: part })).then(({ lost }) => { if (lost) hint(`The keyboard of the Raspberry Pi has no ${[...new Set(lost)].join(" ")}`, 5000); }).catch(() => {});
-  }
+    if (mine !== failed || part === "\n" && !sure()) return;
+    const { good, lost } = await askAgain("write", { text: part });
+    if (!good) throw new No("nobody hears it");
+    if (!lost) return;
+    for (const letter of lost) type.value = type.value.replaceAll(letter, "");          // the field shows what is in the picture
+    before = type.value;
+    without(lost);
+  }).catch(() => {
+    failed += 1;
+    if (document.activeElement === type) fill();
+    unsure("Not every letter has arrived.");
+  });
 }
+const wide = (text) => [...text].reduce((sum, letter) => sum + (letter === "\u2026" ? 3 : 1), 0);          // how many letters that is at the Raspberry Pi
 function compare() {
   const now = type.value;
   let same = 0;
   while (same < now.length && now[same] === before[same]) same += 1;
-  const text = "\b".repeat(before.length - same) + now.slice(same).replaceAll("\u200b", "");
+  const text = "\b".repeat(wide(before.slice(same))) + now.slice(same).replaceAll("\u200b", "");
   before = now;
   if (text) write(text);
   if (now.length < 3 || !now.startsWith("\u200b")) fill();
@@ -430,7 +464,7 @@ function strip() {
   $("strip").hidden = !wants;
   $("strip").classList.toggle("asked", asksText);
   if (!wants && document.activeElement === type) type.blur();
-  if (gave !== wants) { gave = wants; uses.keys = wants; greet(); arrange(); }
+  if (gave !== wants) { gave = wants; uses.keys = wants; greet(); arrange(); } else if (!uses.keys && writes()) greet();
 }
 
 /** The keyboard of a phone covers a part of the page, and the rest has to do. */

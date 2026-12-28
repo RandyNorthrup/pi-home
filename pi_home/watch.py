@@ -496,7 +496,8 @@ class Watch:
                            (mouse, lambda: self.hands.point(*mouse["at"], mouse.get("down", []), mouse.get("wheel", 0)))):
             if told is not None:
                 good = does() and good
-        return {"value": good}
+        lost = letters.lost("".join(name for name in keys or () if len(name) == 1))
+        return {"value": {"good": good, "lost": lost} if lost else good}
 
     def _loud(self, words):
         """How loud the Raspberry Pi is itself and where its sound comes out, after changing that if somebody wants to. The page for it is not there while an app is on."""

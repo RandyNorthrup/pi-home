@@ -167,20 +167,22 @@ The numbers are from the [documentation of Raspberry Pi](https://www.raspberrypi
 
 Open the address of the Raspberry Pi in a browser, and you are in front of it: the picture, the sound, and the controls for whatever is on. It works in every app and every game. So a Raspberry Pi needs no display at all: give it power, take a phone or a tablet, and begin.
 
+![A game on a phone](docs/screenshots/play.jpg)
+
 1. **Get there.** With a display: choose the green button at the top and scan the code. Without one: `http://raspberrypi.local`, or the address of the Raspberry Pi in your network. Or join its hotspot and open `http://192.168.4.1`. The installer tells the name and the password of the hotspot at the end, so write them down.
 2. **Prove that you may,** once for each phone. The page asks by itself, and tells what helps at the moment:
    - The display shows six letters and digits. So does every phone that is in already.
    - Or somebody holds the home button of a real controller at the Raspberry Pi and presses right as well, for two seconds. That works while an app has the display, too.
    - In the hotspot of the Raspberry Pi no code is needed.
-3. **Play.** The buttons are those of the console or the app that is on, with their own names, and there are no others. Several fingers work at once, and a finger may slide from one button to the next. In the picture, a finger is a finger: tap an app to open it, or a link in the browser. Where a text is wanted, the keyboard of the phone comes up.
+3. **Play.** The buttons are those of the console or the app that is on, with their own names, and there are no others. Several fingers work at once, and a finger may slide from one button to the next. In the picture, a finger is a finger: tap an app to open it, or a link in the browser. Where a text is wanted, touch the field below the picture, and the keyboard of the phone comes up. If a letter gets lost on the way, the page says so, and Enter first asks before it sends off the rest.
 
 **The buttons go by themselves** as soon as somebody has something better: a controller, a keyboard, a mouse, a touch screen or the remote control of the TV at the Raspberry Pi, or a controller, a keyboard or a mouse at the phone or the computer that shows the page. They come back when it is gone. A touch on the picture brings them back before that.
 
-**On its side,** a phone or a tablet shows games as large as it can, with the buttons in the corners. *Home*, the sound and the rest go away after three seconds. Touch the small line at the top to see them. In menus nothing lies on the picture, because there is something to read everywhere.
+**On its side,** a phone or a tablet shows games as large as it can, with the buttons in the corners. *Home*, the sound and the rest go away as soon as you play, so nothing covers the points. Touch the small line at the top to see them. In menus nothing lies on the picture, because there is something to read everywhere.
 
 **With a computer** the keys do what the line below the picture says, and the mouse is a mouse.
 
-- **Sound** plays on the phone from the first touch, because browsers allow none before that. The speaker at the top turns it off. The three points at the top right change how loud the Raspberry Pi is itself, and where it plays its sound.
+- **Sound** plays on the phone from the first touch, because browsers allow none before that. The speaker at the top is only for this phone, and the room does not hear a difference. The three points at the top right change how loud it is in the room, and where the sound comes out there.
 - **Four phones** can be four controllers.
 - **More screens:** every phone, tablet or computer that opens the page shows the same picture, a moment late. For OBS or VLC, the page has an address that needs no code.
 - **To turn it off:** *Settings → Watch from elsewhere*. An eye in the corner of the display tells how many are watching.

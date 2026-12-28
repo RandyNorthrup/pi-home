@@ -8,6 +8,7 @@ of its own, so that several people can play together. All the others are there o
 
 import logging
 import os
+from pathlib import Path
 import struct
 import threading
 import time
@@ -30,13 +31,15 @@ WAYS = {"left": (0x10, -1), "right": (0x10, 1), "up": (0x11, -1), "down": (0x11,
 STICKS = {"left": (0, 1), "right": (3, 4)}              # the axes of each, from -32767 to 32767
 WORDS = {*KEYS, *TRIGGERS, *WAYS}
 _TOUCH, _SLOT, _ACROSS, _DOWN, _FINGER = 0x14A, 0x2F, 0x35, 0x36, 0x39      # what a touch screen tells
-_CREATE, _DESTROY, _SETUP, _AXIS = 0x5501, 0x5502, 0x405C5503, 0x401C5504
+_CREATE, _DESTROY, _SETUP, _AXIS, _WHO = 0x5501, 0x5502, 0x405C5503, 0x401C5504, 0x8040552C
 _EVENTS, _KEY, _MOVE, _ABS, _KIND = 0x40045564, 0x40045565, 0x40045566, 0x40045567, 0x4004556E
 _EVENT = struct.Struct("llHHi")
 BUTTONS, WHEEL = {"left": 0x110, "right": 0x111, "middle": 0x112}, 0x08         # of a mouse
 SHIFTS = {29, 42, 54, 56, 100, 125}     # keys that change what others mean: they go down first
 STROKE = 0.012                          # seconds that a key is down while a text is written, and until the next one. Some programs look only once for each picture, but no letter is lost for them
-READY = 1.0             # seconds until the programs have noticed a new keyboard. What it says before that, nobody hears
+INPUTS, OPEN = Path("/sys/devices/virtual/input"), Path("/proc")
+READY, SETTLED, SLOW = 1.0, 0.5, 5.0    # seconds that a new keyboard says nothing: at least so long, and so long after a program has opened it, and no longer than that. Nobody would hear it
+AGAIN = 2.0                             # seconds until we look again whether somebody still hears it
 LETS_GO = 1.2                           # seconds until everything is let go if the page says nothing: it may be gone
 STAYS = 60.0                            # seconds without a word until the device goes
 
@@ -210,31 +213,71 @@ class Typing(Device):
     def __init__(self, path):
         super().__init__(path, "Phone keyboard", (3, 0, 0, 1))
         self._holds, self._turn = {}, threading.Lock()       # the keys that each phone holds, and when it has said so
+        self._heard = 0.0, 0.0          # (since when we have the keyboard that a program has heard, when that was)
 
     def hold(self, who, keys):
         with self._turn:
             now = time.monotonic()
             self._holds = {one: (held, said) for one, (held, said) in self._holds.items() if now - said < LETS_GO}      # not those of a page that has gone
             self._holds[who] = frozenset(keys) & frozenset(self.keys), now
+            if keys:
+                self._wait()
             return self.tell(frozenset().union(*(held for held, _ in self._holds.values())))
 
     def write(self, strokes):
-        """``strokes``: [keys that go down together], one after the other."""
+        """``strokes``: [keys that go down together], one after the other. Whether all of them have arrived somewhere."""
         with self._turn:
-            if not self.tell(self._state):
-                return False
-            time.sleep(max(0.0, self._since + READY - time.monotonic()))
+            heard = self._wait(surely=True)
             for keys in strokes:
                 if not self.tell(self._state | frozenset(keys)):
                     return False
                 time.sleep(STROKE)
                 self.tell(self._state - frozenset(keys))
                 time.sleep(STROKE)
-        return True
+        return heard
+
+    def _wait(self, *, surely=False):
+        """Until a program hears this keyboard, if it is new. Otherwise the first letters would be lost, and Enter would send off the rest. Whether one does.
+        ``surely``: look again if that has been a while, because the program may have ended."""
+        if not self.tell(self._state):
+            return False
+        since, (known, when) = self._since, self._heard
+        if known == since and not (surely and time.monotonic() > when + AGAIN):
+            return True
+        node, late = self._node(), False
+        while not (heard := node is None or _is_open(node)) and time.monotonic() < since + SLOW:
+            late = True
+            self.tell(self._state)
+            time.sleep(0.1)
+        age = time.monotonic() - since
+        time.sleep(max(0.0, READY - age, SETTLED if node and (late or age < READY + SETTLED) else 0.0))
+        self._heard = since, time.monotonic() if heard else float("-inf")
+        return heard
+
+    def _node(self):
+        """The file in /dev/input, or None if Linux does not say."""
+        name = bytearray(64)
+        try:
+            ioctl(self._device, _WHO, name)
+            return next((INPUTS / name.rstrip(b"\0").decode()).glob("event*")).name
+        except (OSError, TypeError, ValueError, StopIteration):
+            return None
 
     def events(self, before, now):
         """Shift goes down before the letter, and up after it."""
         return [(1, key, 0) for key in sorted(before - now, key=SHIFTS.__contains__)] + [(1, key, 1) for key in sorted(now - before, key=lambda key: key not in SHIFTS)]
+
+
+def _is_open(node):
+    """Whether a program has opened this input device. Those of other people do not tell."""
+    for folder in OPEN.glob("[0-9]*/fd"):
+        try:
+            with os.scandir(folder) as files:
+                if any(os.readlink(file.path) == f"/dev/input/{node}" for file in files):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 class Mouse(Device):

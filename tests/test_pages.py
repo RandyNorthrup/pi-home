@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import statistics
 import subprocess
 
 import pytest
@@ -124,20 +125,62 @@ def test_the_keyboard_is_there_before_the_first_letter():
     assert not [one for one in asked if one["at"] > written + 1.5 and one.get("what") == "hold" and "keys" in one["with"]], "and nobody holds it when the app does something else"
 
 
+def test_enter_never_sends_off_half_a_text():
+    _, said = visit("watch", "lost", app="Browser", controls=NINTENDO | {"typing": True})
+    assert [(name, texts) for name, texts, _, _ in said] == [
+        ("all there", ["a", "\n"]), ("one letter that the keyboard does not have", ["caf\u00e9"]), ("Enter again", ["\n"]),
+        ("the network is gone", ["news of today"]), ("Enter alone", []), ("three dots are one letter for a phone", ["ab\u2026", "\b\b\b"])]
+    lines = {name: line for name, _, _, line in said}
+    assert "has no \u00e9. If" in lines["one letter that the keyboard does not have"] and not lines["Enter again"]
+    assert "Not every letter has arrived" in lines["the network is gone"] and "press Enter again" in lines["Enter alone"]
+
+
+def test_the_keyboard_of_a_computer_is_there_before_the_first_letter_as_well():
+    _, said = visit("watch", "laptop", app="Arcade", controls=NINTENDO)
+    (_, before), (_, letter), (_, held_back, line), (_, again) = said
+    assert before == [""] and letter[:2] == ["", "h"], "it is told that there is a keyboard, and then the letter"
+    assert held_back == [] and "press Enter again" in line and "Enter" in again
+
+
 def test_the_player_stays_as_near_as_the_network_allows():
-    _, said = visit("watch", "distance")
+    _, (*said, (_, seen, dry, stops)) = visit("watch", "distance")
     found = {name: (seen, dry) for name, seen, dry in said}
     assert max(found["quiet"][0]) <= 0.1 and found["quiet"][1] == 0, "seconds behind, every ten seconds"
     assert max(found["busy"][0]) <= 0.2 and found["busy"][1] <= 2
     assert found["one stop"][1] == 1 and max(found["one stop"][0][5:]) <= 0.1, "twenty seconds later, all is as before"
-    assert found["again and again"][1] == 4 and max(found["again and again"][0]) <= 0.25
+    assert found["again and again"][1] == 4 and max(found["again and again"][0]) <= 0.15, "no distance would have been enough"
     assert max(found["slow in the beginning"][0]) <= 0.12, "that says nothing about the network"
+    assert found["every three seconds"][1] <= 2 and max(found["every three seconds"][0]) <= 0.4, "there it stays far enough away"
+    assert max(found["uneven"][0]) <= 0.25 and not found["uneven"][1]
+    assert len(seen) == 1800 and len(stops) > 25 and len(dry) <= len(stops), "half an hour, and no hiccup costs more than itself"
+    for begin in range(0, 1800, 300):
+        assert statistics.median(seen[begin:begin + 300]) <= 0.12, "it does not go away little by little"
+    late = [second for second, behind in enumerate(seen) if behind > 0.2 and not any(at <= second + 1 <= at + long + 6 for at, long in stops)]
+    assert not late, "a few seconds after each hiccup all is as before"
 
 
 def test_words_beside_a_menu_stand_one_below_the_other():
     _, said = visit("watch", "lists", app="Cinema", controls=NINTENDO | {"menu": True})
     kinds = [(lone, [group[1:] for side in sides for group in side if "stack" in group[0]], len(sides)) for lone, sides in said]
     assert kinds == [(False, [], 2), (False, [["x", "b", "a"]], 2), (False, [["b", "a"]], 2), (True, [["start", "b"]], 1)]
+
+
+def test_the_speaker_says_whose_sound_it_is_and_leaves_the_tv_alone():
+    _, (before, touched, off, on, changed) = visit("watch", "speaker", app="Arcade", controls=NINTENDO)
+    assert before[:2] == ["Touch for sound", "Touch for sound"]
+    assert touched == ["iPhone", "The sound of this iPhone is on", "The sound of this iPhone is on."]
+    assert off == ["Phone", "The sound of this phone is off", "The sound of this phone is off. In the room it goes on as before."]
+    assert on == ["Computer", "The sound of this computer is on", "The sound of this computer is on."]
+    assert changed == 0, "nobody in the room hears a difference"
+
+
+def test_nothing_covers_the_points_of_a_game():
+    _, said = visit("watch", "bar", app="Arcade", controls=NINTENDO)
+    seen = dict(said)
+    assert "small line at the top" in seen.pop("the line")
+    assert seen == {
+        "a menu says nothing about it": True, "a game begins": False, "four seconds": False, "six seconds": True, "the line, upright": "", "turned": False, "a second after a press": True,
+        "a touch on the line": False, "it can be read": False, "and goes again": True, "it also goes while somebody plays all the time": True}
 
 
 def test_in_a_film_the_buttons_go_and_a_tap_brings_them_back():

@@ -61,7 +61,7 @@ class Pads:
     def handle(self, event):
         kind = event.type
         if kind == pygame.CONTROLLERBUTTONDOWN:
-            self._press(PADS.get(event.button))
+            self._press(PADS.get(event.button), self._calls())
         elif kind == pygame.CONTROLLERBUTTONUP:
             self._held.pop(PADS.get(event.button), None)
         elif kind == pygame.KEYDOWN:
@@ -69,7 +69,7 @@ class Pads:
             if self.typing and letter and letter.isprintable():
                 self.letters, self.idle = self.letters + letter, 0.0
             else:
-                self._press("erase" if self.typing and event.key == pygame.K_BACKSPACE else KEYS.get(event.key))
+                self._press("erase" if self.typing and event.key == pygame.K_BACKSPACE else KEYS.get(event.key), getattr(event, "mod", 0) & pygame.KMOD_GUI)
         elif kind == pygame.KEYUP:
             self._held.pop(KEYS.get(event.key), None)
             if event.key == pygame.K_BACKSPACE:
@@ -111,9 +111,14 @@ class Pads:
         """Whether the pointer is shown: only while somebody uses a mouse."""
         return self.pointer is not None and self._still < REST
 
-    def _press(self, word):
+    def _calls(self):
+        """Whether somebody holds the home button."""
+        return any(pad.get_button(pygame.CONTROLLER_BUTTON_GUIDE) for pad in self.pads.values())
+
+    def _press(self, word, home=False):
+        """``home``: the home button is down. A direction together with it is for the volume or lets a phone in (see button.py), and the focus stays where it is."""
         self.idle, self._still = 0.0, REST
-        if word:
+        if word and not (home and word in WAYS):
             self.words.append(word)
             if word in WAYS or word == "erase":
                 self._held[word] = -FIRST
@@ -132,6 +137,9 @@ class Pads:
         """Repeat what is held, and let the left stick press directions."""
         self.idle += dt
         self._still += dt
+        if self._calls():
+            self._held.clear()
+            return
         for axis, less, more in (pygame.CONTROLLER_AXIS_LEFTX, "left", "right"), (pygame.CONTROLLER_AXIS_LEFTY, "up", "down"):
             much = max((pad.get_axis(axis) / FULL for pad in self.pads.values()), key=abs, default=0.0)
             for word, push in (less, -much), (more, much):

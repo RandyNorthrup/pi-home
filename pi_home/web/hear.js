@@ -75,8 +75,9 @@ function sayHeard() {
   const waits = loudly && context?.state !== "running", there = Boolean(self.AudioContext || self.webkitAudioContext);
   $("hear").hidden = !there || mode === "buttons";
   $("hear").setAttribute("aria-pressed", String(loudly));
-  $("hear").setAttribute("aria-label", waits ? "Touch for sound" : loudly ? "Sound here is on" : "Sound here is off");
-  $("hear").querySelector("span").textContent = waits ? "Touch for sound" : "";
+  $("hear").setAttribute("aria-label", waits ? "Touch for sound" : `The sound of this ${thisDevice()} is ${loudly ? "on" : "off"}`);
+  $("hear").querySelector("span").textContent = waits ? "Touch for sound" : thisDevice().replace(/^[cpt]/, (letter) => letter.toUpperCase());
+  $("hear").classList.toggle("waits", waits);
 }
 
 /** The sound is on until somebody turns it off here. */
@@ -94,6 +95,7 @@ $("hear").onclick = () => {
   localStorage.setItem("sound", loudly ? "yes" : "no");
   if (loudly) { hear(); context?.resume(); } else deaf();
   sayHeard();
+  hint(loudly ? `The sound of this ${thisDevice()} is on.` : `The sound of this ${thisDevice()} is off. In the room it goes on as before.`, 5000);
 };
 let woken = 0;
 for (const touch of ["pointerup", "touchend", "keydown"]) addEventListener(touch, () => { if (loudly && ear && context.state !== "running") { woken = Date.now(); context.resume().catch(() => {}); } }, { capture: true });

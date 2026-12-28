@@ -30,7 +30,9 @@
 @media (max-width: 560px) { .looking:not([data-app=""]) #what { visibility: hidden; } }        /* the name of the app is in the picture, and there is little room */
 #tools #menu svg { stroke-width: 4; }
 #tools [aria-pressed=true] { color: var(--accent); }
-#tools #hear span:not(:empty) { font-size: 15px; }
+#tools #hear span { font-size: 15px; }
+@media (max-width: 400px) { #tools:has(#full:not([hidden])) #hear:not(.waits) span { display: none; } }        /* there is only room for the icon */
+@media (max-width: 350px) { #tools #hear:not(.waits) span { display: none; } }
 @media (max-width: 370px) { #tools { gap: 0; } #tools button { min-width: 44px; padding: 0 9px; } #tools #home { padding: 0 12px 0 9px; gap: 5px; } #tools b { padding: 0 4px; } }
 #hear .cut, #hear[aria-pressed=true] .cut { display: none; }
 #hear[aria-pressed=false] .cut { display: inline; }
@@ -46,6 +48,7 @@
 #guest span { flex: 1 1 200px; }
 #guest button { width: auto; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--ground); color: var(--accent); font-weight: 700; }
 #strip { display: flex; flex: none; gap: 8px; padding: 8px 12px; }
+.net #strip input::placeholder { color: var(--text); opacity: .8; }
 .net #strip input { flex: 1; min-width: 0; min-height: 48px; margin: 0; user-select: text; -webkit-user-select: text; }
 #strip button { flex: none; width: auto; min-height: 48px; padding: 0 14px; border-radius: 12px; background: var(--key); }
 body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
