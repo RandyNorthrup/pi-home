@@ -54,7 +54,7 @@ AROUND = 30.0           # seconds after its last word for which a phone counts a
 TEXT = 400              # letters at once
 HELD = 12               # keys at once
 PAGES = {
-    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/hear.js": (WEB / "hear.js", "text/javascript; charset=utf-8"), "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
+    "/": (WEB / "watch.html", "text/html; charset=utf-8"), "/watch.js": (WEB / "watch.js", "text/javascript; charset=utf-8"), "/hear.js": (WEB / "hear.js", "text/javascript; charset=utf-8"), "/pad.js": (WEB / "pad.js", "text/javascript; charset=utf-8"), "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/watch.css": (WEB / "watch.css", "text/css; charset=utf-8"),
     "/home.css": (WEB / "home.css", "text/css; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -290,8 +290,6 @@ def pressed(words):
 class Around:
     """What the page needs from the rest of the program. This one stands for a Raspberry Pi where nothing is on."""
 
-    port = 0                    # of the pages of the home screen, and later of the app
-
     def controls(self):
         """The buttons for what is on the display (see controls.py)."""
         return HOME
@@ -415,7 +413,7 @@ class Watch:
         if again or not data.get("shown"):
             self.door.show()
         left = self.asking.ask(key, again=again)
-        return self.door.admit(key) if left == "yes" else {"left": left, "alone": self.asking.waiting < 2}
+        return self.door.admit(key) if left == "yes" else {"left": left, "alone": self.asking.waiting < 2, "others": self.others}
 
     def _ticket(self, key):
         now, ticket = time.monotonic(), secrets.token_urlsafe(18)

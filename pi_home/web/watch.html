@@ -7,90 +7,92 @@
   <meta name="theme-color" content="#29292c" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>The display</title>
+  <meta name="format-detection" content="telephone=no">
+  <title>Pi Home</title>
   <link rel="stylesheet" href="/home.css">
   <link rel="stylesheet" href="/watch.css">
 </head>
 <body class="net watch">
-  <header><h1>The display</h1><p>What the Raspberry Pi shows at the moment</p></header>
   <main>
-    <details class="weak" id="weak" hidden><summary>The Raspberry Pi gets too little power</summary><div></div></details>
     <section id="enter" hidden>
+      <h1>Let this device in</h1>
       <form id="code-form">
-        <p class="hint">Six letters and digits on the display of the Raspberry Pi prove that you may see it.</p>
-        <p id="busy" hidden></p>
-        <button type="button" class="go" id="show-code">Show the code there</button>
-        <label id="code-label" hidden>Code on the display
+        <p class="hint" id="how"></p>
+        <label id="code-label">Code
           <input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
         </label>
-        <label class="check"><input type="checkbox" id="again" checked> Remember this phone or computer</label>
-        <button class="go" id="code-go" hidden>Go on</button>
+        <label class="check"><input type="checkbox" id="again" checked> Remember this device</label>
+        <button class="go" id="code-go">Go on</button>
+        <button type="button" class="go" id="show-code" hidden>Ask again</button>
         <p class="error" role="alert"></p>
       </form>
-      <details>
-        <summary>There is no display</summary>
-        <p>Then this phone needs no code in the Wi-Fi of the Raspberry Pi. In another network, the first one that opens this page in the 15 minutes after the power came needs none either. Choose <b>Show the code there</b>.</p>
-        <p>Or let in this one from a phone that is in already, or read the code over SSH:</p>
-        <pre>cat /run/pi-home/code</pre>
-      </details>
+      <div id="ways"></div>
     </section>
 
     <section id="look" hidden>
-      <div id="stage">
-        <video id="screen" muted playsinline autoplay disablepictureinpicture></video>
-        <p id="say" role="status"></p>
-        <div id="pad" hidden>
-          <div class="side left">
-            <div class="top"><button type="button" data-key="lt" aria-label="Left trigger">LT</button><button type="button" data-key="lb" aria-label="Left button">LB</button></div>
-            <div class="cross" aria-label="Directions"><i data-way="up"></i><i data-way="left"></i><i data-way="right"></i><i data-way="down"></i></div>
-            <div class="stick" data-stick="left" aria-label="Left stick"><b></b></div>
-          </div>
-          <div class="middle"><button type="button" data-key="select" aria-label="Select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11v11H4zM9 15v5h11V9h-5"/></svg></button><button type="button" data-key="home" aria-label="Home, hold it to leave an app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6.5 10v10h11V10"/></svg></button><button type="button" data-key="start" aria-label="Start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
-          <div class="side right">
-            <div class="top"><button type="button" data-key="rb" aria-label="Right button">RB</button><button type="button" data-key="rt" aria-label="Right trigger">RT</button></div>
-            <div class="four"><button type="button" data-key="y">Y</button><button type="button" data-key="x">X</button><button type="button" data-key="b">B</button><button type="button" data-key="a">A</button></div>
-            <div class="stick" data-stick="right" aria-label="Right stick"><b></b></div>
-          </div>
-        </div>
-        <button type="button" id="veil" aria-label="Show or hide the buttons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
-        <div class="tools">
-          <div id="modes" role="group" aria-label="What this page shows">
-            <button type="button" data-mode="both">Both</button><button type="button" data-mode="picture">Picture</button><button type="button" data-mode="buttons">Buttons</button>
-          </div>
-          <button type="button" class="plain" id="hear" aria-pressed="false">Sound here</button>
-          <button type="button" class="plain" id="swap">Use a stick</button>
-          <button type="button" class="plain" id="full">Full screen</button>
-        </div>
+      <div id="tools">
+        <button type="button" id="home" hidden aria-label="Home, leave the app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6.5 10v10h11V10"/></svg><span>Home</span></button>
+        <b id="what"></b>
+        <button type="button" id="glass" aria-label="Show or hide the buttons" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 4.9 5.8l-.5 3a2.6 2.6 0 0 1-4.6 1.2L15 15H9l-1.8 2a2.6 2.6 0 0 1-4.6-1.2l-.5-3A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg></button>
+        <button type="button" id="hear" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="waves" d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/><path class="cut" d="m15.5 9.5 5 5M20.5 9.5l-5 5"/></svg><span></span></button>
+        <button type="button" id="full" aria-label="Full screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button type="button" id="menu" aria-label="More"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
       </div>
-      <label id="loud" class="loud" hidden>How loud the Raspberry Pi is <output></output><input type="range" min="0" max="100" step="5"></label>
-      <p id="keys">With a keyboard: arrows, Enter for A, Escape for B, X, Y, and H for the home button. Hold it to leave an app.</p>
-      <p id="spare" hidden>A controller is connected, so the buttons are not needed here. Choose <b>Both</b> to see them anyway.</p>
-      <p id="drag" hidden>For the right stick, put a finger on the picture and drag it.</p>
-      <details>
-        <summary>For OBS, VLC and other programs</summary>
-        <p>This address shows the video without a code. Give it only to people who may see everything on the display.</p>
-        <button type="button" class="plain" id="link">Show the address</button>
-        <pre id="address" hidden></pre>
-      </details>
-      <details>
-        <summary>Let another phone or computer in</summary>
-        <p>It opens this page as well and needs a code. The display shows it too.</p>
-        <button type="button" class="plain" id="invite">Make a code</button>
-        <pre id="invited" hidden></pre>
-      </details>
-      <button type="button" class="plain" id="forget" hidden>Forget this phone or computer</button>
+      <div id="stage"><video id="screen" muted playsinline autoplay disablepictureinpicture></video><p id="say" role="status"></p></div>
+      <div id="notes">
+        <p id="line" role="status" hidden></p>
+        <p id="guest" hidden><span></span> <button type="button" id="guest-out" hidden>Put it out</button><button type="button" id="guest-ok">OK</button></p>
+      </div>
+      <form id="strip" hidden><input type="text" id="type" aria-label="Type here" placeholder="Touch here to type" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" id="strip-off" aria-label="Close the keyboard">Close</button></form>
+      <div id="pad" hidden></div>
     </section>
 
     <section id="off" hidden>
+      <h1 id="title">Pi Home</h1>
       <p class="hint" id="why"></p>
       <button type="button" class="go" id="retry">Try again</button>
+      <button type="button" class="plain" id="only" hidden>Use this device as a controller</button>
     </section>
   </main>
-  <footer><a id="apps" href="/">All apps</a></footer>
+
+  <dialog id="leave"><h2></h2><p>Whatever is not saved is lost.</p><button type="button" class="go" id="leave-yes">Leave</button><button type="button" class="plain" id="leave-no">Stay</button></dialog>
+
+  <dialog id="sheet">
+    <button type="button" id="sheet-off" class="plain">Close</button>
+    <details class="weak" id="weak" hidden><summary>The Raspberry Pi gets too little power</summary><div></div></details>
+    <h2>This page shows</h2>
+    <div id="modes" class="parts" role="group" aria-label="This page shows">
+      <button type="button" data-mode="both">Picture and buttons</button><button type="button" data-mode="picture">Only the picture</button><button type="button" data-mode="buttons">Only the buttons</button>
+    </div>
+    <div id="kinds"><h2>Directions</h2>
+      <div class="parts" role="group" aria-label="Directions"><button type="button" data-stick="no">Cross</button><button type="button" data-stick="yes">Stick</button></div>
+    </div>
+    <label class="check"><input type="checkbox" id="all"> Show every button of a controller</label>
+    <button type="button" class="plain" id="letters">Type with the keyboard of this device</button>
+    <label id="loud" class="loud" hidden>How loud the Raspberry Pi is <output></output><input type="range" min="0" max="100" step="5"></label>
+    <a class="plain" id="own" hidden></a>
+    <a class="plain" id="apps" href="/">All apps, files, Wi-Fi and more</a>
+    <p id="stand" hidden>Without the bars of the browser: choose <b>Share</b> in Safari, then <b>Add to Home Screen</b>, and open it from there.</p>
+    <details>
+      <summary>Let another phone or computer in</summary>
+      <p>It opens the same address and needs a code. The display shows it too.</p>
+      <button type="button" class="plain" id="invite">Make a code</button>
+      <pre id="invited" hidden></pre>
+    </details>
+    <details>
+      <summary>For OBS, VLC and other programs</summary>
+      <p>This address shows the video without a code. Give it only to people who may see everything on the display.</p>
+      <button type="button" class="plain" id="link">Show the address</button>
+      <pre id="address" hidden></pre>
+    </details>
+    <button type="button" class="plain" id="forget" hidden>Forget this device</button>
+  </dialog>
+
   <script src="/nacl.js"></script>
   <script src="/door.js"></script>
   <script src="/weak.js"></script>
   <script src="/hear.js"></script>
+  <script src="/pad.js"></script>
   <script src="/watch.js"></script>
 </body>
 </html>

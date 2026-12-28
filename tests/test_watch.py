@@ -31,6 +31,9 @@ class Hands:
         self.last = who
         return True
 
+    def player(self, who):
+        return 1
+
     def touch(self, who, fingers):
         self.held.append(fingers)
         return True
@@ -190,8 +193,8 @@ def test_programs_have_an_address_of_their_own(watch):
 
 def test_the_page_presses_buttons(watch):
     phone = Phone(watch).enter()
-    assert phone.do("hold", down=["a", "left"]) is True and phone.do("hold", down=[]) is True
-    assert phone.do("hold", down=[], sticks={"left": [0.5, -1]}) is True
+    assert phone.do("hold", down=["a", "left"]) == 1 and phone.do("hold", down=[]) == 1
+    assert phone.do("hold", down=[], sticks={"left": [0.5, -1]}) == 1
     assert watch.hands.held == [(["a", "left"], {}), ([], {}), ([], {"left": [0.5, -1]})] and watch.hands.last == phone.key, "every phone is a player of its own"
     assert all("error" in phone.do("hold", down=down) for down in ("a", [1])) and "error" in phone.do("nonsense")
     assert all("error" in phone.do("hold", down=[], sticks=sticks) for sticks in ([], {"nose": [0, 0]}, {"left": [0]}, {"left": [2, 0]}, {"left": ["1", 0]}, {"left": [True, 0]}))

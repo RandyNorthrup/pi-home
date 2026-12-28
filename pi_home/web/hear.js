@@ -5,7 +5,7 @@
 
 const TIMES = 48000, SOON = 0.1, PILE = 0.3;       // samples a second, and in seconds: the least that waits its turn, and what is too much on top of that
 let context = null;                                // what plays. There is only one, because each new one would need another touch
-let ear = null, wanted = false;                    // ear: { cancel, next }, while this page listens
+let ear = null, loudly = false;                    // ear: { cancel, next }, while this page listens
 
 /** The picture comes a little late, so the sound waits as long. */
 function behind() {
@@ -70,29 +70,33 @@ function deaf() {
   sayHeard();
 }
 
-/** Browsers only play something after somebody has touched the page. */
+/** Browsers only play something after somebody has touched the page. Until then, the button says so. */
 function sayHeard() {
-  $("hear").setAttribute("aria-pressed", String(wanted));
-  $("hear").textContent = wanted && context?.state !== "running" ? "Touch for sound" : "Sound here";
+  const waits = loudly && context?.state !== "running", there = Boolean(self.AudioContext || self.webkitAudioContext);
+  $("hear").hidden = !there || mode === "buttons";
+  $("hear").setAttribute("aria-pressed", String(loudly));
+  $("hear").setAttribute("aria-label", waits ? "Touch for sound" : loudly ? "Sound here is on" : "Sound here is off");
+  $("hear").querySelector("span").textContent = waits ? "Touch for sound" : "";
 }
 
-/** ``display``: whether the Raspberry Pi has one. Without it, this is most likely the only place where somebody can hear anything. */
-function startHearing(display) {
-  wanted = (localStorage.getItem("sound") || (display ? "no" : "yes")) === "yes";
-  if (wanted) hear();
+/** The sound is on until somebody turns it off here. */
+function startHearing() {
+  loudly = localStorage.getItem("sound") !== "no" && mode !== "buttons";
+  if (loudly) hear();
   sayHeard();
   showLoud(askAgain("loud"));
 }
 
 $("hear").onclick = () => {
-  const silent = wanted && context?.state !== "running";
+  const silent = loudly && Date.now() - woken > 700 && context?.state !== "running";
   $("hear").blur();
-  if (!silent) wanted = !wanted;
-  localStorage.setItem("sound", wanted ? "yes" : "no");
-  if (wanted) { hear(); context?.resume(); } else deaf();
+  if (!silent && Date.now() - woken > 700) loudly = !loudly;      // the touch that has just begun the sound does not end it
+  localStorage.setItem("sound", loudly ? "yes" : "no");
+  if (loudly) { hear(); context?.resume(); } else deaf();
   sayHeard();
 };
-for (const touch of ["pointerup", "touchend", "keydown"]) addEventListener(touch, () => { if (wanted && ear && context.state !== "running") context.resume().catch(() => {}); }, { capture: true });
+let woken = 0;
+for (const touch of ["pointerup", "touchend", "keydown"]) addEventListener(touch, () => { if (loudly && ear && context.state !== "running") { woken = Date.now(); context.resume().catch(() => {}); } }, { capture: true });
 
 /* ---------- how loud the Raspberry Pi is itself ---------- */
 const slider = $("loud").querySelector("input");
