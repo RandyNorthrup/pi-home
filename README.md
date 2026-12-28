@@ -56,7 +56,7 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
-**The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, YouTube then shows its first row after 8 seconds instead of 19, and after 16 if you press at once. Cinema is there after 6 seconds instead of 12. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
+**The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, two large apps were there after 8 seconds instead of 19 and after 6 instead of 12. If you press at once, the first of them takes 16. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
 
 **Screen saver:** after three minutes without a touch the picture turns black, and light wanders through it: northern lights, a ribbon of fine threads, drops of color that melt into each other. The scenes take turns. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in.
 
@@ -215,7 +215,7 @@ If a new version of Pi Home needs a change in the system, it runs its installer 
 
 *Settings → Storage* shows what takes the room on the card, the largest first: every app, every folder with your files, and the system. The first time it counts for a while. After that it only looks at what has changed.
 
-- **An app** has three parts: the app itself, what it remembers, and its cache, which comes back by itself. *Clear the cache* only takes the last one. An app may have something that it needs hours to make again, such as *Pictures of games* in Arcade. That has a line of its own, a question tells what you lose before it goes, and *Clean up* never takes it.
+- **An app** has three parts: the app itself, what it remembers, and its cache, which comes back by itself. *Clear the cache* only takes the last one. An app may have something that it needs hours to make again, such as the pictures of a large collection. That has a line of its own, a question tells what you lose before it goes, and *Clean up* never takes it.
 - **A folder** shows its files, the largest first. Mark what should go, and choose *Delete*. It cannot be undone, so a question names what goes. With a controller, right leads from the files to the buttons below, and left leads back.
 - **Clean up** says what it frees before it begins: packages that are installed already, leftovers of interrupted downloads, programs that no app needs any more, old logs, and caches. Your files, what apps remember, Wi-Fis and paired devices always stay.
 
