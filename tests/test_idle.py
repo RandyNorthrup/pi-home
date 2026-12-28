@@ -1,8 +1,10 @@
 """What apps do while nobody is here, with real processes. Only the clock and the sensors are made up."""
 
 import json
+import os
 from pathlib import Path
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -25,8 +27,20 @@ class World:
         monkeypatch.setattr(idle, "memory", lambda: self.memory)
         monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path / "room"))
         (tmp_path / "room").mkdir()
-        self.room, self.settings = tmp_path / "room", Settings()
-        self.idle = idle.Idle(self.settings, self.supply, clock=lambda: self.now)
+        self.room, self.settings, self.night = tmp_path / "room", Settings(), time.mktime((2026, 12, 28, 2, 0, 0, 0, 0, -1)) - 1000
+        self.begin()
+
+    def begin(self):
+        """Pi Home starts."""
+        self.ends = []
+        self.idle = idle.Idle(self.settings, self.supply, after=lambda: self.ends.append(self.idle.works), clock=lambda: self.now, date=lambda: self.night + self.now)
+
+    def written(self):
+        """What the card knows, as soon as all of it is there."""
+        for thread in threading.enumerate():
+            if thread.name == "work":
+                thread.join()
+        return Settings()
 
     def look(self, calm=700.0, **more):
         """One look, long enough after the last one."""
@@ -40,6 +54,7 @@ def world(tmp_path, monkeypatch):
     world = World(tmp_path, monkeypatch)
     yield world
     world.idle.end()
+    world.written()
 
 
 def work(install, name="Test", code=SLOW, **facts):
@@ -64,7 +79,7 @@ def test_an_app_works_when_nobody_is_here_and_a_press_ends_it_at_once(world, ins
     assert world.look(calm=5000) and world.idle.child is child, "it is not started twice"
     began = time.monotonic()
     world.idle.look(apps.find(), 0.0)       # in the very same frame
-    assert world.idle.child is None and child.poll() is not None and time.monotonic() - began < 2
+    assert world.idle.child is None and child.poll() is not None and time.monotonic() - began < 2 and world.ends == [False]
     assert not list(world.room.iterdir()), "nothing stays in the memory"
     assert not world.look(calm=30) and world.look(calm=600), "the next time it goes on"
 
@@ -90,7 +105,7 @@ def test_it_does_not_begin_while_pi_home_is_busy_or_nobody_wants_it(world, insta
     assert world.look()
 
 
-@pytest.mark.parametrize("end", ["heat", "supply", "busy", "off"])
+@pytest.mark.parametrize("end", ["heat", "busy", "off"])
 def test_what_ends_it(world, install, end):
     work(install)
     world.heat = 59.0
@@ -99,10 +114,179 @@ def test_what_ends_it(world, install, end):
     assert world.look(), "it may become warm"
     if end == "heat":
         world.heat = 70.0
-    world.supply.low = end == "supply"
     if end == "off":
         world.settings.change(idle="off")
     assert not world.look(busy=end == "busy") and child.poll() is not None
+
+
+def test_a_charger_that_is_too_weak_gives_it_up_quietly(world, install):
+    work(install)
+    began, tries = world.now, []
+    while world.now < began + 5 * 86400:
+        if world.look():
+            tries.append(round((world.now - began) / 3600, 1))
+            world.supply.low = True
+            world.idle.look(apps.find(), 700.0)     # in the very next frame
+            assert not world.idle.works
+            world.supply.low = False
+            assert "The power supply is too weak for more. The next try is at " in world.idle.state()
+        world.now += 300
+    assert [round(hours) for hours in tries] == [0, 1, 3, 7, 15, 31, 55, 79, 103], "four times in a night, and at last once a day"
+
+
+def test_after_half_an_hour_without_trouble_the_power_is_good_enough(world, install):
+    work(install)
+    for _ in range(2):
+        assert world.look()
+        world.now += 1900
+        assert world.look()
+        world.supply.low = True
+        assert not world.look()
+        world.supply.low = False
+        world.now += 3500
+        assert not world.look()
+        world.now += 200
+    assert world.look(), "one hour again, not two"
+
+
+def test_a_raspberry_pi_that_goes_off_in_the_middle_does_not_do_so_again_and_again(world, install):
+    work(install)
+    assert world.look() and world.written().worked["on"]
+    world.idle.child.kill()
+    world.idle.child.wait()
+    world.settings = world.written()       # the power is back
+    world.begin()
+    assert not world.written().worked["on"]
+    world.now += 3500
+    assert not world.look()
+    world.now += 200
+    assert world.look()
+    world.idle.end()
+    world.settings = world.written()
+    world.begin()
+    assert world.look(), "this time somebody has pressed something, which is no trouble"
+
+
+def test_nothing_begins_while_somebody_else_holds_the_lock(world, install, monkeypatch):
+    work(install)
+    file, held = Path.home() / idle.LOCK, [True]
+
+    def flock(lock, how):
+        assert Path(lock.name) == file and how == 6
+        if held:
+            raise BlockingIOError
+    monkeypatch.setattr(idle, "fcntl", SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=flock))
+    assert not world.look() and world.idle._lock is None
+    held.clear()
+    assert world.look()
+    lock = world.idle._lock
+    assert not lock.closed and not world.look(calm=0) and lock.closed
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="locks of Linux")
+def test_the_lock_is_a_real_one(world, install):
+    import fcntl
+    work(install)
+    file = Path.home() / idle.LOCK
+    file.parent.mkdir(parents=True)
+    with file.open("a") as mine:
+        fcntl.flock(mine, fcntl.LOCK_EX)
+        assert not world.look()
+    with file.open("a") as mine:
+        assert world.look()
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        world.idle.end()
+        fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_heat_ends_it_and_it_waits_for_ten_minutes(world, install):
+    work(install)
+    assert world.look()
+    world.heat = 71.0
+    assert not world.look()
+    world.heat = 50.0
+    assert not world.look()
+    world.now += 600
+    assert world.look()
+
+
+def test_a_wrong_clock_does_not_stop_it_for_ever(world, install):
+    work(install)
+    world.settings.worked = {"until": world.night + 9e8, "weak": 2, "app": 7, "on": "yes"}
+    world.begin()
+    assert world.look()
+
+
+def test_the_settings_say_what_it_does_and_has_done(world, install):
+    code = """import time
+print("made 1 cover", flush=True); print("made 34 covers\\n", flush=True); print("made 3", end="", flush=True); open("on", "w").write("x"); time.sleep(60)"""
+    folder = work(install, name="Gallery", code=code)
+    assert world.idle.state() == "Nothing has been done yet."
+    assert world.look()
+    assert world.idle.state() == "Gallery is working right now."
+    wait_for(lambda: (folder / "on").exists() and (folder / "on").read_text())
+    assert world.look() and world.idle.state() == "Gallery is working right now. It has made 34 covers."
+    assert not world.look(calm=0)
+    assert world.idle.state() == "Last night, Gallery made 34 covers."
+    world.settings = world.written()
+    world.begin()
+    assert world.idle.state() == "Last night, Gallery made 34 covers.", "also after the power was off"
+    world.now += 86400 * 3
+    assert world.idle.state() == "On Monday, Gallery made 34 covers."
+
+
+def test_somebody_who_ends_it_before_it_says_anything_still_reads_what_it_did_before(world, install):
+    work(install)
+    world.settings.worked = {"app": "Test", "said": "made 2 covers", "at": world.night}
+    world.begin()
+    assert world.look() and not world.look(calm=0) and world.idle.state().endswith("Test made 2 covers.")
+
+
+@pytest.mark.parametrize("then, now, words", [
+    ((27, 23), (28, 8), "Last night"), ((28, 3), (28, 8), "Last night"), ((28, 14), (28, 20), "Today"), ((27, 14), (28, 8), "Yesterday"), ((25, 23), (28, 8), "On Friday"), ((1, 3), (28, 8), "On December 1"),
+])
+def test_when_it_was_is_said_in_words(then, now, words):
+    assert idle.day(*(time.mktime((2026, 12, *at, 0, 0, 0, 0, -1)) for at in (then, now))) == words
+
+
+def test_programs_that_ask_are_told_that_there_is_no_sound_and_no_display(world, install, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("PULSE_SERVER", "somewhere")
+    folder = work(install, code="import json, os; open('new', 'w').write(json.dumps(dict(os.environ))); os.rename('new', 'on')")
+    file = folder / "pi-home.json"
+    facts = json.loads(file.read_text())
+    file.write_text(json.dumps({**facts, "environment": {"SDL_AUDIODRIVER": "alsa"}}))
+    assert world.look()
+    wait_for((folder / "on").exists)
+    seen = json.loads((folder / "on").read_text())
+    assert seen["SDL_AUDIODRIVER"] == seen["SDL_VIDEODRIVER"] == "dummy" and not {"DISPLAY", "PULSE_SERVER"} & set(seen)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="views of the system")
+def test_it_has_no_sound_no_display_and_no_controller_even_if_it_tries(world, install):
+    code = """import json, os, stat
+def there(folder):
+    return os.listdir(folder) if os.path.isdir(folder) else []
+real = [f"/dev/{name}" for name in os.listdir("/dev") if name.startswith(("cec", "fb", "video", "media", "vchiq", "uinput")) and stat.S_ISCHR(os.stat(f"/dev/{name}").st_mode) and os.stat(f"/dev/{name}").st_rdev != os.stat("/dev/null").st_rdev]
+open("new", "w").write(json.dumps([real, [there(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input", f"/run/user/{os.getuid()}")], os.getuid(), os.path.exists(os.environ["TMPDIR"])]))
+os.rename("new", "on")"""
+    before = [os.listdir(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input") if os.path.isdir(folder)]
+    folder = work(install, code=code)
+    assert world.look()
+    wait_for((folder / "on").exists)
+    assert json.loads((folder / "on").read_text()) == [[], [[], [], [], []], os.getuid(), True]
+    assert (folder / "on").stat().st_uid == os.getuid()
+    assert before == [os.listdir(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input") if os.path.isdir(folder)], "everybody else still has them"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="views of the system")
+def test_where_it_could_be_heard_it_does_not_run_at_all(world, install, monkeypatch, tmp_path):
+    folder = work(install, code="open('on', 'w').close()")
+    monkeypatch.setattr(idle, "HIDE", f"exit {idle.HIDING}")
+    assert world.look()
+    world.idle.child.wait(20)
+    assert not world.look() and not (folder / "on").exists() and not world.look(), "and not again before tomorrow"
 
 
 def test_when_its_work_is_done_it_rests_for_a_day_and_the_next_app_has_its_turn(world, install):

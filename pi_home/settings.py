@@ -24,6 +24,7 @@ class Settings:
         self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
         self.sound = ""         # the output for sound that somebody has chosen (see sound.py)
+        self.worked = {}        # what apps have done while nobody was here (see idle.py)
         self.met = []           # headphones and speakers with Bluetooth that have played here before
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -32,6 +33,7 @@ class Settings:
                     setattr(self, name, data[name])
             self.running, self.sound = str(data.get("running", "")), str(data.get("sound", ""))
             self.met = [str(node) for node in data.get("met", ())]
+            self.worked = dict(data.get("worked", {}))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError) as error:
@@ -44,7 +46,7 @@ class Settings:
             fresh = self.path.with_suffix(".new")
             try:
                 with fresh.open("w", encoding="utf-8") as file:
-                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running, "sound": self.sound, "met": self.met}, file)
+                    json.dump({**{name: getattr(self, name) for name in OPTIONS}, "running": self.running, "sound": self.sound, "met": self.met, "worked": self.worked}, file)
                     file.flush()
                     os.fsync(file.fileno())
                 fresh.replace(self.path)

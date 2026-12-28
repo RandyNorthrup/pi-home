@@ -124,11 +124,12 @@ class Home:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, idle=self.idle, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
             now = self.store.now
+            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming()), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
             if now.changes != changes and screen.leaving is None:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
@@ -149,7 +150,6 @@ class Home:
                 screen.result = "renew", None
             if self.over.is_set():
                 screen.result = "end", None
-            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming()), self.files.place)
 
         self.stage = screen, page
         result = "end", None
