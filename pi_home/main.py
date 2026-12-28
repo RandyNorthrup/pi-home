@@ -19,6 +19,7 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 import pygame
 
 from . import apps as shelf, console, letters, network, presence, remote, system
+from .ahead import Ahead
 from .bluetooth import Bluetooth
 from .button import HomeButton
 from .controls import HOME, TYPING, Said
@@ -90,13 +91,16 @@ class Home:
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
         self.app, self.said = None, Said()      # the app that is on, and what it says about its buttons
+        self.early = None       # (app, line, when it began) of an app that loads already while its tile still grows
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.pictures = {}      # of the apps, see Screen. They stay in memory while an app is on, about 0.6 MB each
         self.sound = Sound(settings)
         self.sound.start()
         self.supply, self.weak, self.told = Supply(), None, False      # weak: (app, seconds without enough power, seconds) of the last app, until somebody has seen it
         self.supply.start()
-        self.idle = Idle(settings, self.supply)     # what apps do while nobody is here
+        self.ahead = Ahead(low=lambda: self.supply.low)
+        self.ahead.start()
+        self.idle = Idle(settings, self.supply, after=self.ahead.forget)     # what apps do while nobody is here
         self.button = HomeButton(volume=self.sound.press, agree=lambda: self.watch.asking.agree())
         self.net, self.door, self.watch = network.Plain(), None, None
         if network.REDIRECT.exists():  # network.sh has been here
@@ -144,6 +148,7 @@ class Home:
         while not self.over.is_set():
             chosen, message = self.show(shelf.find(), focus, message), ""
             if chosen is None:
+                self._give_up()
                 continue
             what, how = chosen
             if what == "renew":
@@ -163,6 +168,7 @@ class Home:
         """Returns what somebody has chosen, or None when the system wants to end."""
         self.wanted = None
         self.files.prepare(apps)
+        self.ahead.know(apps)
         if self.storage.ident is None:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
@@ -172,7 +178,10 @@ class Home:
         def ask():
             nonlocal changes
             now = self.store.now
-            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming()), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
+            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming() or self.ahead.reading), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
+            if screen.leaving is not None and self.early is None:
+                self.early = self._begin(screen.leaving[0], early=True)
+            self.ahead.choose(screen.tile, busy=bool(now.waiting) or self.files.coming() or self.idle.works)
             if now.changes != changes and screen.leaving is None:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
@@ -217,24 +226,43 @@ class Home:
     # -- an app -----------------------------------------------------------------------------
     def play(self, app):
         """Run it until it ends or somebody wants to go home. Returns what went wrong, or nothing."""
-        if not self.store.play(app.id):
-            return f"{app.name} is just being changed. Please wait a moment."
+        going, self.early = self.early, None
+        if going is None:
+            if not self.store.play(app.id):
+                return f"{app.name} is just being changed. Please wait a moment."
+            going = self._begin(app)
         try:
-            log.info("starting %s", app.name)
-            self.settings.change(running=app.id)
-            self.button.pressed.clear()
-            self.said.forget()
-            self.app = app
-            self.files.playing = self.watch.playing = app.name
-            self.storage.play(app.id)
-            return self._play(app)
+            return self._play(app, going)
         finally:
-            self.app = None
-            self.files.playing = self.watch.playing = ""
-            self.storage.rest()
-            self.store.rest()
+            self._rest()
 
-    def _play(self, app):
+    def _rest(self):
+        self.app = None
+        self.files.playing = self.watch.playing = ""
+        self.ahead.rest()
+        self.storage.rest()
+        self.store.rest()
+
+    def _give_up(self):
+        """The system ends everything while an app loads."""
+        if self.early is not None:
+            (_, line, _), self.early = self.early, None
+            if line is not None:
+                line.close()
+            if self.child is not None:
+                self.end(self.child)
+                self.child = None
+            self._rest()
+
+    def _begin(self, app, *, early=False):
+        """Start the program of an app. Returns (app, the line on which it asks for the display, when it began).
+
+        ``early``: as soon as somebody has chosen it. While its tile grows, it loads already. That is only for
+        apps that ask for the display. All others take it as soon as they can, so None is returned for them.
+        """
+        asks = app.handover and os.name == "posix"
+        if early and (not asks or not self.store.play(app.id)):
+            return None
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
         environment, line, theirs = {**letters.environment(), **os.environ, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(self.files.place)}, None, None
         if self.said.path is not None:
@@ -245,21 +273,37 @@ class Home:
             environment["PI_HOME_FILES_PAGE"] = self.desk.ending()
         if isinstance(self.net, Keeper):
             environment["PI_HOME_NETWORK"] = str(self.net.file)
-        if app.handover and os.name == "posix":
+        if asks:
             line, theirs = socket.socketpair()
             environment["PI_HOME_DISPLAY"] = str(theirs.fileno())
             group["pass_fds"] = (theirs.fileno(),)
-        began, ended = time.monotonic(), False
+        log.info("starting %s", app.name)
+        self.button.pressed.clear()
+        self.said.forget()
+        self.app = app
+        began, self.child = time.monotonic(), None
         try:
             self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
+            self.ahead.play(app, self.child.pid)
         except (OSError, ValueError) as error:
             log.error("cannot start %s: %s", app.name, error)
-            self.leave()
-            self.settings.change(running="")
-            return f"{app.name} cannot be started."
         finally:
             if theirs is not None:
                 theirs.close()
+        self.files.playing = self.watch.playing = app.name
+        self.storage.play(app.id)
+        return app, line, began
+
+    def _play(self, app, going):
+        _, line, began = going
+        ended = False
+        if self.child is None:
+            if line is not None:
+                line.close()
+            self.leave()
+            return f"{app.name} cannot be started."
+        note = threading.Thread(target=self.settings.change, kwargs={"running": app.id}, name="note")       # the card may take its time, and the picture must not stand still
+        note.start()
         if line is not None:
             with line:
                 self.hand_over(line)
@@ -275,6 +319,7 @@ class Home:
             if sign is not None:
                 sign.close()
         code, seconds = self.child.returncode, time.monotonic() - began
+        note.join()
         self.child = None
         log.info("%s has ended after %.0f s with %s", app.name, seconds, code)
         short = self.supply.suffered(began)

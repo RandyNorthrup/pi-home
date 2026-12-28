@@ -209,10 +209,10 @@ def test_an_app_that_has_suffered_is_told_once(alarm, monkeypatch, tmp_path):
     monkeypatch.setattr("pi_home.main.Supply", lambda: SimpleNamespace(start=lambda: None, suffered=lambda since: 30.0))
     home = Home(Settings(tmp_path / "s.json"), port=0, hidden=True)
     app = SimpleNamespace(id="x", name="Racing", command=["python", "-c", "pass"], environment={}, folder=tmp_path, handover=False)
-    home._play(app)
+    assert not home.play(app)
     assert home.weak[:2] == ("Racing", 30.0)
     home.weak, home.told = None, True
-    home._play(app)
+    assert not home.play(app)
     assert home.weak is None
 
 

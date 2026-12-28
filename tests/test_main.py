@@ -67,9 +67,8 @@ def test_the_home_button_ends_an_app(home, install):
     test = app(install, "import time; open('on', 'w').close(); time.sleep(60)")
 
     def press():
-        while not (test.folder / "on").exists():
+        while not (test.folder / "on").exists() or Settings().running != "test":        # after a power cut it goes on with this
             time.sleep(0.02)
-        assert Settings().running == "test", "after a power cut it would go on with this"
         home.button.pressed.set()
 
     threading.Thread(target=press).start()
@@ -107,6 +106,107 @@ def test_the_picture_of_an_app_stays_until_the_app_is_ready(home, install):
     home.stage = Screen(), Screen()
     assert home.play(test) == "" and home.stage is None
     assert (test.folder / "answer").read_bytes() == b"." and len(seen) > 5 and seen[-2:] == ["close", "close"] and set(seen[:-2]) == {"wait"}
+
+
+class Growing:
+    """The home screen while the tile of an app grows. It is not there for as long as the real one, but for ``frames`` pictures."""
+
+    pads = SimpleNamespace(idle=0.0)
+
+    def __init__(self, app, frames=3):
+        self.apps, self.leaving, self.panel, self.shop, self.tile, self.result, self.frames, self.pen, self.waited = [app], [app, 0.0], None, None, None, None, frames, self, 0
+
+    def frame(self, dt):
+        self.frames -= 1
+        if self.frames <= 0:
+            self.result = "start", self.leaving[0]
+
+    def wait(self, _dt):
+        self.waited += 1
+
+    def finish(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.fixture()
+def grows(home, monkeypatch):
+    """``grows(app, frames)``: this app is chosen. Returns the screen."""
+    def choose(app, frames=3):
+        screen = Growing(app, frames)
+        monkeypatch.setattr(main, "Screen", lambda *_, **__: screen)
+        monkeypatch.setattr(main, "Page", lambda *_, **__: SimpleNamespace(close=lambda: None, renew=lambda apps: None, starting=""))
+
+        def run(screen, ask):
+            while screen.result is None:
+                time.sleep(0.05)
+                screen.frame(0.05)
+                ask()
+            return screen.result
+        monkeypatch.setattr(main, "run", run)
+        pygame.display.init()
+        return screen
+    return choose
+
+
+@posix
+def test_the_program_of_an_app_loads_already_while_its_tile_grows(home, install, grows):
+    test = app(install, APP, handover=True)
+    grows(test, 20)
+    assert home.show([test], "", "") == ("start", test)
+    assert (test.folder / "loading").exists() and not (test.folder / "answer").read_bytes(), "it has to wait for the display"
+    child = home.child
+    assert home.early[0] is test and home.store.playing == "test" and home.settings.running == "", "nothing is written to the card meanwhile"
+    assert home.play(test) == "" and child.returncode == 0 and home.child is None and home.early is None
+    assert (test.folder / "answer").read_bytes() == b"." and not home.store.playing
+
+
+@posix
+def test_an_app_that_does_not_ask_for_the_display_starts_after_the_tile(home, install, grows):
+    test = app(install, "open('on', 'w').close()")
+    grows(test, 10)
+    assert home.show([test], "", "") == ("start", test)
+    assert home.early is None and home.child is None and not (test.folder / "on").exists()
+    assert home.play(test) == "" and (test.folder / "on").exists()
+
+
+@posix
+def test_an_app_that_loads_ends_with_the_system(home, install, grows, monkeypatch):
+    test = app(install, "import time; open('on', 'w').close(); time.sleep(60)", handover=True)
+    screen = grows(test, 1000)
+    ends = []
+    monkeypatch.setattr(home, "end", lambda child, end=home.end: (ends.append(child), end(child)))
+    threading.Timer(1.0, home.stop).start()
+    monkeypatch.setattr(main.shelf, "find", lambda: [test])
+    home.run()
+    assert screen.result == ("end", None) and ends[0].poll() is not None and home.child is None and not home.store.playing
+
+
+@posix
+def test_a_program_that_cannot_start_is_told_after_the_tile(home, install, grows, tmp_path):
+    install("Broken", command=[str(tmp_path / "missing")], handover=True)
+    test = apps.find()[0]
+    grows(test, 5)
+    assert home.show([test], "", "") == ("start", test)
+    assert home.play(test) == "Broken cannot be started." and home.settings.running == "" and home.stage is None and not home.store.playing
+
+
+@posix
+def test_a_slow_card_does_not_stop_the_picture(home, install, monkeypatch):
+    test, seen, change = app(install, APP, handover=True), [], home.settings.change
+
+    def slow(**values):
+        if values["running"]:
+            time.sleep(1)
+        seen.append(values["running"])
+        change(**values)
+    monkeypatch.setattr(home.settings, "change", slow)
+    screen = SimpleNamespace(wait=lambda dt: seen.append("wait"), close=lambda: seen.append("close"), pen=SimpleNamespace(finish=lambda: None))
+    pygame.display.init()
+    home.stage = screen, screen
+    assert home.play(test) == "" and seen[0] == "wait" and seen[-2:] == ["test", ""] and Settings().running == ""
 
 
 @posix
@@ -253,7 +353,7 @@ def test_the_store_rests_while_an_app_is_on(home, install, monkeypatch):
     seen = []
     test = app(install, "")
     play = home._play
-    monkeypatch.setattr(home, "_play", lambda app: seen.append(home.store.playing) or play(app))
+    monkeypatch.setattr(home, "_play", lambda app, going: seen.append(home.store.playing) or play(app, going))
     assert home.play(test) == "" and seen == [test.id] and not home.store.playing
     home.store.close()
     home.store.join(10)
@@ -264,7 +364,7 @@ def test_the_store_rests_while_an_app_is_on(home, install, monkeypatch):
 class Stage:
     """The home screen without a display. ``script`` is what happens in each frame."""
 
-    leaving = panel = shop = None
+    leaving = panel = shop = tile = None
     pads = SimpleNamespace(idle=0.0)
 
     def __init__(self, apps, *_, store, **__):

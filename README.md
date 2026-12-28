@@ -56,6 +56,8 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
 
+**The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, YouTube then shows its first row after 8 seconds instead of 19, and after 16 if you press at once. Cinema is there after 6 seconds instead of 12. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
+
 **Screen saver:** after three minutes without a touch the picture turns black, and light wanders through it: northern lights, a ribbon of fine threads, drops of color that melt into each other. The scenes take turns. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in.
 
 ![The screen saver](docs/screenshots/saver.jpg)
@@ -316,6 +318,8 @@ def take_display():
             line.send(b".")
             line.recv(1)
 ```
+
+Such an app is started as soon as somebody chooses it, while its tile still grows. So load everything first and ask for the display last. An app without `handover` starts when the tile has grown, because it takes the display at once.
 
 **The buttons on a phone.** While your app is on, a phone shows the picture of the display with controls below it. Tell in `pi-home.json` which ones, otherwise there is a whole controller:
 

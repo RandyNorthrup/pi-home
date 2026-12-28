@@ -1105,7 +1105,7 @@ def test_whoever_does_something_is_not_made_to_wait(resting, what, after):
 def test_what_a_phone_starts_is_not_made_to_wait(resting):
     screen, asked = resting.screen, []
     begin = resting.run(0.5, act=lambda: asked.append(resting.now) or screen.start(screen.apps[2]))
-    assert resting.rate(begin - 0.5, begin) < 32
+    assert resting.rate(begin - 0.5, begin) <= 32         # 15 in half a second, or 16 with one at each end
     assert next(when for when in resting.drawn if when >= asked[0]) - asked[0] < 0.005, "the very next picture"
     assert 57 < resting.rate(asked[0], asked[0] + 0.4)
 

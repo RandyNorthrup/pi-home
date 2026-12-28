@@ -409,7 +409,7 @@ def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install
     home, children = Home(Settings(), port=0, hidden=True), []
 
     class Stage:
-        leaving = panel = shop = result = None
+        leaving = panel = shop = result = tile = None
 
         def __init__(self, found, *_, **__):
             self.apps, self.pads = found, SimpleNamespace(idle=0.0)
@@ -425,9 +425,15 @@ def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install
         ask()
         assert home.idle.child is None, "somebody sends a file"
         monkeypatch.setattr(home.files, "coming", lambda: None)
+        with monkeypatch.context() as patch:
+            patch.setattr(main.Ahead, "reading", True)
+            ask()
+            assert home.idle.child is None and not home.ahead.busy, "an app is being read from the card for its start"
         ask()
         children.append(home.idle.child)
         assert children[0].poll() is None
+        assert home.ahead.busy, "and nothing is read while one of them works"
+        home.ahead._done.add("one")
         wait_for(lambda: (folder / "on").exists() and (folder / "on").read_text())
         assert json.loads((folder / "on").read_text())[1] == str(home.files.place)
         return "start", stage.apps[0]
@@ -437,6 +443,7 @@ def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install
     try:
         assert home.show(apps.find(), "", "")[0] == "start"
         assert home.idle.child is None and children[0].poll() is not None, "the app that comes has the Raspberry Pi for itself"
+        assert not home.ahead._done, "the work may have pushed it out of the memory"
     finally:
         home.over.set()
         home.button.close()

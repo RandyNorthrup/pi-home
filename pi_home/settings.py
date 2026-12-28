@@ -1,5 +1,6 @@
 """What the home screen remembers, in one small file."""
 
+import contextlib
 import json
 import logging
 import os
@@ -52,3 +53,5 @@ class Settings:
                 fresh.replace(self.path)
             except OSError as error:
                 log.warning("cannot save the settings: %s", error)
+                with contextlib.suppress(OSError):
+                    fresh.unlink(missing_ok=True)       # the card is full
