@@ -42,36 +42,50 @@ function showFolders() {
 
 /* The button of a phone for "back" leads through the folders, and not away from this page.
    So each step deeper is a step for the browser as well, and every way back is one of its steps. */
-let place = "";                 // "" for all folders, "share", or the folder that is open
+let place = "", held = "";      // place: "" for all folders, "share", or the folder that is open. held: the file in it that is open
 let answer = () => {};          // to the question that is open, by the number of the choice
 
-async function visit(to) {
+async function visit(to, file = "") {
   read();
-  if (to && to !== "share") await enterFolder(to);
+  if (to && to !== "share") await enterFolder(to, file);
   else { here = ""; open(to || "folders"); refresh().catch(lost); }
   place = to;
+  held = $("one").hidden ? "" : file;
 }
 
-async function walk(to) {
-  await visit(to);
-  history.pushState({ place: to }, "");
+async function walk(to, file = "") {
+  await visit(to, file);
+  history.pushState({ place, file: held }, "");
 }
 
 addEventListener("popstate", (event) => {
-  const stay = () => history.pushState({ place }, "");
-  if ($("sure").hidden) { visit(event.state?.place ?? "").catch((reason) => { stay(); lost(reason); }); return; }
+  const stay = () => history.pushState({ place, file: held }, "");
+  if ($("sure").hidden) { visit(event.state?.place ?? "", event.state?.file).catch((reason) => { stay(); lost(reason); }); return; }
   stay();                                       // nobody answers a question with it: that is the choice which changes nothing
   answer(-1);
 });
 
-async function enterFolder(path) {
+async function enterFolder(path, file) {
   put("folder-error", "");
+  put("one-error", "");
   const fresh = await ask("look", { folder: path });      // without an answer everything stays where it is
   here = path;
   listing = fresh;
   showFolder();
-  open("folder");
+  open(showFile(file) ? "one" : "folder");
 }
+
+/** The page of a file: what somebody can do with it. False if it is not there any more. */
+function showFile(name) {
+  const file = [...listing.files, ...listing.waiting].find((one) => (one.id || one.name) === name);
+  if (!file) return false;
+  put("one-title", file.name);
+  put("one-about", file.id ? arriving(file) : size(file.size));
+  $("one-get").hidden = $("one-rename").hidden = Boolean(file.id);
+  return true;
+}
+
+const arriving = (file) => (file.now ? `Arriving, ${percent(file)}` : `${percent(file)} of ${size(file.size)} is here. Choose it again, and it goes on.`);
 
 function showFolder() {
   const folder = known(here), inside = here.slice(folder.path.length + 1).split("/").filter(Boolean);
@@ -87,50 +101,70 @@ function showFolder() {
   // An iPhone turns its photos into JPEG if a page wants pictures of these kinds.
   $("files").accept = folder.types.length && folder.types.every((type) => PICTURE.test(type)) ? "image/jpeg,image/png,image/gif,image/webp,image/bmp" : "";
   $("list").replaceChildren(
-    ...listing.waiting.map((file) => row(file.name, file.now ? `Arriving, ${percent(file)}` : `${percent(file)} of ${size(file.size)} is here. Choose it again, and it goes on.`, file.id, "half")),
-    ...listing.folders.map((name) => row(name, "", name, "inside")),
-    ...listing.files.map((file) => row(file.name, size(file.size), file.name, "")));
+    ...listing.waiting.map((file) => row(file.name, arriving(file), "half", here, file.id)),
+    ...listing.folders.map((name) => row(name, "Folder", "folder inside", `${here}/${name}`)),
+    ...listing.files.map((file) => row(file.name, size(file.size), "", here, file.name)));
   const empty = !listing.waiting.length && !listing.folders.length && !listing.files.length;
+  $("folder-rename").hidden = $("folder-delete").hidden = !inside.length || now.folders.some((one) => one.path === here || one.path.startsWith(`${here}/`));
   put("list-note", empty ? "Nothing is here yet." : listing.more ? `And ${listing.more} more.` : "");
 }
 
 const percent = (file) => `${Math.floor(100 * file.have / Math.max(1, file.size))}%`;
 
-function row(name, about, id, kind) {
-  const line = make("div", "", `row file ${kind}`), words = make("div"), go = make("button", "Delete");
-  words.append(make("b", name));
-  if (about) words.append(make("small", about));
+function row(name, about, kind, folder, file) {
+  const line = make("button", "", `row file ${kind}`), words = make("div");
+  words.append(make("b", name), make("small", about));
   line.append(words);
-  if (kind === "inside") {
-    const into = make("button", "Open");
-    into.className = "into";
-    into.onclick = () => walk(`${here}/${name}`).catch(lost);
-    line.append(into);
-  }
-  go.setAttribute("aria-label", `Delete ${name}`);
-  go.onclick = () => remove(name, id, kind);
-  line.append(go);
+  line.onclick = () => walk(folder, file).catch(lost);
   return line;
 }
 
-async function remove(name, id, kind) {
-  const folder = here, text = kind === "inside" ? "The folder goes with everything in it. This cannot be undone." : "This cannot be undone.";
-  if (await question(`Delete ${name}?`, text, [], ["Delete", "Keep"], true) !== 0) return;
-  try {
-    listing = await ask("delete", { folder, name: id });
-    showFolder();
-  } catch (reason) { lost(reason); }
+/** Does something with what is open, and says on this page if that did not work. */
+const act = (work) => () => work().catch((reason) => { if (reason instanceof No) put($("one").hidden ? "folder-error" : "one-error", reason.message); else lost(reason); });
+const parent = () => here.split("/").slice(0, -1).join("/"), last = () => here.split("/").pop();
+
+$("folder-new").onclick = act(async () => {
+  if (await question("Name of the new folder", "", [], ["Make it", "Cancel"], { field: "" }) !== 0) return;
+  const { name } = await ask("make", { folder: here, name: $("sure-field").value });
+  await walk(`${here}/${name}`);
+});
+
+/** The step to a file or a folder that is not there any more, or not under this name, becomes the one before it. */
+async function leave(work) {
+  const above = held ? here : parent(), value = await work(above);
+  held = "";
+  history.back();
+  return value;
 }
 
-/** Resolves with the number of the choice. */
-function question(title, text, names, choices, bad = false) {
+const SAVES = "Some games only start with the name that they came with, and what you have saved belongs to that name.";
+async function rename(name, text) {
+  const end = held && (name.match(/\.[a-z0-9]{1,10}$/i) || [""])[0], words = [end && `The ending ${end} stays.`, here.startsWith("Games") && SAVES].filter(Boolean).join(" ");
+  if (await question("New name", words, [], ["Rename", "Cancel"], { field: name.slice(0, name.length - end.length) }) !== 0) return;
+  await leave((folder) => ask("rename", { folder, name, new: $("sure-field").value }));
+}
+$("one-rename").onclick = act(() => rename(held));
+$("folder-rename").onclick = act(() => rename(last()));
+
+async function remove(name, id, text) {
+  if (await question(`Delete ${name}?`, text, [], ["Delete", "Keep"], { bad: true }) !== 0) return;
+  await leave((folder) => ask("delete", { folder, name: id }));
+}
+$("one-delete").onclick = act(() => remove($("one-title").textContent, held, "This cannot be undone."));
+$("folder-delete").onclick = act(() => remove(last(), last(), "The folder goes with everything in it. This cannot be undone."));
+
+/** Resolves with the number of the choice. ``field``: what is in a line that somebody can type into. */
+function question(title, text, names, choices, { bad = false, field = null } = {}) {
   read();
   const before = [...document.querySelectorAll("main > section")].find((part) => !part.hidden).id;
   put("sure-title", title);
   put("sure-text", text);
   $("sure-list").replaceChildren(...names.map((name) => make("li", name)));
   $("sure-list").hidden = !names.length;
+  $("sure-form").hidden = field === null;
+  $("sure-field").value = field || "";
   open("sure");
+  if (field !== null) $("sure-field").focus();
   return new Promise((done) => {
     answer = (number) => { open(before); done((number + choices.length) % choices.length); };
     $("sure-choices").replaceChildren(...choices.map((label, number) => {
@@ -140,6 +174,50 @@ function question(title, text, names, choices, bad = false) {
     }));
   });
 }
+
+$("sure-form").onsubmit = (event) => { event.preventDefault(); answer(0); };
+
+/* ---------- a file for this device ---------- */
+let gets = [];                  // what is on its way. The browser gets it by itself, so it also goes on without this page
+
+$("one-get").onclick = act(async () => {
+  const gift = await ask("get", { folder: here, name: held }), link = make("a");
+  link.href = gift.address;
+  link.download = gift.name;
+  link.click();
+  gets.push({ ...gift, have: 0, state: "waits" });
+  showGets();
+  soon();
+});
+
+function showGets() {
+  $("getting").replaceChildren(...gets.map((gift) => {
+    const box = make("div"), line = make("p"), bar = make("progress"), stop = make("button", "Stop", "plain");
+    line.append(make("b", gift.name));
+    bar.max = gift.size || 1;
+    bar.value = gift.have;
+    stop.onclick = () => ask("stop", { ids: [gift.id] }).then(() => { gift.halted = true; soon(); }).catch(lost);
+    box.append(line, bar, make("p", gift.state === "waits" ? "This device asks where to put it, or begins in a moment." : `${Math.floor(100 * gift.have / Math.max(1, gift.size))}% of ${size(gift.size)}`), stop);
+    return box;
+  }));
+}
+
+async function follow() {
+  if (!gets.length || !line) return;
+  const states = await ask("got", { ids: gets.map((gift) => gift.id) });
+  const over = [];
+  for (const gift of gets) {
+    Object.assign(gift, states[gift.id] || { state: "stopped" });
+    if (gift.state === "done" || gift.state === "stopped") over.push(gift);
+  }
+  gets = gets.filter((gift) => !over.includes(gift));
+  showGets();
+  for (const gift of over) {
+    if (gift.state === "done") { tell(`${gift.name} is on this device now. Look among its downloads.`); fine = true; }
+    else { tell(gift.halted ? "Stopped." : `${gift.name} did not arrive on this device. Get it once more.`); fine = Boolean(gift.halted); }
+  }
+}
+const soon = keep(() => follow().catch(() => {}), () => 1000);
 
 /* ---------- what somebody has chosen or dropped ---------- */
 async function add(items) {
@@ -379,17 +457,21 @@ $("share-renew").onclick = async () => {
 };
 
 /* ---------- all together ---------- */
-$("folder-back").onclick = () => history.back();
+$("folder-back").onclick = $("one-back").onclick = () => history.back();
 
 async function refresh() {
   now = await ask("files");
-  if ($("folder-error").textContent === GONE) put("folder-error", "");
+  for (const place of ["folder-error", "one-error"]) if ($(place).textContent === GONE) put(place, "");
   if ($("result-text").textContent === GONE) $("result").hidden = true;
   showFolders();
   showShare();
-  if (here && !$("folder").hidden) {
+  if (here && !($("folder").hidden && $("one").hidden)) {
     const folder = here, fresh = await ask("look", { folder });
-    if (folder === here && JSON.stringify(fresh) !== JSON.stringify(listing)) { listing = fresh; showFolder(); }
+    if (folder === here && JSON.stringify(fresh) !== JSON.stringify(listing)) {
+      listing = fresh;
+      showFolder();
+      if (!$("one").hidden && !showFile(held)) history.back();       // somebody else has deleted it, or all of it has arrived
+    }
   }
   if (!$("enter").hidden) open(here ? "folder" : "folders");
 }
@@ -414,7 +496,8 @@ const GONE = "No connection to the Raspberry Pi. This page keeps trying.";
 function lost(reason) {
   if (reason instanceof Outside) { outside(); return; }
   const text = reason instanceof No ? reason.message : GONE;
-  if (!$("folder").hidden) put("folder-error", text); else tell(text);
+  const place = ["folder", "one"].find((name) => !$(name).hidden);
+  if (place) put(`${place}-error`, text); else tell(text);
 }
 
 let seen = 0;

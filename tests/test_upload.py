@@ -1,9 +1,10 @@
 """The page for files, over real HTTP, also with somebody in the same Wi-Fi who means no good."""
 
 import base64
-from contextlib import closing
+from contextlib import closing, suppress
 import http.client
 import json
+import re
 import socket
 import threading
 import time
@@ -13,7 +14,7 @@ import zlib
 from nacl.public import Box, PrivateKey, PublicKey
 import pytest
 
-from pi_home import files as module, guard, network, seal, share, upload
+from pi_home import files as module, giving, guard, network, seal, share, upload
 from pi_home.files import SPARE, Files
 from pi_home.upload import Desk
 
@@ -137,6 +138,102 @@ def test_a_code_in_a_picture_lets_a_phone_in_while_the_display_shows_it(desk, mo
     assert desk.ending() != ending
 
 
+def get(desk, address, method="GET", **more):
+    status, content, headers = ask(desk, method, address, headers={**OWN, **{name.replace("_", "-"): value for name, value in more.items()}})
+    return status, content, headers
+
+
+def filled(desk, name="S\u00f6ng & more.mp3", data=SONG):
+    (desk.files.place / "Music" / name).write_bytes(data)
+    return name
+
+
+def test_a_file_goes_to_a_phone(desk):
+    phone, name = Phone(desk), filled(desk)
+    gift = phone.do("get", folder="Music", name=name)["value"]
+    assert (gift["name"], gift["size"]) == (name, SIZE) and re.fullmatch(r"/get/[\w-]{20,}", gift["address"])
+    assert phone.do("got", ids=[gift["id"], "x"])["value"] == {gift["id"]: {"state": "waits", "have": 0}}
+    status, content, headers = get(desk, gift["address"], "HEAD")
+    assert status == 200 and not content and headers["Content-Length"] == str(SIZE)
+    status, content, headers = get(desk, gift["address"])
+    assert status == 200 and content == SONG and headers["Accept-Ranges"] == "bytes" and "Content-Range" not in headers
+    assert headers["Content-Disposition"] == "attachment; filename*=UTF-8''S%C3%B6ng%20%26%20more.mp3" and headers["Content-Type"] == "application/octet-stream"
+    assert headers["X-Content-Type-Options"] == "nosniff" and "sandbox" in headers["Content-Security-Policy"], "it is never shown as a page"
+    until = time.monotonic() + 3
+    while (now := phone.do("got", ids=[gift["id"]])["value"][gift["id"]])["state"] != "done" and time.monotonic() < until:
+        time.sleep(0.02)
+    assert now == {"state": "done", "have": SIZE}
+
+
+def test_after_a_lost_connection_a_file_goes_on(desk):
+    phone, name = Phone(desk), filled(desk)
+    address = phone.do("get", folder="Music", name=name)["value"]["address"]
+    mark = get(desk, address)[2]["ETag"]
+    for wanted, begin, end in ("bytes=1000-", 1000, SIZE), ("bytes=0-", 0, SIZE), ("bytes=5-9", 5, 10), ("bytes=5-99999999", 5, SIZE):
+        status, content, headers = get(desk, address, Range=wanted, If_Range=mark)
+        assert (status, headers["Content-Range"]) == (206, f"bytes {begin}-{end - 1}/{SIZE}") and content == SONG[begin:end]
+    for wanted in "bytes=99999999-", "bytes=9-5", "bytes=-5", "bytes=1-2,5-6", "x":
+        status, content, headers = get(desk, address, Range=wanted)
+        assert status == 200 and content == SONG and "Content-Range" not in headers, wanted
+    assert get(desk, address, Range="bytes=5-", If_Range='"another"')[1] == SONG
+    filled(desk, data=b"another song")
+    assert get(desk, address, Range="bytes=5-")[0] == 404, "nobody gets half of the old and half of the new one"
+
+
+def test_an_address_is_good_for_one_file_and_one_device_and_not_for_ever(desk, monkeypatch):
+    phone, name = Phone(desk), filled(desk)
+    gifts = [phone.do("get", folder="Music", name=name)["value"] for _ in range(giving.TOGETHER)]
+    assert "are on their way already" in phone.do("get", folder="Music", name=name)["error"]
+    assert get(desk, gifts[0]["address"] + "x")[0] == 404 and get(desk, "/get/")[0] == 404
+    assert desk.giving.find(gifts[0]["id"], "192.168.4.77") is None
+    phone.do("stop", ids=[gifts[0]["id"]])
+    assert get(desk, gifts[0]["address"])[0] == 404 and phone.do("got", ids=[gifts[0]["id"]])["value"][gifts[0]["id"]]["state"] == "stopped"
+    assert get(desk, gifts[1]["address"])[0] == 200
+    now = time.monotonic()
+    desk.giving.clock = lambda: now + giving.WAITS + 1
+    assert get(desk, gifts[2]["address"])[0] == 404 and "address" in phone.do("get", folder="Music", name=name)["value"], "nobody has fetched them, so others may"
+
+
+def test_somebody_stops_a_large_file_in_the_middle(desk):
+    phone, name = Phone(desk), filled(desk, data=SONG * 20)
+    gift = phone.do("get", folder="Music", name=name)["value"]
+    with closing(socket.create_connection(("127.0.0.1", desk.port), timeout=5)) as line:
+        line.sendall(f"GET {gift['address']} HTTP/1.1\r\nHost: 192.168.4.1:8081\r\n\r\n".encode())
+        assert line.recv(1000).startswith(b"HTTP/1.0 200")
+        time.sleep(0.3)
+        now = phone.do("got", ids=[gift["id"]])["value"][gift["id"]]
+        assert now["state"] == "goes" and now["have"] < 20 * SIZE, "it waits for the phone, and not in the memory"
+        assert phone.do("stop", ids=[gift["id"]])["value"][gift["id"]]["state"] in ("goes", "stopped")
+        got = 0
+        with suppress(ConnectionError):
+            while more := line.recv(1 << 20):
+                got += len(more)
+        assert got < 20 * SIZE
+    assert phone.do("got", ids=[gift["id"]])["value"][gift["id"]]["state"] == "stopped"
+
+
+@pytest.mark.parametrize(("folder", "name"), [("Music", "nothing.mp3"), ("Music", "../../.pi_home.json"), ("Music", ".hidden"), ("Music", "Album"), ("Music", ""), ("Music", None), ("", "Music"), ("..", "x"), (None, "x"), ("Music", "Album/x.mp3"), ("Music", "\0")])
+def test_nothing_else_ever_goes_out(desk, folder, name):
+    (desk.files.place / "Music" / "Album").mkdir()
+    (desk.files.place / "Music" / "Album" / "x.mp3").write_bytes(b"x")
+    (desk.files.place / "Music" / ".hidden").write_bytes(b"x")
+    (desk.files.place.parent / ".pi_home.json").write_bytes(b"x")
+    assert "error" in Phone(desk).do("get", folder=folder, name=name)
+
+
+def test_a_new_folder_and_new_names_on_the_page(desk):
+    phone = Phone(desk)
+    filled(desk, "a.mp3")
+    assert phone.do("make", folder="Music", name=" My: Album ")["value"] == {"name": "My_ Album"}
+    assert phone.do("rename", folder="Music", name="a.mp3", new="b")["value"] == {"name": "b.mp3"}
+    assert "is there already" in phone.do("make", folder="Music", name="b.mp3")["error"]
+    assert sorted(songs_and_folders(desk)) == ["My_ Album", "b.mp3"]
+
+
+def songs_and_folders(desk):
+    return [path.name for path in (desk.files.place / "Music").iterdir()]
+
+
 def test_the_page_says_which_app_is_on(desk):
     desk.files.playing = "Studio"
     assert json.loads(ask(desk, "GET", "/api/hello")[1])["app"] == "Studio" and Phone(desk).do("files")["value"]["app"] == "Studio"
@@ -220,8 +317,8 @@ def test_other_websites_cannot_do_anything(desk):
     assert ask(desk, "OPTIONS", "/api/piece")[0] == 501 and ask(desk, "PUT", "/Music/x.mp3", b"x")[0] == 501 and not desk.door.visible
 
 
-def test_no_file_ever_goes_out(desk):
-    """So none is shown as a page, whatever is in it."""
+def test_no_file_has_an_address_that_somebody_could_guess(desk):
+    """And none is shown as a page, whatever is in it."""
     place = desk.files.place / "Movies"
     (place / "page.html").write_text("<script>alert(1)</script>")
     for path in "/Movies/page.html", "/files/Movies/page.html", "/../Movies/page.html", "/%2e%2e/files.py", "/../upload.py", "/Files/Movies/page.html", "/api/piece", "/files.js/../../upload.py", "/web/files.js":

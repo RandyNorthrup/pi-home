@@ -15,18 +15,17 @@
 .files #drop { display: none; margin-top: 8px; text-align: center; font-size: 15px; }
 @media (hover: hover) and (pointer: fine) { .files #drop { display: block; } }
 .files #list { margin-top: 18px; }
-.files .row.file { padding: 6px 6px 6px 16px; cursor: default; }
-.files .row.file > button { flex: none; width: auto; min-height: 44px; padding: 0 14px; border-radius: 9px; color: var(--bad); font-size: 15px; }
-.files .row.file > button.into { color: var(--accent); }
-.files .row.file > button:hover { background: var(--ground); }
+.files #folder-more { margin-top: 26px; }
+.files #one-delete, .files #folder-delete { color: var(--bad); }
+.files #sure-form { margin-top: 14px; }
 .files .row.file.half { outline: 2px dashed var(--line); outline-offset: -2px; }
-.files #sending, .files #result { position: sticky; top: calc(10px + env(safe-area-inset-top)); z-index: 2; max-width: 560px; margin: 16px auto 22px; padding: 14px 16px; border-radius: 14px;
+.files #sending, .files #getting > div, .files #result { position: sticky; top: calc(10px + env(safe-area-inset-top)); z-index: 2; max-width: 560px; margin: 16px auto 22px; padding: 14px 16px; border-radius: 14px;
   background: var(--key); box-shadow: 0 4px 18px rgb(0 0 0 / .22); }
-.files #sending b { color: var(--text); overflow-wrap: anywhere; }
-.files #sending span, .files #sending-note { font-size: 15px; font-variant-numeric: tabular-nums; }
-.files #sending progress { height: 14px; }
-.files #sending .plain, .files #result .plain { min-height: 44px; background: var(--ground); }
-.files #sending-note { margin-top: 6px; }
+.files #sending b, .files #getting b { color: var(--text); overflow-wrap: anywhere; }
+.files #sending span, .files #sending-note, .files #getting p { font-size: 15px; font-variant-numeric: tabular-nums; }
+.files #sending progress, .files #getting progress { height: 14px; }
+.files #sending .plain, .files #getting .plain, .files #result .plain { min-height: 44px; background: var(--ground); }
+.files #sending-note, .files #getting progress + p { margin-top: 6px; }
 .files #result-text { color: var(--text); }
 .files ul { margin: 10px 0 0; padding-left: 20px; color: var(--soft); font-size: 15px; }
 .files li { margin-top: 4px; overflow-wrap: anywhere; }

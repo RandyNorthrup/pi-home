@@ -26,7 +26,7 @@ async function pass(seconds) {
 }
 
 /* ---------- the page ---------- */
-const parts = {}, listeners = [];
+const parts = {}, listeners = [], clicked = [];
 function part(id = "") {
   const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false };
   its.replaceChildren = (...children) => { its.children = children; };
@@ -44,6 +44,7 @@ function part(id = "") {
   its.setAttribute = its.removeAttribute = its.load = its.blur = () => {};
   its.play = async () => {};
   its.focus = () => {};
+  its.click = () => clicked.push(its);
   its.previousElementSibling = {};
   return its;
 }
@@ -126,12 +127,11 @@ const scenes = {
     const note = (what) => said.push([what, steps.length, sections.find((id) => !parts[id].hidden), parts.path.children.map((one) => one.textContent).join(" > ")]);
     const back = async (press) => { press(); await pass(0.1); };
     const press = async (one) => { one.onclick(); await settle(); };
-    const inside = (row) => row.children.find((one) => one.className === "into"), away = (row) => row.children.at(-1);
     await press(parts["folder-list"].children[0]);
     note("Music");
-    await press(inside(parts.list.children[0]));
+    await press(parts.list.children[0]);
     note("Album");
-    await press(away(parts.list.children[0]));
+    await press(parts["folder-delete"]);
     note("a question");
     await back(history.back);
     note("the answer is no");
@@ -143,9 +143,35 @@ const scenes = {
     await back(parts.path.children[0].onclick);
     note("all of them at once");
     await press(parts["folder-list"].children[0]);
-    await press(inside(parts.list.children[0]));
+    await press(parts.list.children[0]);
     await back(history.back);
     note("one back");
+    pi.state = { ...pi.state, files: [{ name: "One.mp3", size: 5e6 }] };
+    await pass(6);
+    await press(parts.list.children.at(-1));
+    note("a file");
+    pi.state = { ...pi.state, id: "g", name: "One.mp3", size: 5e6, address: "/get/g", g: { state: "goes", have: 1e6 } };
+    await press(parts["one-get"]);
+    await pass(1.1);
+    said.push(clicked.map((link) => `${link.href} ${link.download}`).join(), parts.getting.children.length, parts.getting.children[0].children[2].textContent);
+    pi.state = { ...pi.state, g: { state: "done", have: 5e6 } };
+    await pass(1.1);
+    said.push(parts.getting.children.length, parts["result-text"].textContent);
+    await press(parts["one-rename"]);
+    note("a new name");
+    said.push(parts["sure-field"].value, parts["sure-text"].textContent);
+    parts["sure-field"].value = "Two";
+    parts["sure-form"].onsubmit({ preventDefault() {} });
+    await settle();
+    await pass(0.1);
+    note("renamed");
+    await press(parts.list.children.at(-1));
+    await press(parts["one-delete"]);
+    await back(history.back);
+    note("not deleted");
+    pi.state = { ...pi.state, files: [] };
+    await pass(6);
+    note("somebody else has deleted it");
     await back(parts["folder-back"].onclick);
     note("and one more");
   },

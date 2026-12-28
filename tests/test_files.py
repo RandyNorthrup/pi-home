@@ -401,3 +401,50 @@ def test_a_very_full_folder_is_shown_in_part(files, monkeypatch):
     assert [one["name"] for one in seen["files"]] == ["0.mp3", "1.mp3", "2.mp3"] and seen["more"] == 2 and files.count(files.folders["Music"]) == 5
     monkeypatch.setattr(module.os, "scandir", None)
     assert files.count(files.folders["Music"]) == 5, "it does not count again if nothing has changed"
+
+
+# -- new folders and new names -------------------------------------------------------------------------
+def test_a_new_folder(files):
+    assert files.make("Movies", "  Films: for\tkids ") == "Films_ for kids" and files.make("Movies/Films_ for kids", "Old ones") == "Old ones"
+    assert (files.place / "Movies/Films_ for kids/Old ones").is_dir()
+    for name in "Films_ for kids", "", " . ", None, 5, "x" * 3000:
+        with pytest.raises(Refused):
+            files.make("Movies", name)
+    with pytest.raises(Refused, match="no such folder"):
+        files.make("", "Everything")
+    path = "Movies"
+    with pytest.raises(Refused, match="too deep"):
+        while True:
+            path += "/" + files.make(path, "x")
+    assert path.count("x") >= 5
+
+
+def test_a_new_name_keeps_the_ending(files):
+    place = files.place / "Movies"
+    (place / "a.b.mkv").write_bytes(b"film")
+    assert files.rename("Movies", "a.b.mkv", "Mr. Nobody") == "Mr. Nobody.mkv"
+    assert files.rename("Movies", "Mr. Nobody.mkv", "Film.MKV") == "Film.MKV" and files.rename("Movies", "Film.MKV", "Film") == "Film.MKV"
+    assert files.rename("Movies", "Film.MKV", "film") == "film.MKV", "only another size of a letter"
+    assert names(place) == ["film.MKV"] and (place / "film.MKV").read_bytes() == b"film"
+    (place / "Other.MKV").write_bytes(b"other")
+    with pytest.raises(Refused, match="is there already"):
+        files.rename("Movies", "film.MKV", "Other")
+    assert (place / "Other.MKV").read_bytes() == b"other"
+    for name, new in ("nothing.mkv", "x"), ("../Music", "x"), (".hidden", "x"), ("film.MKV", ""), ("film.MKV", None), (None, "x"):
+        with pytest.raises(Refused):
+            files.rename("Movies", name, new)
+    assert files.rename("Movies", "film.MKV", "../../x") == "_._x.MKV" and names(place) == ["Other.MKV", "_._x.MKV"]
+
+
+def test_a_folder_gets_a_new_name_unless_it_belongs_to_an_app(files):
+    (files.place / "Music/Mr. Album").mkdir()
+    (files.place / "Music/Mr. Album/a.mp3").write_bytes(b"x")
+    assert files.rename("Music", "Mr. Album", "Album 2") == "Album 2" and names(files.place / "Music/Album 2") == ["a.mp3"]
+    start = begin(files, "b.mp3", 4, "Music/Album 2")
+    with pytest.raises(Refused, match="still arriving"):
+        files.rename("Music", "Album 2", "Album 3")
+    piece(files, start["id"], 0, b"song")
+    assert files.rename("Music", "Album 2", "Album 3") == "Album 3"
+    files.prepare([SimpleNamespace(folders=read_folders([{**NES, "path": "Music/Karaoke"}]))])
+    with pytest.raises(Refused, match="belongs to an app"):
+        files.rename("Music", "Karaoke", "x")

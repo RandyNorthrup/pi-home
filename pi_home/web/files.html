@@ -17,6 +17,7 @@
     <p id="sending-note"></p>
     <button type="button" class="plain" id="sending-stop">Stop</button>
   </div>
+  <div id="getting"></div>
   <div id="result" role="status" hidden>
     <p id="result-text"></p>
     <ul id="result-list"></ul>
@@ -53,7 +54,22 @@
       <p class="error" id="folder-error" role="alert"></p>
       <div id="list"></div>
       <p id="list-note"></p>
+      <div id="folder-more">
+        <button type="button" class="plain" id="folder-new">New folder</button>
+        <button type="button" class="plain" id="folder-rename">Rename this folder</button>
+        <button type="button" class="plain" id="folder-delete">Delete this folder</button>
+      </div>
       <button type="button" class="plain" id="folder-back">Back</button>
+    </section>
+
+    <section id="one" hidden>
+      <h2 id="one-title"></h2>
+      <p id="one-about"></p>
+      <p class="error" id="one-error" role="alert"></p>
+      <button type="button" class="go" id="one-get">Get it on this device</button>
+      <button type="button" class="plain" id="one-rename">Rename</button>
+      <button type="button" class="plain" id="one-delete">Delete</button>
+      <button type="button" class="plain" id="one-back">Back</button>
     </section>
 
     <section id="share" hidden>
@@ -84,6 +100,7 @@
       <h2 id="sure-title"></h2>
       <p id="sure-text"></p>
       <ul id="sure-list"></ul>
+      <form id="sure-form"><input type="text" id="sure-field" maxlength="150" autocomplete="off" spellcheck="false" aria-labelledby="sure-title"></form>
       <div id="sure-choices"></div>
     </section>
   </main>
