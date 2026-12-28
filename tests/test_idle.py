@@ -295,6 +295,34 @@ def test_where_it_could_be_heard_it_does_not_run_at_all(world, install, monkeypa
     assert not world.look(), "and not again before tomorrow"
 
 
+UNSHARE = """#!/bin/sh
+case "$*" in *--mount*) step=first ;; *) step=last ;; esac
+[ "$REFUSED" != $step ] || { echo "unshare: write failed /proc/self/uid_map: Operation not permitted" >&2; exit 1; }
+while [ "$1" != -- ]; do shift; done
+shift; exec "$@"
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script of Linux")
+@pytest.mark.parametrize("step", ["first", "folder", "device", "last", "none", "missing"])
+def test_each_step_can_be_refused_whatever_this_computer_allows(world, install, monkeypatch, tmp_path, step):
+    """With stand-ins for the programs that hide it. ``missing``: they do their part, but the command is not there."""
+    code = "open('on', 'w').close(); print('made 2 covers')"
+    folder = install("Test", idle=[str(tmp_path / "missing")]) if step == "missing" else work(install, code=code)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "device").touch()
+    for name, script in ("unshare", UNSHARE), ("mount", '#!/bin/sh\ncase "$*" in *tmpfs*) step=folder ;; *) step=device ;; esac\n[ "$REFUSED" != $step ]\n'):
+        (tmp_path / "bin" / name).write_text(script)
+        (tmp_path / "bin" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("REFUSED", step)
+    monkeypatch.setattr(idle, "HIDE", idle.HIDE.replace("/dev/snd", str(tmp_path)).replace("/dev/cec*", str(tmp_path / "device")))      # so that there is something to hide
+    assert world.look()
+    world.idle.child.wait(20)
+    assert not world.look() and (folder / "on").exists() == (step == "none") and not world.look()
+    assert world.idle.state() == {"none": "Last night, Test made 2 covers.", "missing": "Nothing has been done yet."}.get(step, REFUSED)
+
+
 def test_the_settings_say_if_the_system_refuses_to_hide_it(world, install, monkeypatch):
     folder = work(install, code="open('on', 'w').close(); print('made 2 covers')")
     monkeypatch.setattr(idle, "hidden", lambda command: [sys.executable, "-c", "raise SystemExit(1)"])
@@ -332,8 +360,7 @@ def test_when_its_work_is_done_it_rests_for_a_day_and_the_next_app_has_its_turn(
 def test_a_command_that_is_not_there_hurts_nobody(world, install, tmp_path, monkeypatch):
     install("Test", idle=[str(tmp_path / "missing")])
     monkeypatch.setattr(idle, "GENTLY", ())
-    if world.look():            # on Linux what hides it is there, and finds nothing to start
-        world.idle.child.wait(20)
+    monkeypatch.setattr(idle, "hidden", list)       # with what hides it, see test_each_step_can_be_refused_whatever_this_computer_allows
     assert not world.look() and not world.look() and not list(world.room.iterdir())
     assert world.idle.state() == "Nothing has been done yet.", "that is not a refusal of the system"
 
