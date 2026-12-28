@@ -260,6 +260,45 @@ const scenes = {
     }
   },
   /* A film on a phone that lies on its side. */
+  /* An app asks for a text, then somebody taps the field and types, and in the end the app does something else. */
+  async typing() {
+    await pass(1);
+    said.push(parts.strip.hidden);
+    await tell({ controls: { ...pi.news.controls, typing: true } });
+    await pass(1);
+    said.push(parts.strip.hidden, Math.round((now - 1e12) / 100) / 10);
+    parts.type.events.focus();
+    await pass(1);
+    parts.type.value += "a";
+    parts.type.events.input();
+    await pass(1);
+    await tell({ controls: { ...pi.news.controls, typing: false } });
+    await pass(30);
+    said.push(parts.strip.hidden);
+  },
+  /* Two minutes of video at 30 pictures a second, over a network where each one is up to ``late`` seconds late, and one that stops for half a second. */
+  async distance() {
+    const { follow, distance } = vm.runInContext("({ follow, distance })", world), video = parts.screen, buffer = part();
+    video.readyState = 4;
+    for (const [name, late, stops] of [["quiet", 0.005, []], ["busy", 0.08, []], ["one stop", 0.005, [40]], ["again and again", 0.005, [30, 45, 60, 75]], ["slow in the beginning", 0.005, [0.2, 0.9, 1.4]]]) {
+      const begun = now, waits = [], dry = [];
+      let sent = 0, end = 0, seed = 7, ready = 0, stalled = true;
+      const chance = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647; };       // the same in each run
+      Object.assign(distance, { least: 0.07 });
+      distance.begin(0.1, now);
+      Object.assign(video, { currentTime: 0, playbackRate: 1, buffered: { length: 1, start: () => Math.max(0, end - 5), end: () => end } });
+      for (let at = 0; at < 120; at += 0.001) {
+        now = begun + at * 1000;
+        while (sent / 30 <= at) { const stop = stops.find((one) => at >= one && at < one + (one < 2 ? 0.4 : 0.5)); ready = Math.max(ready, stop ? stop + (stop < 2 ? 0.4 : 0.5) : 0, at + chance() * late); waits.push(ready); sent += 1; }
+        while (waits.length && waits[0] <= at) { waits.shift(); end += 1 / 30; if (end > 0.05) stalled = false; await follow(buffer); }
+        if (!stalled) video.currentTime += 0.001 * video.playbackRate;
+        if (!stalled && video.currentTime >= end) { video.currentTime = end; stalled = true; dry.push(at); video.events.waiting(); }
+        if (Math.abs(at % 10 - 9.999) < 0.0005) (distance.seen ||= []).push(Math.round((end - video.currentTime) * 100) / 100);
+      }
+      said.push([name, distance.seen, dry.filter((one) => one > 20).length]);
+      distance.seen = null;
+    }
+  },
   /* What stands beside a menu on a small phone: a cross with round buttons, or words one below the other. */
   async lists() {
     await pass(1);

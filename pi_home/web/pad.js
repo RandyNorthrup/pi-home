@@ -80,6 +80,7 @@ function greet() {
   const had = uses.pads;
   uses.glass ||= matchMedia("(any-pointer: coarse)").matches && mode !== "buttons";
   uses.pads = !pad.hidden && Boolean(pad.children.length) || pads > 0 || down.size > 0 || Object.keys(lean).length > 0 || here.has("keyboard") && !literal();     // otherwise this would be one more player that nobody plays
+  uses.keys ||= here.has("keyboard") && literal();
   if (had || uses.glass || uses.pads || uses.keys || uses.mouse) note();
 }
 setInterval(greet, AWAKE);
@@ -429,7 +430,7 @@ function strip() {
   $("strip").hidden = !wants;
   $("strip").classList.toggle("asked", asksText);
   if (!wants && document.activeElement === type) type.blur();
-  if (gave !== wants) { gave = wants; arrange(); }
+  if (gave !== wants) { gave = wants; uses.keys = wants; greet(); arrange(); }
 }
 
 /** The keyboard of a phone covers a part of the page, and the rest has to do. */

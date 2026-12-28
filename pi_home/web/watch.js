@@ -5,7 +5,7 @@
    What somebody presses is in pad.js, and the sound in hear.js. */
 
 const NEAR = 0.07, FAR = 0.4, LOST = 1.5, OLD = 20;      // seconds behind the newest picture: the least, the most that is wanted, jump, and throw away
-let aim = 0.1, calm = 0;                      // how far behind it stays: as close as the network allows, because whoever plays sees each press so much later. calm: since when it has not run dry
+const SPARE = 0.06;         // seconds that are still there when the next picture comes. More than that only makes everything late
 const SILENT = "The Raspberry Pi does not answer. Is this device in the same network?";
 let stop = null, ending = 0;
 let now = null;                               // how things are at the Raspberry Pi (see Watch.news in watch.py)
@@ -247,6 +247,7 @@ async function feed(answer) {
   if (video.src) URL.revokeObjectURL(video.src);
   const buffer = source.addSourceBuffer(kind);
   source.duration = Infinity;
+  distance.begin(Math.min(distance.aim, 0.2), Date.now());
   video.play().catch(() => {});
   for (;;) {
     const { done: over, value } = await reader.read();
@@ -265,24 +266,53 @@ function done(buffer, work) {
   });
 }
 
+/** How far behind the newest picture the player stays. Whoever plays sees each press so much later, so it is as little as
+    this network allows: the page sees how much was left whenever a picture came, and goes nearer or away. */
+class Distance {
+  constructor() { this.least = NEAR; this.begin(0.1, 0); }
+
+  begin(aim, now) { Object.assign(this, { aim, spare: Infinity, newest: 0, begun: now, judged: now, calm: now, nearer: 0 }); }
+
+  /** A picture has come. ``behind``: how much there is to play, ``end``: when the newest picture is due. */
+  came(behind, end, now) {
+    this.spare = Math.min(this.spare, behind - Math.max(0, end - this.newest));
+    this.newest = end;
+    if (now - this.judged < 3000) return;
+    if (now - this.calm > 60000) { this.calm = now - 40000; this.least = Math.max(NEAR, this.least - 0.02); }
+    if (now - this.calm > 10000 && behind < this.aim + 0.08 && this.spare > SPARE && this.aim > this.least) {
+      this.aim = Math.max(this.least, this.aim - this.spare + SPARE);
+      this.nearer = now;
+    }
+    this.judged = now;
+    this.spare = Infinity;
+  }
+
+  /** The network was slower than the player. */
+  ranDry(now) {
+    if (now - this.begun < 2000) return;            // it has not even begun
+    if (now - this.calm > 2000) {                   // one hiccup counts once
+      if (now - this.nearer < 30000) this.least = Math.min(FAR, this.aim + 0.02);       // that was too near, so not again for a while
+      this.aim = Math.min(FAR, this.aim * 1.4);
+    }
+    this.calm = now;
+  }
+}
+const distance = new Distance();
+
 /** Stay close to the newest picture, and forget the old ones. */
 async function follow(buffer) {
   const parts = video.buffered;
   if (!parts.length) return;
-  const begin = parts.start(parts.length - 1), end = parts.end(parts.length - 1), behind = end - video.currentTime;
+  const begin = parts.start(parts.length - 1), end = parts.end(parts.length - 1), behind = end - video.currentTime, { aim } = distance;
   if (video.currentTime < begin || behind > LOST) video.currentTime = Math.max(begin, end - aim);
   else video.playbackRate = behind > aim + 0.25 ? 1.25 : behind > aim + 0.05 ? 1.08 : behind < aim / 3 ? 0.95 : 1;
-  if (Date.now() - calm > 15000) { calm = Date.now(); aim = Math.max(NEAR, aim - 0.02); }
+  distance.came(behind, end, Date.now());
   if (video.paused && !document.hidden) video.play().catch(() => {});
   if (video.readyState > 2) say("");
   if (parts.start(0) < video.currentTime - OLD) await done(buffer, () => buffer.remove(0, video.currentTime - OLD / 2));
 }
 
-/** The network was slower than the player. So it keeps a little more from now on, and less again after a while. */
-video.addEventListener("waiting", () => {
-  if (Date.now() - calm > 300) aim = Math.min(FAR, aim * 1.4);
-  calm = Date.now();
-});
+video.addEventListener("waiting", () => distance.ranDry(Date.now()));
 
 function say(text) { if ($("say").textContent !== text) $("say").textContent = text; }
 

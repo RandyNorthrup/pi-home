@@ -114,6 +114,26 @@ def test_nothing_lies_on_the_picture_of_a_menu():
     assert said == [[390, "up", "up", "up"], [568, "beside", "over", "low"], [844, "beside", "over", "low"], [1180, "low", "over", "low"]], "the menu, a game, and the menu for somebody with a controller"
 
 
+def test_the_keyboard_is_there_before_the_first_letter():
+    """Linux needs a moment for a new one, and the first letters would be lost."""
+    asked, (before, there, seen, after) = visit("watch", "typing", app="Browser", controls=NINTENDO | {"menu": True})
+    assert before and not there and after, "the field is there while an app wants a text"
+    ready = next(one["at"] for one in asked if one.get("what") == "hold" and "keys" in one["with"])
+    written = next(one["at"] for one in asked if one.get("what") == "write")
+    assert ready <= seen < written
+    assert not [one for one in asked if one["at"] > written + 1.5 and one.get("what") == "hold" and "keys" in one["with"]], "and nobody holds it when the app does something else"
+
+
+def test_the_player_stays_as_near_as_the_network_allows():
+    _, said = visit("watch", "distance")
+    found = {name: (seen, dry) for name, seen, dry in said}
+    assert max(found["quiet"][0]) <= 0.1 and found["quiet"][1] == 0, "seconds behind, every ten seconds"
+    assert max(found["busy"][0]) <= 0.2 and found["busy"][1] <= 2
+    assert found["one stop"][1] == 1 and max(found["one stop"][0][5:]) <= 0.1, "twenty seconds later, all is as before"
+    assert found["again and again"][1] == 4 and max(found["again and again"][0]) <= 0.25
+    assert max(found["slow in the beginning"][0]) <= 0.12, "that says nothing about the network"
+
+
 def test_words_beside_a_menu_stand_one_below_the_other():
     _, said = visit("watch", "lists", app="Cinema", controls=NINTENDO | {"menu": True})
     kinds = [(lone, [group[1:] for side in sides for group in side if "stack" in group[0]], len(sides)) for lone, sides in said]

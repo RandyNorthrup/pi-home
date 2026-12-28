@@ -1,6 +1,7 @@
 """Which keys write what somebody has typed on a phone."""
 
 import ctypes.util
+import time
 
 import pytest
 
@@ -47,8 +48,22 @@ def test_the_real_table_of_another_country(monkeypatch):
     assert german["z"] == (21,) and german["y"] == (44,) and german["@"] == (100, 16) and german["?"] == (42, 12)
 
 
+def test_a_new_keyboard_waits_until_everybody_knows_it(linux, monkeypatch):
+    monkeypatch.setattr(hands, "READY", 0.3)
+    write, heard = hands.os.write, []
+    monkeypatch.setattr(hands.os, "write", lambda device, data: heard.append(time.monotonic()) or write(device, data))
+    keyboard, begun = hands.Typing("x"), time.monotonic()
+    keyboard.write(letters.strokes("a"))
+    assert heard[0] - begun >= 0.28, "the first letter would be lost"
+    begun = time.monotonic()
+    keyboard.write(letters.strokes("b"))
+    assert heard[2] - begun < 0.2, "the second one does not wait"
+    keyboard.close()
+
+
 def test_the_keyboard_writes_letter_by_letter(linux, monkeypatch):
     monkeypatch.setattr(hands, "STROKE", 0)
+    monkeypatch.setattr(hands, "READY", 0)
     keyboard = hands.Typing("x")
     assert keyboard.write(letters.strokes("Aa"))
     assert [event for event in linux.pressed if event[0]] == [(1, 42, 1), (1, 30, 1), (1, 30, 0), (1, 42, 0), (1, 30, 1), (1, 30, 0)], "Shift first, and last"

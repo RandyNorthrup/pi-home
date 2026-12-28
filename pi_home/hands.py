@@ -36,6 +36,7 @@ _EVENT = struct.Struct("llHHi")
 BUTTONS, WHEEL = {"left": 0x110, "right": 0x111, "middle": 0x112}, 0x08         # of a mouse
 SHIFTS = {29, 42, 54, 56, 100, 125}     # keys that change what others mean: they go down first
 STROKE = 0.012                          # seconds that a key is down while a text is written, and until the next one. Some programs look only once for each picture, but no letter is lost for them
+READY = 1.0             # seconds until the programs have noticed a new keyboard. What it says before that, nobody hears
 LETS_GO = 1.2                           # seconds until everything is let go if the page says nothing: it may be gone
 STAYS = 60.0                            # seconds without a word until the device goes
 
@@ -47,7 +48,7 @@ class Device:
 
     def __init__(self, path, name, maker=(3, 0x045E, 0x028E, 0x0110)):
         self.path, self.name, self.maker = path, name, maker
-        self._device, self._state, self._said, self._lock = None, self.free, 0.0, threading.Lock()
+        self._device, self._state, self._said, self._since, self._lock = None, self.free, 0.0, 0.0, threading.Lock()
 
     @property
     def there(self):
@@ -87,7 +88,7 @@ class Device:
             log.warning("no %s for the page: %s", self.name, error)
             os.close(device)
             return False
-        self._device, self._state = device, self.free
+        self._device, self._state, self._since = device, self.free, time.monotonic()
         threading.Thread(target=self._watch, args=(device,), daemon=True, name=self.name).start()
         return True
 
@@ -220,6 +221,9 @@ class Typing(Device):
     def write(self, strokes):
         """``strokes``: [keys that go down together], one after the other."""
         with self._turn:
+            if not self.tell(self._state):
+                return False
+            time.sleep(max(0.0, self._since + READY - time.monotonic()))
             for keys in strokes:
                 if not self.tell(self._state | frozenset(keys)):
                     return False
