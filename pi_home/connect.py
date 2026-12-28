@@ -5,7 +5,7 @@ from .nm import readable
 from .settings import OPTIONS
 
 HOW = {
-    "automatic": ("Automatically", "The hotspot comes on when there is no other network."),
+    "automatic": ("Automatically", "The hotspot comes on when there is no other network, and without a display also for the first 15 minutes."),
     "always": ("Always", "Phones can always join the hotspot."),
     "never": ("Never", "Phones have to be in the same network as this Raspberry Pi."),
 }

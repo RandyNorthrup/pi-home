@@ -13,6 +13,8 @@ TV = 0x1E                               # the bus of the line to a TV. It is alw
 LETTERS, TOUCHED, DIRECT = frozenset({16, 28, 30, 57}), 0x14A, 1        # Q, Enter, A and space. A finger is down. It lies on the picture
 PARTS = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con|motion sensors", re.IGNORECASE)
 
+FIRST = 900.0                           # seconds after the power came in which somebody without a display may still be looking for the way in
+
 
 def display():
     """Whether somebody can see the picture at the Raspberry Pi. If nobody can tell, it says yes.

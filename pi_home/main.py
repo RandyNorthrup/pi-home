@@ -24,6 +24,7 @@ from .button import HomeButton
 from .controls import HOME, TYPING, Said
 from .files import Files
 from .keeper import Keeper
+from .presence import FIRST
 from .screen import Screen, run
 from .server import Page
 from .settings import Settings
@@ -39,7 +40,6 @@ log = logging.getLogger("pi_home")
 
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
-FIRST = 900.0           # seconds after the power came in which the first phone is let in without a code, if there is no display
 LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
 
 
@@ -96,9 +96,9 @@ class Home:
         self.supply, self.weak, self.told = Supply(), None, False      # weak: (app, seconds without enough power, seconds) of the last app, until somebody has seen it
         self.supply.start()
         self.button = HomeButton(volume=self.sound.press, agree=lambda: self.watch.asking.agree())
-        self.net, self.door = network.Plain(), None
+        self.net, self.door, self.watch = network.Plain(), None, None
         if network.REDIRECT.exists():  # network.sh has been here
-            self.net = Keeper(settings)
+            self.net = Keeper(settings, is_watched=lambda: self.watch is not None and self.watch.watching > 0)
             self.net.start()
         self.radio = Bluetooth(plays=self.sound.near)
         self.radio.start()
