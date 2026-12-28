@@ -10,7 +10,7 @@
 const pad = $("pad"), video = $("screen");
 const wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds));
 const AGAIN = 150, PACE = 40, BRIEF = 50, AWAKE = 20000;        // milliseconds: tell again what is held, tell how something moves, the least that a button is down, and keep the controller
-const EVERYTHING = { name: "", way: "both", look: true, rows: [], typing: false, buttons: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", select: "Select", start: "Start" } };
+const EVERYTHING = { name: "", way: "both", look: true, rows: [], typing: false, menu: false, buttons: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", select: "Select", start: "Start" } };
 const down = new Map();         // what is down, and what holds it: a finger, a key, or a controller at this phone
 const lean = {};                // where the sticks are, from -1 to 1. One that rests is not in here
 const glass = {};               // where fingers are on the picture, from 0 to 1
@@ -148,10 +148,10 @@ const stick = (name, as) => element("div", { className: "stick", data: { stick: 
 const LETTERS = { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT" };
 const button = (key, buttons) => element("button", { type: "button", tabIndex: -1, data: { key } },
   buttons[key].length > (LETTERS[key]?.length ?? 99) && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
-/** The four of a PlayStation. A font makes each of them as large as it likes. */
-const SIGNS = { "\u2715": "M5.5 5.5l13 13M18.5 5.5l-13 13", "\u25cb": "M12 4.5a7.5 7.5 0 1 0 .01 0z", "\u25a1": "M5.5 5.5h13v13h-13z", "\u25b3": "M12 4.2l8 14H4z" };
+/** The four of a PlayStation, because a font makes each of them as large as it likes, and a word that is too long for a round button. */
+const SIGNS = { Favorite: "M12 3.6l2.5 5.4 5.9.7-4.4 4 1.2 5.8-5.2-2.9-5.2 2.9L8 13.7l-4.4-4 5.9-.7z", "\u2715": "M5.5 5.5l13 13M18.5 5.5l-13 13", "\u25cb": "M12 4.5a7.5 7.5 0 1 0 .01 0z", "\u25a1": "M5.5 5.5h13v13h-13z", "\u25b3": "M12 4.2l8 14H4z" };
 function sign(name) {
-  const picture = drawing("svg", { viewBox: "0 0 24 24", "aria-label": { "\u2715": "Cross", "\u25cb": "Circle", "\u25a1": "Square", "\u25b3": "Triangle" }[name] });
+  const picture = drawing("svg", { viewBox: "0 0 24 24", "aria-label": { "\u2715": "Cross", "\u25cb": "Circle", "\u25a1": "Square", "\u25b3": "Triangle" }[name] || name });
   picture.append(drawing("path", { d: SIGNS[name] }));
   return picture;
 }
@@ -168,8 +168,27 @@ function places({ buttons, rows }) {
   return { wide: 1, found: main.map((key) => [key, ...CROSS[key], 0.37]) };
 }
 
+/** How large the controls of a layout are if the cross is as large as ``size``, as [across, high]. */
+const TOPS = ["lt", "lb", "rb", "rt"], TOP = 50, GAP = 12, TOOLS = 52;        // pixels: a row of small buttons above the others, what is free around them, and the bar
+const takes = ({ buttons, way, look }, size, beside) => { const top = TOPS.some((key) => buttons[key]), two = way === "both" || look; return [Math.max(size, top && !(beside && !two) ? 128 : 0), size * (two ? 1.72 : 1) + (top ? TOP : 0)]; };
+
+/** How the picture and the controls share the glass. "up": the controls are below it. "over": this device lies on its side, the picture fills it, and the controls lie on
+    its corners. That is for games. A menu has something to read everywhere, so there the picture is smaller, with the controls below it ("low") or on both sides ("beside"),
+    wherever that leaves more of it. */
+function share(wanted) {
+  if ($("look").hidden || !lying.matches) return "up";
+  if (!wanted?.menu || mode !== "both") return "over";
+  if (pad.hidden) return "low";
+  const { clientWidth: across, clientHeight: high } = $("look"), most = (high - TOOLS) * 16 / 9;
+  const low = Math.min(across, most - (takes(wanted, LOW)[1] + 2 * GAP) * 16 / 9), beside = Math.min(across - 2 * (takes(wanted, slim(across), true)[0] + 2 * GAP), most);
+  return low >= beside ? "low" : "beside";
+}
+const LOW = 150, slim = (across) => Math.max(84, Math.min(150, across * 0.135));
+
 function build() {
-  const wanted = every() ? EVERYTHING : layout, stickly = localStorage.getItem("stick") === "yes", over = document.body.classList.contains("over"), text = JSON.stringify([wanted, stickly, over]);
+  const wanted = every() ? EVERYTHING : layout, how = share(wanted);
+  for (const [name, is] of Object.entries({ over: how === "over", flat: how === "low" || how === "beside", low: how === "low", beside: how === "beside" })) document.body.classList.toggle(name, is);
+  const stickly = localStorage.getItem("stick") === "yes", over = how === "over" || how === "beside", text = JSON.stringify([wanted, stickly, how]);
   if (!wanted || text === shown) return;
   shown = text;
   loose();
@@ -181,7 +200,7 @@ function build() {
     return made;
   }));
   const directions = way === "cross" ? [stickly ? stick("left", "ways") : cross()] : way === "stick" ? [stick("left", "lean")] : way === "both" ? [cross(), stick("left", "lean")] : [];
-  /* Upright, the small ones stand in a row below. On its side nothing may lie on the middle of the picture: Select is above the cross, Start above the buttons, and the rest is in the bar. */
+  /* Upright, the small ones stand in a row below. On its side there is no place in the middle: Select is above the cross, Start above the buttons, and the rest is in the bar. */
   const sides = way || look, small = ["b", "a", "x", "y", "lt", "lb", "rb", "rt", "select", "start", "ls", "rs", ...Object.keys(buttons).filter((key) => key.includes("+"))].filter((key) => !sides || !LETTERS[key]);
   const beside = over && sides, extra = over && some("pills", small.filter((key) => !beside || key !== "select" && key !== "start"));
   const pills = !over && some("pills", small);
@@ -202,14 +221,16 @@ function build() {
 /** How large it all is. ``--s`` is the size of the cross, and everything else goes with it. */
 function arrange() {
   if (pad.hidden || !pad.children.length) return;
-  const { clientWidth: across, clientHeight: high } = pad, stories = Number(pad.dataset.stories), wide = Number(pad.dataset.wide), over = document.body.classList.contains("over");
-  const tops = Number(pad.dataset.tops), pills = pad.querySelector(".pills") ? 1 : 0, parts = 0.72 * (stories > 1) + (stories > 0);       // a second story is a stick, and smaller than a cross
-  const room = (tight) => (high - (tops + pills) * (tight ? 46 : 58) - (over ? 0 : tight ? 14 : 28) - (stories > 1) * (tight ? 8 : 16)) / Math.max(1, parts);
-  const most = over ? Math.min(across * 0.2, 240) : Math.min((across - 48) / (1 + wide), 250), tight = room(false) < Math.min(most, 150);
+  const { clientWidth: across, clientHeight: high } = pad, stories = Number(pad.dataset.stories), wide = Number(pad.dataset.wide), is = (name) => document.body.classList.contains(name), over = is("over"), beside = is("beside");
+  const tops = Number(pad.dataset.tops) * (beside && stories < 2 ? 2 : 1), pills = !is("low") && pad.querySelector(".pills") ? 1 : 0, parts = 0.72 * (stories > 1) + (stories > 0);       // a second story is a stick, and smaller than a cross
+  const room = (tight) => (high - (tops + pills) * (tight ? 46 : 58) - (over || beside ? 0 : tight ? 14 : 28) - (stories > 1) * (tight ? 8 : 16)) / Math.max(1, parts);
+  const most = over ? Math.min(across * 0.2, 240) : beside ? slim(across) : is("low") ? LOW : Math.min((across - 48) / (1 + wide), 250), tight = !is("low") && room(false) < Math.min(most, 150);
   pad.classList.toggle("tight", tight);
-  pad.style.setProperty("--s", `${Math.max(84, Math.floor(Math.min(most, room(tight))))}px`);
+  const size = Math.max(84, Math.floor(is("low") ? most : Math.min(most, room(tight))));
+  pad.style.setProperty("--s", `${size}px`);
+  $("look").style.setProperty("--column", `${Math.max(size * Math.max(1, wide), tops === 1 ? 128 : 0) + 2 * GAP}px`);
 }
-addEventListener("resize", arrange);
+addEventListener("resize", () => { build(); arrange(); });
 
 /** Where a finger is on a part, from -1 to 1. */
 function place(part, event) {

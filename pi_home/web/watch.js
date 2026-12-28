@@ -194,7 +194,7 @@ function fail(text, only = false) {
 function close() {
   if (stop) stop();
   stop = null;
-  document.body.classList.remove("looking", "over");
+  document.body.classList.remove("looking", "over", "flat", "low", "beside");
 }
 
 async function start() {
@@ -394,10 +394,9 @@ $("only").onclick = () => { localStorage.setItem("mode", "buttons"); refresh(); 
 $("apps").href = `http://${location.hostname}/?apps`;
 
 /* ---------- the room on the glass ---------- */
-/* The picture fills a phone or a tablet that lies on its side, with the controls on top of it. Otherwise they are below. */
+/* What lies where is decided in pad.js, see "share". */
 const lying = matchMedia("(orientation: landscape)"), alone = matchMedia("(display-mode: standalone), (display-mode: fullscreen)");
 function lie() {
-  document.body.classList.toggle("over", !$("look").hidden && lying.matches);
   $("full").hidden = !document.documentElement.requestFullscreen || alone.matches && !document.fullscreenElement;
   $("stand").hidden = !/iPhone|iPad/.test(whoAmI()) || alone.matches || navigator.standalone === true;
   build();
