@@ -322,6 +322,7 @@ def take_display():
 ```
 
 - `controls`: only what your app uses, with a word of up to 14 letters for each. The names are those of an Xbox controller: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `select`, `start`, `ls`, `rs`, and two with a `+` between them for both at once. `way` is `cross`, `stick`, `both`, or empty for an app that wants a finger or a mouse. `look` adds the right stick. `rows` puts the buttons in rows instead of a diamond: `[["x", "y"], ["a", "b"]]`. `menu` keeps the picture free, for pages with something to read.
+- `film`: people only look at it. The buttons on the picture go after five seconds, and a tap brings them back.
 - `colors`: the page is dark and takes these two. `ground` lies around the picture, and `accent` is for what is pressed.
 - `page`: `false` says that your app has no page of its own at port 8080. The address of the Raspberry Pi then leads to the picture.
 

@@ -114,6 +114,12 @@ def test_nothing_lies_on_the_picture_of_a_menu():
     assert said == [[390, "up", "up", "up"], [568, "beside", "over", "low"], [844, "beside", "over", "low"], [1180, "low", "over", "low"]], "the menu, a game, and the menu for somebody with a controller"
 
 
+def test_in_a_film_the_buttons_go_and_a_tap_brings_them_back():
+    _, said = visit("watch", "film", app="Cinema", controls=NINTENDO | {"film": True})
+    assert dict(said) == {
+        "at first": False, "later": True, "the first tap reaches the display": False, "after it": False, "the second one": True, "while a button is held": False, "after that": True, "in a game": False}
+
+
 def test_a_finger_slides_from_one_button_to_the_next_and_two_can_be_down():
     asked, _ = visit("watch", "fingers", app="Arcade", controls=NINTENDO)
     steps = []

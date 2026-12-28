@@ -194,7 +194,7 @@ function fail(text, only = false) {
 function close() {
   if (stop) stop();
   stop = null;
-  document.body.classList.remove("looking", "over", "flat", "low", "beside");
+  document.body.classList.remove("looking", "over", "flat", "low", "beside", "still");
 }
 
 async function start() {
@@ -401,6 +401,7 @@ function lie() {
   $("stand").hidden = !/iPhone|iPad/.test(whoAmI()) || alone.matches || navigator.standalone === true;
   build();
   arrange();
+  stay();
 }
 lying.addEventListener("change", () => { lie(); peek(6000); });
 document.addEventListener("fullscreenchange", lie);

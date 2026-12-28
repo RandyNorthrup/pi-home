@@ -49,16 +49,18 @@ function part(id = "") {
   its.play = async () => {};
   its.focus = () => {};
   its.previousElementSibling = {};
+  its.buffered = { length: 0 };
   Object.defineProperty(its, "firstChild", { get: () => its.children[0] });
   return its;
 }
 const html = fs.readFileSync(path.join(web, `${page}.html`), "utf8");
 const sections = [...html.matchAll(/<section id="(\w+)"/g)].map((found) => found[1]);
 for (const [, , id, more] of html.matchAll(/<(\w+)[^>]*?\sid="([\w-]+)"([^>]*)>/g)) parts[id] = Object.assign(part(id), { hidden: /\shidden/.test(more) });
+const above = {};         // what the whole page hears before any part of it
 const document = {
   hidden: false, createElement: () => part(), createElementNS: () => part(), documentElement: part(), getElementById: (id) => parts[id] || null, querySelector: (which) => (which.startsWith("dialog") ? null : part()),
   querySelectorAll: (which) => (which === "main > section" ? sections.map((id) => parts[id]) : []),
-  addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); }, body: part(), activeElement: null,
+  addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); else above[what] = work; }, body: part(), activeElement: null,
 };
 const see = async (seen) => { document.hidden = !seen; for (const work of listeners) work(); await settle(); };
 
@@ -249,6 +251,28 @@ const scenes = {
       await tell({ real: [] });
       said.push(found);
     }
+  },
+  /* A film on a phone that lies on its side. */
+  async film() {
+    await pass(1);
+    Object.assign(parts.look, { clientWidth: 844, clientHeight: 390 });
+    sideways.matches = true;
+    sideways.turn();
+    const still = () => document.body.classList.contains("still"), tap = (target) => { let kept = true; above.pointerdown({ target, pointerType: "touch", stopPropagation() { kept = false; }, preventDefault() {} }); return kept; };
+    await pass(4);
+    said.push(["at first", still()]);
+    await pass(2);
+    said.push(["later", still()], ["the first tap reaches the display", tap(parts.screen)], ["after it", still()], ["the second one", tap(parts.screen)]);
+    const hold = parts.pad.children.at(-1).children.at(-1).children[0];
+    await touch(parts.pad, "pointerdown", 10, 10, 1, hold);
+    await pass(7);
+    said.push(["while a button is held", still()]);
+    await touch(parts.pad, "pointerup", 10, 10, 1, hold);
+    await pass(7);
+    said.push(["after that", still()]);
+    await tell({ controls: { ...pi.news.controls, film: false } });
+    await pass(7);
+    said.push(["in a game", still()]);
   },
   /* A phone that is not in yet. */
   async enter() {

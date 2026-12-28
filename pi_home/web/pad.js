@@ -9,8 +9,8 @@
 
 const pad = $("pad"), video = $("screen");
 const wait = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds));
-const AGAIN = 150, PACE = 40, BRIEF = 50, AWAKE = 20000;        // milliseconds: tell again what is held, tell how something moves, the least that a button is down, and keep the controller
-const EVERYTHING = { name: "", way: "both", look: true, rows: [], typing: false, menu: false, buttons: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", select: "Select", start: "Start" } };
+const AGAIN = 150, PACE = 40, BRIEF = 50, AWAKE = 20000, CALM = 5000;     // milliseconds: tell again what is held, tell how something moves, the least that a button is down, keep the controller, and until the buttons go in a film
+const EVERYTHING = { name: "", way: "both", look: true, rows: [], typing: false, menu: false, film: false, buttons: { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT", select: "Select", start: "Start" } };
 const down = new Map();         // what is down, and what holds it: a finger, a key, or a controller at this phone
 const lean = {};                // where the sticks are, from -1 to 1. One that rests is not in here
 const glass = {};               // where fingers are on the picture, from 0 to 1
@@ -216,7 +216,22 @@ function build() {
   pad.dataset.wide = wide;
   document.body.classList.toggle("wide", Boolean(sides && playing));
   arrange();
+  stay();
 }
+
+/** In a film, the buttons on the picture go when nobody has touched them for a while. */
+let leaving = 0;
+function stay() {
+  document.body.classList.remove("still");
+  clearTimeout(leaving);
+  if (layout?.film && document.body.classList.contains("over")) leaving = setTimeout(() => { if (down.size) stay(); else document.body.classList.add("still"); }, CALM);
+}
+/* The tap that brings them back does nothing else. */
+document.addEventListener("pointerdown", (event) => {
+  const was = document.body.classList.contains("still");
+  stay();
+  if (was && event.target === video && event.pointerType !== "mouse") { event.stopPropagation(); event.preventDefault(); peek(); }
+}, true);
 
 /** How large it all is. ``--s`` is the size of the cross, and everything else goes with it. */
 function arrange() {

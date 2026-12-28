@@ -15,6 +15,7 @@ def test_what_an_app_asks_for_is_there_and_nothing_else():
     found = read(GAME)
     assert found["buttons"] == GAME["buttons"] and found["name"] == "NES" and found["rows"] == [] and not (found["look"] or found["typing"] or found["menu"])
     assert read({**GAME, "menu": True, "typing": True, "look": True, "rows": [["b", "a"]]}).items() >= {"menu": True, "typing": True, "look": True, "rows": [["b", "a"]]}.items()
+    assert read({**GAME, "film": True})["film"] and not found["film"]
     assert read({"way": ""})["buttons"] == {}, "an app that is only touched"
 
 
