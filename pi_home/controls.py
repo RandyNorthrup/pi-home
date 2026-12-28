@@ -26,11 +26,10 @@ import logging
 import os
 from pathlib import Path
 
-from .hands import WORDS
-
 log = logging.getLogger(__name__)
 
 WAYS = "cross", "stick", "both", ""
+NAMES = "a", "b", "x", "y", "lb", "rb", "lt", "rt", "select", "start", "ls", "rs"
 LONGEST, NAME = 14, 40      # letters
 LARGEST = 4000              # bytes of the file
 ROWS, WIDE = 3, 4
@@ -49,7 +48,7 @@ def _words(value, most):
 
 def _is_button(name):
     parts = name.split("+")
-    return len(parts) <= 2 and all(part in WORDS for part in parts)
+    return len(parts) <= 2 and all(part in NAMES for part in parts)
 
 
 def read(value):

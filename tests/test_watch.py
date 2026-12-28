@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import socket
 import time
+from types import SimpleNamespace
 
 from nacl.public import Box, PrivateKey, PublicKey
 import pytest
@@ -36,6 +37,18 @@ class Hands:
 
     def player(self, who):
         return 1
+
+    def keys(self, who, names):
+        self.held.append(names)
+        return True
+
+    def point(self, x, y, buttons, wheel):
+        self.held.append((x, y, buttons, wheel))
+        return True
+
+    def write(self, text):
+        self.held.append(text)
+        return True
 
     def touch(self, who, fingers):
         self.held.append(fingers)
@@ -363,3 +376,59 @@ def test_without_the_service_there_is_no_page_about_it(tmp_path):
     watch.close()
 
 
+
+
+def test_while_an_app_without_a_page_is_on_its_address_leads_here(watch):
+    sign = module.Sign(watch, 0, "127.0.0.1")
+    there = SimpleNamespace(port=sign.port)
+    code, _, headers = ask(there, "GET", "/", headers={"Host": "192.168.4.1"})
+    assert code == 302 and headers["Location"] == f"http://192.168.4.1:{watch.port}/"
+    assert "evil" not in ask(there, "GET", "/", headers={"Host": "evil.example"})[2]["Location"]
+    assert ask(there, "GET", "/api/apps")[0] == 404 and ask(there, "POST", "/api/start", "{}")[0] == 404
+    port = sign.port
+    sign.close()
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", port))      # the app that comes next may want it
+
+
+def test_a_page_hears_at_once_what_changes(watch, monkeypatch):
+    real = []
+    monkeypatch.setattr(module.presence, "inputs", lambda: tuple(real))
+    with closing(http.client.HTTPConnection("127.0.0.1", watch.port, timeout=5)) as line:
+        line.request("GET", "/api/news", headers=OWN)
+        answer = line.getresponse()
+
+        def hear():
+            text = answer.fp.readline()
+            while not text.startswith(b"data: "):
+                text = answer.fp.readline()
+            return json.loads(text[6:])
+
+        assert answer.headers["Content-Type"] == "text/event-stream" and hear()["real"] == []
+        real.append("controller")
+        began = time.monotonic()
+        assert hear()["real"] == ["controller"] and time.monotonic() - began < 1
+        watch.around.remote_at = time.monotonic
+        assert hear()["real"] == ["controller", "remote"]
+        watch.playing = "Arcade"
+        assert hear()["app"] == "Arcade"
+
+
+def test_a_phone_is_no_player_beside_a_real_controller(watch, monkeypatch):
+    phone = Phone(watch).enter()
+    monkeypatch.setattr(module.presence, "inputs", lambda: ("controller",))
+    phone.do("hold", fingers={})
+    assert watch.hands.dropped == phone.key
+    watch.hands.dropped = None
+    phone.do("hold", down=["a"])
+    assert watch.hands.dropped is None, "but somebody may bring the buttons back"
+
+
+def test_a_page_types_and_points(watch):
+    phone = Phone(watch).enter()
+    assert phone.do("hold", keys=["a", "Shift"]) is True and phone.do("hold", mouse={"at": [0.5, 0.25], "down": ["left"], "wheel": -1}) is True
+    assert watch.hands.held == [["a", "Shift"], (0.5, 0.25, ["left"], -1)]
+    assert phone.do("write", text="hello") == {"good": True, "lost": ""} and watch.hands.held[-1] == "hello"
+    assert all("error" in phone.do("hold", **words) for words in (
+        {"keys": "a"}, {"keys": [1]}, {"keys": ["a"] * 99}, {"mouse": []}, {"mouse": {"at": [2, 0]}}, {"mouse": {"at": [0, 0], "down": "left"}}, {"mouse": {"at": [0, 0], "wheel": 1e9}}))
+    assert "error" in phone.do("write", text="a" * 401) and "error" in phone.do("write", text=7)
