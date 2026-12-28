@@ -165,19 +165,76 @@ def test_a_file_goes_to_a_phone(desk):
     assert now == {"state": "done", "have": SIZE}
 
 
-def test_after_a_lost_connection_a_file_goes_on(desk):
+def test_the_address_of_a_file_is_good_once(desk):
     phone, name = Phone(desk), filled(desk)
     address = phone.do("get", folder="Music", name=name)["value"]["address"]
-    mark = get(desk, address)[2]["ETag"]
-    for wanted, begin, end in ("bytes=1000-", 1000, SIZE), ("bytes=0-", 0, SIZE), ("bytes=5-9", 5, 10), ("bytes=5-99999999", 5, SIZE):
+    assert get(desk, address, "HEAD")[0] == 200 and get(desk, address)[1] == SONG
+    for method, more in ("GET", {}), ("HEAD", {}), ("GET", {"Range": "bytes=5-"}), ("GET", {"Range": "bytes=0-0"}):
+        status, content, _ = get(desk, address, method, **more)
+        assert status == 404 and SONG[:20] not in content, "somebody has seen it in the Wi-Fi"
+
+
+def test_after_a_lost_connection_a_file_goes_on(desk):
+    phone, name = Phone(desk), filled(desk)
+
+    def fresh():
+        return phone.do("get", folder="Music", name=name)["value"]["address"]
+    address = fresh()
+    mark = get(desk, address, "HEAD")[2]["ETag"]
+    for wanted, begin, end in ("bytes=5-9", 5, 10), ("bytes=1000-", 1000, SIZE), ("bytes=5-99999999", 5, SIZE), ("bytes=0-", 0, SIZE):
         status, content, headers = get(desk, address, Range=wanted, If_Range=mark)
         assert (status, headers["Content-Range"]) == (206, f"bytes {begin}-{end - 1}/{SIZE}") and content == SONG[begin:end]
     for wanted in "bytes=99999999-", "bytes=9-5", "bytes=-5", "bytes=1-2,5-6", "x":
-        status, content, headers = get(desk, address, Range=wanted)
+        status, content, headers = get(desk, fresh(), Range=wanted)
         assert status == 200 and content == SONG and "Content-Range" not in headers, wanted
-    assert get(desk, address, Range="bytes=5-", If_Range='"another"')[1] == SONG
+    assert get(desk, fresh(), Range="bytes=5-", If_Range='"another"')[1] == SONG
+    address = fresh()
     filled(desk, data=b"another song")
     assert get(desk, address, Range="bytes=5-")[0] == 404, "nobody gets half of the old and half of the new one"
+
+
+def test_a_browser_gets_several_parts_at_once(desk):
+    """Chrome on Android does that with large files."""
+    phone, name = Phone(desk), filled(desk)
+    gift = phone.do("get", folder="Music", name=name)["value"]
+
+    def now():
+        time.sleep(0.05)
+        return desk.giving.states([gift["id"]])[gift["id"]]
+    third = SIZE // 3
+    assert get(desk, gift["address"], Range=f"bytes={2 * third}-")[0] == 206 and now() == {"state": "goes", "have": SIZE - 2 * third}, "the last part is there, and it is not done"
+    assert get(desk, gift["address"], Range=f"bytes=0-{third + 9}")[0] == 206 and now() == {"state": "goes", "have": SIZE - third + 10}
+    assert get(desk, gift["address"], Range=f"bytes={third}-{2 * third - 1}")[0] == 206 and now() == {"state": "done", "have": SIZE}
+    assert get(desk, gift["address"])[0] == 404
+    assert giving.joined([[5, 9], [0, 3], [3, 4], [6, 7], [8, 12]]) == [[0, 4], [5, 12]]
+
+
+def test_a_download_that_nobody_goes_on_with_is_over(desk):
+    phone, name = Phone(desk), filled(desk)
+    gifts = [phone.do("get", folder="Music", name=name)["value"] for _ in range(2)]
+    now = time.monotonic()
+    desk.giving.clock = lambda: now
+    for gift in gifts:
+        assert get(desk, gift["address"], Range="bytes=0-99")[0] == 206
+    time.sleep(0.05)
+    desk.giving.clock = lambda: now + giving.BACK - 0.5
+    assert get(desk, gifts[0]["address"], Range="bytes=100-199")[0] == 206, "the Wi-Fi was gone for a moment"
+    desk.giving.clock = lambda: now + giving.BACK + 0.5
+    assert get(desk, gifts[1]["address"], Range="bytes=100-")[0] == 404
+    assert giving.BACK <= 10 and giving.WAITS <= 120
+
+
+def test_nobody_gets_a_file_without_the_code(desk):
+    good, name = Phone(desk), filled(desk)
+    stranger = Phone(desk, "WRONG1")
+    wish = {"do": "get", "with": {"folder": "Music", "name": name}}
+    for data in wish, {"session": good.session, **wish}, {"session": good.session, "sealed": stranger.seal({"count": 99, **wish})}, {"session": "x", "sealed": good.seal({"count": 99, **wish})}:
+        status, content, _ = ask(desk, "POST", "/api/do", json.dumps(data))
+        assert status == 403 and b"/get/" not in content
+    sealed = json.dumps({"session": good.session, "sealed": good.seal({"count": 50, **wish})})
+    assert ask(desk, "POST", "/api/do", sealed)[0] == 200
+    assert ask(desk, "POST", "/api/do", sealed)[0] == 403, "somebody has recorded it and sends it again"
+    assert len(desk.giving._gifts) == 1
 
 
 def test_an_address_is_good_for_one_file_and_one_device_and_not_for_ever(desk, monkeypatch):

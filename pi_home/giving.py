@@ -1,9 +1,9 @@
 """Files on their way out, to a phone or a computer.
 
 The page asks for a file with a sealed message, and gets an address that nobody can guess.
-It is good for this file, for this device, and only for as long as it is in use. The browser
-gets the file there like any other download: straight to its own disk, however large it is,
-and after a lost connection it goes on where it stopped.
+It is good once, for this file and this device, and only for as long as it is in use. The
+browser gets the file there like any other download: straight to its own disk, however large
+it is. After a lost connection it goes on where it stopped, and some get several parts at once.
 
 A browser never shows such a file as a page, because the page for files is at the same
 address, and what is in a file comes from anywhere.
@@ -39,11 +39,20 @@ class Gift:
     mark: str               # another one as soon as somebody has changed the file
     who: str                # the address of the device
     id: str = field(default_factory=lambda: secrets.token_urlsafe(18))
-    have: int = 0           # bytes that are on their way or there
     used: float = 0.0
     began: bool = False
     over: bool = False      # somebody has stopped it
-    lines: set = field(default_factory=set)
+    lines: dict = field(default_factory=dict)       # the connections, and the part of the file that each has sent: [begin, end]
+    sent: list = field(default_factory=list)        # the same of those that have ended, in their order in the file
+
+    @property
+    def have(self):
+        """Bytes that are on their way or there."""
+        return sum(end - begin for begin, end in joined([*self.sent, *self.lines.values()]))
+
+    @property
+    def whole(self):
+        return self.began and self.have >= self.size
 
 
 class Giving:
@@ -68,7 +77,7 @@ class Giving:
     def _state(self, gift):
         if gift.lines:
             return "goes"
-        if gift.have >= gift.size and gift.began:
+        if gift.whole:
             return "done"
         return "stopped" if gift.over or self.clock() - gift.used > (BACK if gift.began else WAITS) else "goes" if gift.began else "waits"
 
@@ -87,10 +96,10 @@ class Giving:
             hang_up(line)
 
     def find(self, number, who):
-        """The file at this address, or None if it is not good, or not good any more."""
+        """The file at this address, or None if it is not good, or not good anymore: once all of the file has gone out, nobody gets it there again."""
         with self._lock:
             gift = self._gifts.get(number)
-            return gift if gift is not None and gift.who == who and self._state(gift) != "stopped" else None
+            return gift if gift is not None and gift.who == who and not gift.whole and not gift.over and self._state(gift) != "stopped" else None
 
     def send(self, gift, handler, wanted):
         """Answer a browser. ``wanted``: the part of the file that it asks for, as it says it."""
@@ -110,30 +119,41 @@ class Giving:
                 self._pour(gift, handler.connection, file, begin, end)
 
     def _pour(self, gift, line, file, at, end):
+        gone = [at, at]
         with self._lock:
-            gift.began, gift.have = True, at
-            gift.lines.add(line)
+            gift.began, gift.lines[line] = True, gone
         try:
             line.settimeout(WAITS)
             while at < end and not gift.over:
                 count = line.sendfile(file, at, min(PIECE, end - at))
                 if not count:       # somebody has made the file shorter
                     break
-                at += count
-                gift.have, gift.used = at, self.clock()
+                gone[1] = at = at + count
+                gift.used = self.clock()
                 relieve(file.fileno(), at)
         except OSError as error:    # the browser has stopped it, or the connection is lost
             log.debug("%s: %s", gift.name, error)
         finally:
             with self._lock:
-                gift.lines.discard(line)
-                gift.used = self.clock()
+                del gift.lines[line]
+                gift.sent, gift.used = joined([*gift.sent, gone]), self.clock()
 
 
 def facts(file):
     """(size, mark) of an open file."""
     found = os.fstat(file.fileno())
     return found.st_size, f"{found.st_ino:x}-{found.st_size:x}-{found.st_mtime_ns:x}"
+
+
+def joined(parts):
+    """The same parts of a file, without those that are there twice."""
+    found = []
+    for begin, end in sorted(parts):
+        if found and begin <= found[-1][1]:
+            found[-1][1] = max(end, found[-1][1])
+        else:
+            found.append([begin, end])
+    return found
 
 
 def part(wanted, size):

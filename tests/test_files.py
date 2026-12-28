@@ -113,7 +113,8 @@ def test_the_folder_may_be_a_link_to_another_disk_but_nothing_in_it(files, tmp_p
     (music / "song.mp3").symlink_to(outside / "secret.mp3")
     seen = files.look("Music")
     assert not seen["folders"] and not seen["files"]
-    for work in (lambda: files.look("Music/Way out"), lambda: files.delete("Music/Way out", "secret.mp3"), lambda: begin(files, "a.mp3", folder="Music/Way out"), lambda: begin(files, "Way out/a.mp3", folder="Music")):
+    for work in (lambda: files.open("Music/Way out", "secret.mp3"), lambda: files.open("Music", "song.mp3"), lambda: files.make("Music/Way out", "x"), lambda: files.rename("Music/Way out", "secret.mp3", "x"),
+                 lambda: files.look("Music/Way out"), lambda: files.delete("Music/Way out", "secret.mp3"), lambda: begin(files, "a.mp3", folder="Music/Way out"), lambda: begin(files, "Way out/a.mp3", folder="Music")):
         with pytest.raises(Refused):
             work()
     assert send(files, "song.mp3", b"new", "Music", how="replace")["name"] == "song.mp3"
@@ -150,7 +151,8 @@ def test_a_long_name_keeps_its_end():
 @pytest.mark.parametrize("folder", ["", ".", "..", "/", "/etc", "Movies/..", "Movies/../..", "../Files/Movies", "Movies/", "Movies//", "movies/../Movies", "Movies/.", "Movies/.hidden", "Games", "Nothing", "Movies/missing", "Movies\\..", "Movies/\0", "C:", "C:/Windows", "Movies/" * 20, None, 5, ["Movies"], {}])
 def test_no_way_out_of_the_folder(files, folder):
     (files.place / "Movies" / "a.mkv").write_bytes(b"a")
-    for work in files.look, lambda folder: files.delete(folder, "a.mkv"), lambda folder: begin(files, folder=folder), lambda folder: files.check(folder, ["a.mkv"]):
+    for work in (files.look, lambda folder: files.delete(folder, "a.mkv"), lambda folder: begin(files, folder=folder), lambda folder: files.check(folder, ["a.mkv"]),
+                 lambda folder: files.open(folder, "a.mkv"), lambda folder: files.make(folder, "x"), lambda folder: files.rename(folder, "a.mkv", "b")):
         with pytest.raises(Refused):
             work(folder)
     assert (files.place / "Movies" / "a.mkv").exists()
@@ -434,6 +436,17 @@ def test_a_new_name_keeps_the_ending(files):
         with pytest.raises(Refused):
             files.rename("Movies", name, new)
     assert files.rename("Movies", "film.MKV", "../../x") == "_._x.MKV" and names(place) == ["Other.MKV", "_._x.MKV"]
+
+
+@pytest.mark.parametrize("wish", ["../x", "../../x", "/etc/x", "..\\x", "C:\\x", "a/../../x", "..x", ".ssh", ".pi-home-0123456789abcdef-5-x.part", "NUL", "con.txt", "x\0y", "x\ny", "\u202ex", "x."])
+def test_a_new_name_leads_nowhere_else(files, wish):
+    """Neither out of its folder, nor to a hidden one, nor to one that a computer in the network cannot have."""
+    place, before = files.place / "Movies", sorted(files.place.iterdir())
+    (place / "a.mkv").write_bytes(b"film")
+    (place / "Old").mkdir()
+    made = [files.make("Movies", wish), files.rename("Movies", "a.mkv", f"{wish} b"), files.rename("Movies", "Old", f"{wish} c")]
+    assert sorted(made) == names(place) and (place / made[1]).read_bytes() == b"film" and sorted(files.place.iterdir()) == before
+    assert not any(name.startswith(".") or module.RESERVED.fullmatch(name) or set(name) & set(module.FORBIDDEN) or not name.isprintable() for name in made)
 
 
 def test_a_folder_gets_a_new_name_unless_it_belongs_to_an_app(files):
