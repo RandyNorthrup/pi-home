@@ -81,6 +81,15 @@ def test_the_way_to_the_page_for_files(page):
     assert code == 302 and headers["Location"] == "http://192.168.4.1:8081/" and json.loads(page.ask("GET", "/api/apps")[1])["files"] is True
 
 
+def test_the_plain_address_leads_to_the_picture(page):
+    page.watch = SimpleNamespace(port=8082, on=True)
+    code, _, headers = page.ask("GET", "/")
+    assert code == 302 and headers["Location"] == "http://192.168.4.1:8082/" and page.ask("GET", "/?apps")[0] == 200
+    assert page.ask("GET", "/", headers={"Host": "evil.example"})[2]["Location"].count("evil") == 0, "and never to where a stranger says"
+    page.watch.on = False
+    assert page.ask("GET", "/")[0] == 200
+
+
 def test_nobody_can_keep_the_page_busy(page, monkeypatch):
     monkeypatch.setattr(server.guard, "HEAD_TIME", 0.5)
     began = time.monotonic()

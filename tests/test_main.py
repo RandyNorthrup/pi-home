@@ -329,6 +329,14 @@ open(os.path.join(os.environ["PI_HOME_FILES"], "Games", "seen"), "w").write(page
     assert home.files.place == Path.home() / "Files" and (home.files.place / "Games" / "NES").is_dir()
 
 
+def test_apps_with_a_page_of_their_own_can_lead_to_the_picture(home, install, monkeypatch):
+    test = app(install, "import os; open('said', 'w').write(os.environ.get('PI_HOME_WATCH_PAGE', 'nowhere'))")
+    monkeypatch.setattr(type(home.watch), "on", True)
+    assert not home.play(test) and (test.folder / "said").read_text() == f":{home.watch.port}/"
+    monkeypatch.setattr(type(home.watch), "on", False)
+    assert not home.play(test) and (test.folder / "said").read_text() == "nowhere", "somebody has turned that off"
+
+
 def test_without_networkmanager_apps_look_for_themselves(home, install):
     test = app(install, "import os; assert 'PI_HOME_NETWORK' not in os.environ")
     assert not home.play(test) and not home.net.now.ready

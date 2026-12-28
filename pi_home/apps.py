@@ -27,7 +27,13 @@ needs hours to make one of them again, it is an object instead of a path:
 {"path": ".cache/my_app/pictures", "title": "Pictures of films", "loss": "Films show their title until ..."}.
 Then it only goes when somebody says so, after reading the loss, or as the last thing when the card
 is full. ``idle`` is a command like the first one, for work that takes hours. It runs while nobody
-uses the Raspberry Pi, and may be ended at any moment. See idle.py. ``folders`` are those that people fill with films, games and so on. See files.py.
+uses the Raspberry Pi, and may be ended at any moment. See idle.py. ``folders`` are those that
+people fill with films, games and so on. See files.py. ``controls`` are the buttons that a phone
+shows for this app, see controls.py. ``"page": false`` says that it has no page of its own at port
+8080. Pi Home then keeps that address, and leads to the picture.
+``"colors": {"ground": "#140d21", "accent": "#ff4fa0"}`` are those of the app, for the page of
+a phone that shows it: what is around the picture, and what somebody presses. The ground has
+to be a dark one.
 """
 
 from dataclasses import dataclass, field
@@ -38,6 +44,7 @@ from pathlib import Path
 import re
 import sys
 
+from . import controls
 from .files import read_folders
 
 log = logging.getLogger(__name__)
@@ -45,6 +52,7 @@ log = logging.getLogger(__name__)
 MANIFEST = "pi-home.json"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*[a-z0-9+]")  # for apt a minus at the end means "remove it"
 DATA = re.compile(r"\.\w[\w.-]*(/\w[\w .-]*)*")
+COLOR, DARKEST = re.compile(r"#[0-9A-Fa-f]{6}"), 96
 SHARED = ".local/share/", ".local/state/", ".config/", ".cache/"    # in these many programs have a place of their own
 PLACES = "~/*", "~/apps/*", "/opt/*"  # where to look, unless PI_HOME_APPS says something else
 
@@ -73,6 +81,9 @@ class App:
     cache: tuple = ()
     costly: tuple = ()
     idle: tuple = ()        # the command for its work while nobody is here
+    page: bool = True           # whether it has one of its own, for phones
+    controls: dict | None = field(default=None, hash=False)
+    colors: dict | None = field(default=None, hash=False)
 
 
 def text(value, most):
@@ -100,6 +111,15 @@ def _is_its_own(path, name):
 def _is_around(path, other):
     """Whether something in the home folder is the same as another thing there, or has it in it."""
     return f"{other}/".startswith(f"{path}/")
+
+
+def _read_colors(value):
+    """{"ground", "accent"}, or None if it is no such thing. A page beside a film may not be bright."""
+    if not isinstance(value, dict) or not all(isinstance(value.get(name), str) and COLOR.fullmatch(value[name]) for name in ("ground", "accent")):
+        return None
+    if max(bytes.fromhex(value["ground"][1:])) > DARKEST:
+        return None
+    return {name: value[name].lower() for name in ("ground", "accent")}
 
 
 def _read_cache(value, name, kept):
@@ -155,7 +175,8 @@ def read(file):
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), *_read_cache(data.get("cache", []), name, kept), _read_idle(data.get("idle", []), name))
+    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), *_read_cache(data.get("cache", []), name, kept), _read_idle(data.get("idle", []), name),
+               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")))
 
 
 def find(places=None, *, wrong=None):

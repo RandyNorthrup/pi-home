@@ -5,7 +5,7 @@
 
 const TIMES = 48000, SOON = 0.1, PILE = 0.3;       // samples a second, and in seconds: the least that waits its turn, and what is too much on top of that
 let context = null;                                // what plays. There is only one, because each new one would need another touch
-let ear = null, wanted = false;                    // ear: { cancel, next }, while this page listens
+let ear = null, loudly = false;                    // ear: { cancel, next }, while this page listens
 
 /** The picture comes a little late, so the sound waits as long. */
 function behind() {
@@ -70,37 +70,57 @@ function deaf() {
   sayHeard();
 }
 
-/** Browsers only play something after somebody has touched the page. */
+/** Browsers only play something after somebody has touched the page. Until then, the button says so. */
 function sayHeard() {
-  $("hear").setAttribute("aria-pressed", String(wanted));
-  $("hear").textContent = wanted && context?.state !== "running" ? "Touch for sound" : "Sound here";
+  const waits = loudly && context?.state !== "running", there = Boolean(self.AudioContext || self.webkitAudioContext);
+  $("hear").hidden = !there || mode === "buttons";
+  $("hear").setAttribute("aria-pressed", String(loudly));
+  $("hear").setAttribute("aria-label", waits ? "Touch for sound" : `The sound of this ${thisDevice()} is ${loudly ? "on" : "off"}`);
+  $("hear").querySelector("span").textContent = waits ? "Touch for sound" : thisDevice().replace(/^[cpt]/, (letter) => letter.toUpperCase());
+  $("hear").classList.toggle("waits", waits);
 }
 
-/** ``display``: whether the Raspberry Pi has one. Without it, this is most likely the only place where somebody can hear anything. */
-function startHearing(display) {
-  wanted = (localStorage.getItem("sound") || (display ? "no" : "yes")) === "yes";
-  if (wanted) hear();
+/** The sound is on until somebody turns it off here. */
+function startHearing() {
+  loudly = localStorage.getItem("sound") !== "no" && mode !== "buttons";
+  if (loudly) hear();
   sayHeard();
   showLoud(askAgain("loud"));
 }
 
 $("hear").onclick = () => {
-  const silent = wanted && context?.state !== "running";
+  const silent = loudly && Date.now() - woken > 700 && context?.state !== "running";
   $("hear").blur();
-  if (!silent) wanted = !wanted;
-  localStorage.setItem("sound", wanted ? "yes" : "no");
-  if (wanted) { hear(); context?.resume(); } else deaf();
+  if (!silent && Date.now() - woken > 700) loudly = !loudly;      // the touch that has just begun the sound does not end it
+  localStorage.setItem("sound", loudly ? "yes" : "no");
+  if (loudly) { hear(); context?.resume(); } else deaf();
   sayHeard();
+  hint(loudly ? `The sound of this ${thisDevice()} is on.` : `The sound of this ${thisDevice()} is off. In the room it goes on as before.`, 5000);
 };
-for (const touch of ["pointerup", "touchend", "keydown"]) addEventListener(touch, () => { if (wanted && ear && context.state !== "running") context.resume().catch(() => {}); }, { capture: true });
+let woken = 0;
+for (const touch of ["pointerup", "touchend", "keydown"]) addEventListener(touch, () => { if (loudly && ear && context.state !== "running") { woken = Date.now(); context.resume().catch(() => {}); } }, { capture: true });
 
 /* ---------- how loud the Raspberry Pi is itself ---------- */
 const slider = $("loud").querySelector("input");
 let moving = 0;
 async function showLoud(answer) {
   try {
-    const { level, there } = await answer;
+    const { level, there, outputs = [], chosen, line } = await answer, list = JSON.stringify([outputs, chosen, line]);
     $("loud").hidden = !there;
+    $("outs").hidden = !there || outputs.length < 2 && !line;
+    if (showLoud.last !== list) {
+      showLoud.last = list;
+      $("where").replaceChildren(...[{ node: "", name: "Automatic (TV)" }, ...outputs].map(({ node, name }) => {
+        const one = document.createElement("button");
+        one.type = "button";
+        one.textContent = name;
+        one.setAttribute("aria-pressed", String(node === chosen));
+        one.onclick = () => showLoud(askAgain("loud", { output: node }));
+        return one;
+      }));
+      $("outs-line").textContent = line || "";
+      $("outs-line").hidden = !line;
+    }
     if (Date.now() < moving) return;
     slider.value = level;
     $("loud").querySelector("output").textContent = level ? `${level} %` : "silent";

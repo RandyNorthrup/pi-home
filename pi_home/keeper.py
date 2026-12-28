@@ -2,8 +2,10 @@
 
 There is always a way for a phone to reach the Raspberry Pi. In the setting
 "automatic" the hotspot comes as soon as there has been no other network for
-half a minute, and it leaves again only when nobody is in it. If a Wi-Fi cannot
-be joined, everything is as before a moment later.
+half a minute, and it leaves again only when nobody is in it. Without a display it
+also comes for the first minutes after the power came, beside another network: then
+it may be the only way in for a new phone. If a Wi-Fi cannot be joined, everything
+is as before a moment later.
 
 With two radios, the built-in one runs the hotspot and the other one joins the
 Wi-Fi. With a single one, both share it if the chip and the channel allow that.
@@ -25,7 +27,7 @@ from pathlib import Path
 import threading
 import time
 
-from . import nm
+from . import nm, presence
 from .network import Now
 
 log = logging.getLogger(__name__)
@@ -56,10 +58,13 @@ def file_for_apps():
 
 
 class Keeper(threading.Thread):
-    def __init__(self, settings, *, clock=time.monotonic):
+    """``is_new``: whether the Raspberry Pi has just got power and has no display. ``is_watched``: whether somebody sees its picture over the network."""
+
+    def __init__(self, settings, *, clock=time.monotonic, is_new=presence.is_new, is_watched=lambda: False):
         super().__init__(daemon=True, name="network")
         self.settings, self.now, self.file = settings, Now(), file_for_apps()
         self._clock, self._began = clock, clock()
+        self._is_new, self._is_watched, self._greeted = is_new, is_watched, False      # greeted: the hotspot has come beside another network. Once is enough
         self._orders, self._wake, self._over = deque(), threading.Event(), False
         self._devices, self._saved, self._own, self._places = [], [], None, []
         self._print, self._looked, self._seen = None, -1e9, -1e9        # of everything, and of the Wi-Fis in the air
@@ -230,9 +235,10 @@ class Keeper(threading.Thread):
         """Start or end the hotspot, if it is time for that."""
         now, hot, how, linked = self._clock(), self._hot, self.settings.hotspot, self._linked
         self._alone = None if linked else self._alone if self._alone is not None else now
+        greets = how == "automatic" and self._is_new()
         if hot is not None and hot.on:
             self._wait = AGAIN
-            if how == "never" or how == "automatic" and linked and not self._count():
+            if how == "never" or how == "automatic" and linked and not greets and not self._count():
                 self._idle = now if self._idle is None else self._idle
                 if how == "never" or now - self._idle >= LINGER and not self._count(fresh=True):
                     self._close()
@@ -246,15 +252,30 @@ class Keeper(threading.Thread):
             return
         waiting = bool(self._saved) or any(device.kind == "ethernet" and device.plugged and not device.on for device in self._devices)
         patience = (AT_START if now - self._began < AT_START + 5 else ALONE) if waiting else 3.0
-        if how == "automatic" and (linked or now - self._alone < patience):
+        if how == "automatic" and not linked and now - self._alone < patience:
             return
+        if how == "automatic" and linked:
+            if not greets or self._greeted or self._disturbs and self._is_watched():
+                return
+            self._greeted = True
+            log.info("there is no display, so the hotspot comes for the first minutes")
         if how == "always" and not linked and self._saved and self._both is not False and now - self._began < AT_START:
             return  # it is quicker to let the Wi-Fi go first
         self._open()
 
+    @property
+    def _able(self):
+        """The radios that can run the hotspot, the best one first."""
+        return sorted((radio for radio in self._radios if radio.can_ap and radio.state >= nm.SEARCHING), key=lambda radio: (radio.usb, radio.name))
+
+    @property
+    def _disturbs(self):
+        """Whether the hotspot would interrupt the Wi-Fi for some seconds, because it needs the same radio."""
+        return self._client is not None and self._client in self._able[:1]
+
     def _open(self):
         """Start the hotspot, where it disturbs least."""
-        able = sorted((radio for radio in self._radios if radio.can_ap and radio.state >= nm.SEARCHING), key=lambda radio: (radio.usb, radio.name))
+        able = self._able
         if not able:
             if not self._missing:   # once is enough. It may be plugged in at any time, so there is no pause
                 log.warning("the hotspot does not start: no radio can do that")

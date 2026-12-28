@@ -50,6 +50,11 @@ class Hearing:
                 return True
             return act_and_stay
 
+        def on():
+            """One press too many at the volume must not make the whole room silent. So it only turns the sound on again."""
+            if sound.state[1]:
+                sound.mute()
+
         def place(share):
             sound.put(round(share * 20) * 5)
 
@@ -58,13 +63,16 @@ class Hearing:
                 self._back()
 
         choices = [
-            self.choice("Volume", do(sound.mute), self.loud, step=lambda by: sound.step(by * 5), share=lambda: 0 if sound.state[1] else sound.state[0] / 100, place=place),
+            self.choice("Volume", do(on), self.loud, step=lambda by: sound.step(by * 5), share=lambda: 0 if sound.state[1] else sound.state[0] / 100, place=place),
             self.choice("Mute", do(sound.mute), lambda: "On" if sound.state[1] else "Off"),
             self.choice("Play through", self._outputs, lambda: sound.now.current.name if sound.now.current else ""),
             self.choice("Play a test sound", do(sound.test)),
             self.choice("Back", self._back),
         ]
-        self.screen.panel = self.panel("Sound", choices, ("In any app: hold the home button and press up or down.",), focus=focus, back=self._back, update=update, width=800)
+        lines = ["In any app: hold the home button and press up or down."]
+        if self.screen.watch is not None and self.screen.watch.watching:
+            lines.append("A phone that shows this has a speaker button of its own.")
+        self.screen.panel = self.panel("Sound", choices, tuple(lines), focus=focus, back=self._back, update=update, width=800)
         return True
 
     def _outputs(self):
