@@ -135,6 +135,7 @@ if [[ -f "$BOOT/cmdline.txt" ]]; then
   done
   if [[ "$LINE" == *root=* ]]; then  # never write a line that the Pi could not start with
     echo "$LINE" >"$BOOT/cmdline.txt.new"
+    sync "$BOOT/cmdline.txt.new"        # else it could be empty after a power cut
     mv "$BOOT/cmdline.txt.new" "$BOOT/cmdline.txt"
   fi
 fi
@@ -146,6 +147,7 @@ fi
 echo "[7/7] Starting..."
 # Pi Home compares this with its own number after an update of itself (see system.py).
 python3 -I -c 'import re, sys; print(re.search(r"^LEVEL = (\d+)", open(sys.argv[1]).read(), re.M)[1])' "$FOLDER/pi_home/system.py" >"$STATE/level"
+sync    # from here on somebody may pull the plug
 [[ -n "${NO_RESTART:-}" ]] || systemctl restart pi-home
 echo "Done. After a restart the Pi comes straight to the home screen."
 if NAME="$(nmcli -g 802-11-wireless.ssid connection show pi-hotspot 2>/dev/null)" && [[ -n "$NAME" ]]; then      # somebody without a display would never see it

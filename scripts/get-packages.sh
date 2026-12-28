@@ -40,6 +40,7 @@ BEFORE="$(dpkg-query -W -f '${Package} ${db:Status-Status}\n' "$@" 2>/dev/null |
 patiently apt-get install -y --no-install-recommends --no-remove -- "$@"
 mkdir -p "$(dirname "$LIST")"
 { cat "$LIST" 2>/dev/null || true; printf '%s\n' "$@" | grep -Fxv -- "$BEFORE" || true; } | sort -u >"$LIST.new"
+sync "$LIST.new"     # else it can be empty after a power cut, and what is in it would stay for ever
 mv "$LIST.new" "$LIST"
 # What has been downloaded is of no use any more. After a failure it stays, so that nothing comes twice.
 patiently apt-get clean -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= || true
