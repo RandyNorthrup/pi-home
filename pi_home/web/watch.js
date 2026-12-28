@@ -4,7 +4,8 @@
    picture. They go into the player as they arrive, and it stays close to the newest one.
    What somebody presses is in pad.js, and the sound in hear.js. */
 
-const FAR = 0.35, LOST = 1.5, OLD = 20;       // seconds behind the newest picture: play faster, jump, and throw away
+const NEAR = 0.07, FAR = 0.4, LOST = 1.5, OLD = 20;      // seconds behind the newest picture: the least, the most that is wanted, jump, and throw away
+let aim = 0.1, calm = 0;                      // how far behind it stays: as close as the network allows, because whoever plays sees each press so much later. calm: since when it has not run dry
 const SILENT = "The Raspberry Pi does not answer. Is this device in the same network?";
 let stop = null, ending = 0;
 let now = null;                               // how things are at the Raspberry Pi (see Watch.news in watch.py)
@@ -269,12 +270,19 @@ async function follow(buffer) {
   const parts = video.buffered;
   if (!parts.length) return;
   const begin = parts.start(parts.length - 1), end = parts.end(parts.length - 1), behind = end - video.currentTime;
-  if (video.currentTime < begin || behind > LOST) video.currentTime = Math.max(begin, end - 0.1);
-  else video.playbackRate = behind > FAR ? 1.15 : 1;
+  if (video.currentTime < begin || behind > LOST) video.currentTime = Math.max(begin, end - aim);
+  else video.playbackRate = behind > aim + 0.25 ? 1.25 : behind > aim + 0.05 ? 1.08 : behind < aim / 3 ? 0.95 : 1;
+  if (Date.now() - calm > 15000) { calm = Date.now(); aim = Math.max(NEAR, aim - 0.02); }
   if (video.paused && !document.hidden) video.play().catch(() => {});
   if (video.readyState > 2) say("");
   if (parts.start(0) < video.currentTime - OLD) await done(buffer, () => buffer.remove(0, video.currentTime - OLD / 2));
 }
+
+/** The network was slower than the player. So it keeps a little more from now on, and less again after a while. */
+video.addEventListener("waiting", () => {
+  if (Date.now() - calm > 300) aim = Math.min(FAR, aim * 1.4);
+  calm = Date.now();
+});
 
 function say(text) { if ($("say").textContent !== text) $("say").textContent = text; }
 
@@ -344,7 +352,7 @@ $("home").onclick = () => {
 };
 $("leave-yes").onclick = () => { $("leave").close(); askAgain("home").catch(() => {}); };
 $("leave-no").onclick = () => $("leave").close();
-$("menu").onclick = () => { $("menu").blur(); loose(); choices(); $("sheet").showModal(); $("sheet").scrollTop = 0; };
+$("menu").onclick = () => { $("menu").blur(); loose(); choices(); showLoud(askAgain("loud")); $("sheet").showModal(); $("sheet").scrollTop = 0; };
 $("sheet-off").onclick = () => $("sheet").close();
 for (const box of [$("sheet"), $("leave")]) box.addEventListener("click", (event) => { if (event.target === box) box.close(); });      // beside it
 

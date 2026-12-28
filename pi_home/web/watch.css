@@ -134,6 +134,8 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .watch #leave h2 { margin-top: 0; font-size: 22px; }
 .watch #sheet-off { position: sticky; z-index: 1; top: 0; width: auto; min-height: 44px; margin: 0 0 0 auto; }
 .watch .parts { display: flex; border-radius: 12px; background: var(--key); }
+.watch .parts.tall { flex-direction: column; }
+#outs-line { margin: 8px 0 0; }
 .watch .parts button { flex: 1; min-height: 50px; padding: 6px 8px; border-radius: 12px; text-align: center; line-height: 1.2; }
 .watch .parts button[aria-pressed=true] { background: var(--accent); font-weight: 700; }
 .watch .loud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 18px; }

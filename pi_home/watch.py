@@ -497,12 +497,8 @@ class Watch:
         return {"value": good}
 
     def _loud(self, words):
-        """How loud the Raspberry Pi is itself, after changing that if somebody wants to."""
-        level = words.get("level")
-        if type(level) is int and 0 <= level <= 100:
-            self.sound.put(level)
-        level, muted = self.sound.state
-        return {"value": {"level": 0 if muted else level, "there": self.sound.there}}
+        """How loud the Raspberry Pi is itself and where its sound comes out, after changing that if somebody wants to. The page for it is not there while an app is on."""
+        return {"value": self.sound.page({name: words[name] for name in ("level", "output") if name in words})}
 
     def close(self):
         self._over.set()

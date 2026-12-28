@@ -103,8 +103,22 @@ const slider = $("loud").querySelector("input");
 let moving = 0;
 async function showLoud(answer) {
   try {
-    const { level, there } = await answer;
+    const { level, there, outputs = [], chosen, line } = await answer, list = JSON.stringify([outputs, chosen, line]);
     $("loud").hidden = !there;
+    $("outs").hidden = !there || outputs.length < 2 && !line;
+    if (showLoud.last !== list) {
+      showLoud.last = list;
+      $("where").replaceChildren(...[{ node: "", name: "Automatic (TV)" }, ...outputs].map(({ node, name }) => {
+        const one = document.createElement("button");
+        one.type = "button";
+        one.textContent = name;
+        one.setAttribute("aria-pressed", String(node === chosen));
+        one.onclick = () => showLoud(askAgain("loud", { output: node }));
+        return one;
+      }));
+      $("outs-line").textContent = line || "";
+      $("outs-line").hidden = !line;
+    }
     if (Date.now() < moving) return;
     slider.value = level;
     $("loud").querySelector("output").textContent = level ? `${level} %` : "silent";

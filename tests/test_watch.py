@@ -284,18 +284,19 @@ def test_the_switch_ends_the_sound_as_well(watch):
         assert answer.read() == b""
 
 
-def test_the_page_changes_how_loud_the_raspberry_pi_is(watch):
+def test_the_page_changes_how_loud_the_raspberry_pi_is_and_where_it_plays(watch):
     class Sound:
-        state, there = (40, False), True
+        asked = []
 
-        def put(self, level):
-            self.state = level, False
+        def page(self, words):
+            self.asked.append(words)
+            return {"level": 40, "there": True}
 
     phone, watch.sound = Phone(watch).enter(), Sound()
     assert phone.do("loud") == {"level": 40, "there": True}
-    assert phone.do("loud", level=75)["level"] == 75 == phone.do("loud", level=900)["level"]
-    watch.sound.state = 75, True
-    assert phone.do("loud")["level"] == 0, "nobody hears anything of it"
+    phone.do("loud", level=75)
+    phone.do("loud", output="jack", test=True)
+    assert Sound.asked == [{}, {"level": 75}, {"output": "jack"}], "and where it comes out, but it never plays a test in the middle of a film"
 
 
 def test_without_the_service_there_is_no_page_about_it(tmp_path):
