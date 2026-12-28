@@ -77,9 +77,10 @@ function full(is) {
 /** Linux needs a moment for a new device, and the first press would be lost. So they are there as soon as the page shows them, and stay as long as it does. */
 function greet() {
   if (document.hidden || !active()) return;
+  const had = uses.pads;
   uses.glass ||= matchMedia("(any-pointer: coarse)").matches && mode !== "buttons";
-  uses.pads ||= !pad.hidden && Boolean(pad.children.length) || pads > 0;
-  if (uses.glass || uses.pads || uses.keys || uses.mouse) note();
+  uses.pads = !pad.hidden && Boolean(pad.children.length) || pads > 0 || down.size > 0 || Object.keys(lean).length > 0 || here.has("keyboard") && !literal();     // otherwise this would be one more player that nobody plays
+  if (had || uses.glass || uses.pads || uses.keys || uses.mouse) note();
 }
 setInterval(greet, AWAKE);
 const active = () => !$("look").hidden && hands;

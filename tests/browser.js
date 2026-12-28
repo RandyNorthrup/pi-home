@@ -1,11 +1,11 @@
 "use strict";
 
-/* A very small stand-in for a browser, for test_pages.py: node browser.js WEB PAGE.
+/* A very small stand-in for a browser, for test_pages.py: node browser.js WEB PAGE [SCENE] [NEWS].
    It has a clock of its own, so minutes take no time. It runs a scene for the page and
    writes down when the page has asked the Raspberry Pi for something, as JSON. */
 
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const [, , web, page] = process.argv;
+const [, , web, page, scene = page, news = "{}"] = process.argv;
 
 /* ---------- the clock ---------- */
 let now = 1e12, timers = [], number = 0;
@@ -28,51 +28,60 @@ async function pass(seconds) {
 /* ---------- the page ---------- */
 const parts = {}, listeners = [];
 function part(id = "") {
-  const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false };
-  its.replaceChildren = (...children) => { its.children = children; };
-  its.append = (...children) => { its.children.push(...children); };
-  its.prepend = (...children) => { its.children.unshift(...children); };
+  const its = { id, hidden: false, textContent: "", className: "", value: "", children: [], disabled: false, dataset: {}, above: null };
+  const own = (children) => { for (const child of children) if (child && typeof child === "object") child.above = its; return children; };
+  its.replaceChildren = (...children) => { its.children = own(children); };
+  its.append = (...children) => { its.children.push(...own(children)); };
+  its.prepend = (...children) => { its.children.unshift(...own(children)); };
   its.querySelector = () => part();
   its.querySelectorAll = () => [];
+  its.closest = (which) => { for (let one = its; one; one = one.above) if (which.startsWith(".") && one.className.split(" ").includes(which.slice(1))) return one; return null; };
   const classes = new Set();
-  its.classList = { add: (name) => classes.add(name), remove: (...names) => { for (const name of names) classes.delete(name); }, contains: (name) => classes.has(name), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; } };
-  its.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1600, height: 900 });
-  its.setPointerCapture = () => {};
-  its.style = {};
+  its.classList = { add: (name) => classes.add(name), remove: (...names) => { for (const name of names) classes.delete(name); }, contains: (name) => classes.has(name) || its.className.split(" ").includes(name), toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); return on; } };
+  its.getBoundingClientRect = () => its.box || { left: 0, top: 0, width: 1600, height: 900 };
+  its.setPointerCapture = its.setSelectionRange = () => {};
+  its.showModal = () => { its.open = true; };
+  its.close = () => { its.open = false; };
+  its.style = { setProperty: (name, value) => { its.style[name] = value; }, removeProperty: (name) => { delete its.style[name]; } };
   its.events = {};
-  its.addEventListener = (what, work) => { its.events[what] = work; };
+  its.addEventListener = (what, work, options) => { const before = options?.once ? null : its.events[what]; its.events[what] = before ? (event) => { before(event); work(event); } : work; };
   its.setAttribute = its.removeAttribute = its.load = its.blur = () => {};
   its.play = async () => {};
   its.focus = () => {};
   its.previousElementSibling = {};
+  Object.defineProperty(its, "firstChild", { get: () => its.children[0] });
   return its;
 }
 const html = fs.readFileSync(path.join(web, `${page}.html`), "utf8");
 const sections = [...html.matchAll(/<section id="(\w+)"/g)].map((found) => found[1]);
 for (const [, , id, more] of html.matchAll(/<(\w+)[^>]*?\sid="([\w-]+)"([^>]*)>/g)) parts[id] = Object.assign(part(id), { hidden: /\shidden/.test(more) });
 const document = {
-  hidden: false, createElement: () => part(), getElementById: (id) => parts[id] || null, querySelector: () => part(),
+  hidden: false, createElement: () => part(), createElementNS: () => part(), documentElement: part(), getElementById: (id) => parts[id] || null, querySelector: (which) => (which.startsWith("dialog") ? null : part()),
   querySelectorAll: (which) => (which === "main > section" ? sections.map((id) => parts[id]) : []),
   addEventListener: (what, work) => { if (what === "visibilitychange") listeners.push(work); }, body: part(), activeElement: null,
 };
 const see = async (seen) => { document.hidden = !seen; for (const work of listeners) work(); await settle(); };
 
 /* ---------- the Raspberry Pi ---------- */
-const pi = { nacl: null, asked: [], state: null, controllers: 0 };
+const pi = { nacl: null, asked: [], state: null, news: JSON.parse(news), replies: {}, known: true, answer: { left: 60, alone: true, others: false } };
+/** The Raspberry Pi tells by itself what changes. */
+class EventSource { constructor() { pi.line = this; } }
+const tell = async (fresh) => { Object.assign(pi.news, fresh); pi.line.onmessage({ data: JSON.stringify(pi.news) }); await settle(); };
 const answer = (value) => ({ ok: true, status: 200, json: async () => value });
 const text = (bytes) => Buffer.from(bytes).toString("base64");
 async function fetch(address, options = {}) {
   const asked = { at: Math.round((now - 1e12) / 100) / 10, address };
   pi.asked.push(asked);
   if (address === "/api/apps") return answer({ apps: [], starting: "", network: true, bluetooth: true, store: false, storage: true, room: "" });
-  if (address === "/api/hello") return answer({ key: text(shared), shown: false, on: true, app: "", hands: true, controllers: pi.controllers });
+  if (address === "/api/hello") return answer({ key: text(shared), shown: false, on: true, app: "", hands: true, ...pi.news });
+  if (address === "/api/ask") return answer(pi.answer);
   if (address.startsWith("/live.mp4")) return film(asked, options.signal);
   if (address !== "/api/do") return answer({});
   const bytes = Buffer.from(JSON.parse(options.body).sealed, "base64"), box = pi.nacl.box;
   const message = JSON.parse(Buffer.from(box.open.after(new Uint8Array(bytes.subarray(24)), new Uint8Array(bytes.subarray(0, 24)), shared)).toString());
   Object.assign(asked, { what: message.do, with: message.with });
   const nonce = new Uint8Array(24);
-  const sealed = box.after(new Uint8Array(Buffer.from(JSON.stringify({ to: message.count, value: { value: pi.state } }))), nonce, shared);
+  const sealed = box.after(new Uint8Array(Buffer.from(JSON.stringify({ to: message.count, value: { value: pi.replies[message.do] ?? pi.state } }))), nonce, shared);
   return answer({ sealed: text(Buffer.concat([nonce, sealed])) });
 }
 
@@ -90,14 +99,14 @@ class MediaSource {
 }
 
 const shared = new Uint8Array(32).fill(7);
-const kept = { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
-const everywhere = {}, pads = [];
+const kept = scene === "enter" ? {} : { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
+const everywhere = {}, pads = [], stored = {};
 class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
   document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console: { ...console, info: console.error }, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
-  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, matchMedia: () => ({ matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
+  sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/", hostname: "pi", origin: "http://pi:8082" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
+  localStorage: { getItem: (name) => stored[name] ?? null, setItem(name, value) { stored[name] = String(value); }, removeItem(name) { delete stored[name]; } }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, EventSource, matchMedia: () => ({ matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
 });
 world.self = world;
 
@@ -106,6 +115,8 @@ const DEVICE = { id: "AA", name: "Pad", kind: "Controller", paired: false, conne
 const calm = { busy: "", note: "", good: true, question: "", typing: "", devices: [DEVICE] };
 const FOLDER = { path: "Games", looking: false, gone: false, size: 14e6, more: 0, items: [
   { name: "Old", label: "Old", size: 9e6, files: 7, folder: true, mark: "AAAAAAAA" }, { name: "big.nes", label: "big.nes", size: 5e6, files: 1, folder: false, mark: "BBBBBBBB" }] };
+const key = async (what, name) => { everywhere[what]({ key: name, code: name, target: { closest: () => null }, preventDefault() {} }); await settle(); };
+const touch = async (part, what, x, y, id = 5, target = part) => { part.events[what]?.({ pointerId: id, pointerType: "touch", clientX: x, clientY: y, button: 0, target, preventDefault() {} }); await settle(); };
 const click = async (id) => { parts[id].onclick(); await settle(); };
 const scenes = {
   async index() { await pass(10); await see(false); await pass(600); await see(true); },
@@ -139,14 +150,16 @@ const scenes = {
     await click("clear");
     await click("clean-go");
   },
+  /* A phone, or a computer once it presses a key. What it shows is written down as [picture, buttons, line]. */
   async watch() {
-    const key = async (what, name) => { everywhere[what]({ key: name, code: name, target: { closest: () => null }, preventDefault() {} }); await settle(); };
+    const shows = () => said.push([!parts.look.hidden, !parts.pad.hidden, parts.line.textContent]);
     parts.screen.buffered = { length: 1, start: () => 0, end: () => (now - 1e12) / 1000 };
     Object.assign(parts.screen, { currentTime: 0, readyState: 4 });
     await pass(1);
     parts.screen.currentTime = 0.99;
     await pass(4);
-    said.push(parts.look.hidden, parts.pad.hidden, parts.say.textContent, Math.round(parts.screen.currentTime * 10) / 10);
+    shows();
+    said.push(parts.say.textContent, Math.round(parts.screen.currentTime * 10) / 10);
     await key("keydown", "ArrowRight");
     await key("keydown", "Enter");
     await pass(1);
@@ -161,25 +174,85 @@ const scenes = {
     await key("keydown", "x");      // a tap between two steps of the network
     await key("keyup", "x");
     await pass(1);
-    const finger = async (what, x, y) => { parts.screen.events[what]({ pointerId: 5, clientX: x, clientY: y, button: 0, preventDefault() {} }); await settle(); };
-    await finger("pointerdown", 400, 450);
-    for (let step = 1; step <= 10; step += 1) { await finger("pointermove", 400 + step * 80, 450); await pass(0.01); }
-    await finger("pointerup", 1200, 450);
+    shows();
+    await touch(parts.screen, "pointerdown", 400, 450);
+    for (let step = 1; step <= 10; step += 1) { await touch(parts.screen, "pointermove", 400 + step * 80, 450); await pass(0.01); }
+    await touch(parts.screen, "pointerup", 1200, 450);
     await pass(1);
-    said.push(parts.pad.hidden);
-    pi.controllers = 1;
+    shows();
+    await tell({ real: ["controller"] });
+    shows();
     await pass(3);
-    said.push(parts.pad.hidden, parts.spare.hidden);
-    pi.controllers = 0;
+    await tell({ real: [] });
+    shows();
     await pass(3);
-    said.push(parts.pad.hidden);
-    pads.push({ connected: true, mapping: "standard", buttons: [{ value: 1 }], axes: [0.5, 0, 0, 0] });
+    pads.push({ connected: true, mapping: "standard", buttons: [{ value: 1 }, { value: 0 }, { value: 0 }, { value: 0 }], axes: [0.5, 0, 0, 0] });
     everywhere.gamepadconnected();
     await pass(1);
-    said.push(parts.pad.hidden);
+    shows();
     pads.pop();
     await pass(1);
-    said.push(parts.pad.hidden);
+    shows();
+  },
+  /* Everything that can be there instead of the buttons, and a touch that brings them back. */
+  async around() {
+    await pass(1);
+    for (const one of ["controller", "keyboard", "mouse", "touch", "remote"]) {
+      await tell({ real: [one] });
+      const gone = parts.pad.hidden, words = parts.line.textContent;
+      await touch(parts.screen, "pointerdown", 400, 450);
+      await touch(parts.screen, "pointerup", 400, 450);
+      const back = !parts.pad.hidden;
+      await pass(30);
+      const stays = !parts.pad.hidden;
+      await tell({ app: pi.news.app });
+      await tell({ real: [one, "mouse2"] });
+      const again = parts.pad.hidden;
+      await tell({ real: [] });
+      said.push([one, gone, words, back, stays, again, !parts.pad.hidden]);
+    }
+  },
+  /* Fingers on the buttons. The stand-in has no layout, so each button gets a place here, in a row. */
+  async fingers() {
+    await pass(1);
+    const all = [], find = (one) => { if (one.dataset.key) all.push(one); one.children.forEach(find); };
+    find(parts.pad);
+    all.forEach((one, at) => { one.box = { left: at * 100, top: 0, width: 100, height: 100 }; });
+    said.push(all.map((one) => [one.dataset.key, one.children.map((words) => words.textContent).join(" ")]));
+    const at = (name) => all.findIndex((one) => one.dataset.key === name) * 100 + 50, group = all.find((one) => one.dataset.key === "a").above, face = (name) => [group.children.find((one) => one.dataset.key === name), at(name)];
+    const hold = async (id, name) => { const [one, x] = face(name); await touch(parts.pad, "pointerdown", x, 50, id, one); await pass(0.2); };
+    await hold(1, "a");
+    await touch(parts.pad, "pointermove", at("b"), 50, 1, parts.pad);           // it slides to the next one
+    await pass(0.2);
+    await hold(2, "a");
+    await touch(parts.pad, "pointerup", at("b"), 50, 1, parts.pad);
+    await pass(0.2);
+    await touch(parts.pad, "pointermove", (at("a") + at("b")) / 2, 50, 2, parts.pad);        // between two
+    await pass(0.2);
+    await tell({ app: "Other", controls: { ...pi.news.controls, buttons: { a: "Jump" } } });       // other buttons, while a finger is down
+    await pass(0.2);
+  },
+  /* A phone that is not in yet. */
+  async enter() {
+    await pass(2);
+    const how = () => said.push([parts.how.textContent, ...parts.ways.children.map((one) => one.children[0].textContent)]);
+    how();
+    await tell({ app: "Arcade" });
+    how();
+    await tell({ real: ["controller"] });
+    how();
+    await tell({ app: "", display: false, real: [], hotspot: "" });
+    how();
+    await tell({ hotspot: "Pi" });
+    how();
+    said.push(parts.ways.children[0].children.at(-1).textContent);
+    pi.answer = { ...pi.answer, others: true };
+    await pass(1);
+    how();
+    said.push(parts["show-code"].hidden);
+    pi.answer = { left: 0, alone: true, others: false };
+    await pass(60);
+    said.push(parts["show-code"].hidden);
   },
   async sound() {
     await pass(10);
@@ -255,6 +328,6 @@ if (page === "storage") {
     if (script === "nacl.js") pi.nacl = vm.runInContext("nacl", world);
   }
   await settle();
-  await scenes[page]();
+  await scenes[scene]();
   console.log(JSON.stringify({ asked: pi.asked, said }));
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -488,6 +488,8 @@ class Watch:
         good = True
         if down is not None:
             good = self.hands.hold(key, down, sticks) and (self.hands.player(key) or True)
+        elif self.hands.player(key) and "controller" in presence.inputs():
+            self.hands.drop(key)        # somebody has a real one now. For a game, this one would still be the first player
         for told, does in ((fingers, lambda: self.hands.touch(key, fingers)), (keys, lambda: self.hands.keys(key, keys)),
                            (mouse, lambda: self.hands.point(*mouse["at"], mouse.get("down", []), mouse.get("wheel", 0)))):
             if told is not None:

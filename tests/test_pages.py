@@ -7,15 +7,20 @@ import subprocess
 
 import pytest
 
+from pi_home.controls import HOME, read
 from pi_home.server import WEB
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="there is no Node.js")
 
 
-def visit(page):
-    """(what the page has asked for, what it has shown) in the scene of browser.js."""
-    answer = subprocess.run([NODE, str(Path(__file__).with_name("browser.js")), str(WEB), page], capture_output=True, encoding="utf-8", timeout=60, check=False)
+NEWS = {"on": True, "app": "", "page": False, "hands": True, "display": True, "real": [], "controls": HOME, "colors": None, "asking": False, "came": 0, "hotspot": "", "supply": []}
+NINTENDO = read({"name": "Super Nintendo", "buttons": {"a": "B", "b": "A", "x": "Y", "y": "X", "lb": "L", "rb": "R", "select": "Select", "start": "Start"}})
+
+
+def visit(page, scene="", **news):
+    """(what the page has asked for, what it has shown) in the scene of browser.js. ``news``: how things are at the Raspberry Pi in the beginning."""
+    answer = subprocess.run([NODE, str(Path(__file__).with_name("browser.js")), str(WEB), page, scene or page, json.dumps(NEWS | news)], capture_output=True, encoding="utf-8", timeout=60, check=False)
     assert not answer.returncode, answer.stderr
     seen = json.loads(answer.stdout)
     return seen["asked"], seen["said"]
@@ -33,9 +38,13 @@ def test_a_page_that_nobody_sees_asks_for_nothing(page):
     assert between(asked, 609.9, 610), "and at once when somebody looks at it again"
 
 
+def holds(asked, start=0, end=9999):
+    return [(one["at"], one["with"]) for one in between(asked, start - 0.01, end) if one.get("what") == "hold"]
+
+
 def test_the_video_runs_only_while_somebody_sees_it():
     asked, said = visit("watch")
-    assert said[:3] == [False, False, ""] and 0 < 5 - said[3] <= 1.5, "the picture and the buttons are there, and the player stays close to the newest picture"
+    assert said[0] == [True, True, ""] and said[1] == "" and 0 < 5 - said[2] <= 1.5, "the picture and the buttons are there, and the player stays close to the newest picture"
     films = [one for one in asked if one["address"].startswith("/live.mp4")]
     assert [(one["at"] < 1, one.get("end")) for one in films] == [(True, 12), (False, None)], "a phone in a pocket gets no video, and it begins again by itself"
     assert films[1]["at"] == 612
@@ -43,11 +52,11 @@ def test_the_video_runs_only_while_somebody_sees_it():
 
 def test_a_button_is_held_as_long_as_the_finger_is_there():
     asked, _ = visit("watch")
-    held = [(one["at"], one["with"]["down"]) for one in asked if one.get("what") == "hold" and one["at"] < 670]
+    held = [(at, words["down"]) for at, words in holds(asked, 0, 670)]
     assert held[0] == (0, []), "the controller is there before the first press, because Linux needs a moment for a new one"
-    held = held[1:]
-    first = [down for at, down in held if at < 6]
-    assert first[0] == ["right"] and all(down == ["a", "right"] for down in first[1:]) and len(first) >= 5 and held[1][0] == 5, "a second one goes at once, and both are told again and again, or Pi Home would let go"
+    held = [one for one in held if one[0] >= 5]
+    first = [down for at, down in held if at < 6 and down]
+    assert first[0] == ["right"] and all(down == ["a", "right"] for down in first[1:]) and len(first) >= 5 and max(at for at, down in held if down == ["right"] and at < 6) == 5, "a second one goes at once, and both are told again and again, or Pi Home would let go"
     assert {tuple(down) for at, down in held if 6.2 < at < 7} == {("right",)}, "one of them is let go"
     assert [down for at, down in held if 7 < at < 600][-1] == [] and not [at for at, _ in held if 7.2 < at < 612], "everything is let go when the page is not in front, and then it is quiet"
     later = [(at, down) for at, down in held if at > 612]
@@ -56,34 +65,69 @@ def test_a_button_is_held_as_long_as_the_finger_is_there():
 
 def test_a_short_tap_is_not_lost():
     asked, _ = visit("watch")
-    late = [one for one in asked if one.get("what") == "hold" and 670 <= one["at"]]
-    tap = [one for one in late if one["at"] < 672.5][:2]
-    assert [one["with"]["down"] for one in tap] == [["x"], []] and 0 < tap[1]["at"] - tap[0]["at"] < 0.2, "it is down long enough for a game to see it"
+    tap = holds(asked, 670, 672.5)[:2]
+    assert [words["down"] for _, words in tap] == [["x"], []] and 0 < tap[1][0] - tap[0][0] < 0.2, "it is down long enough for a game to see it"
 
 
 def test_a_finger_on_the_picture_is_one_on_the_display():
     asked, _ = visit("watch")
-    fingers = [one["with"]["fingers"] for one in asked if one.get("what") == "hold" and one["at"] > 672.5]
+    fingers = [words["fingers"] for _, words in holds(asked, 672.5) if "fingers" in words]
     lifted = fingers.index({})
     assert fingers[0] == {"5": [0.25, 0.5]} and fingers[lifted - 1] == {"5": [0.75, 0.5]} and not any(fingers[lifted:]), "it lands, and leaves where it was"
     assert 3 <= lifted <= 6, "not every step of it is told, only the newest place"
 
 
-def test_the_buttons_go_while_there_is_a_real_controller():
+def test_the_buttons_go_while_there_is_something_better():
     _, said = visit("watch")
-    assert said[4:8] == [False, True, False, False], "they are there, then they are not and the page tells why, and then they are back"
-    assert said[8:] == [True, False], "the same for a controller at the phone itself"
+    assert said[3][:2] == [True, False], "a computer with a keyboard needs no buttons on the glass"
+    assert said[4] == [True, True, ""], "but a finger on the picture does"
+    assert said[5][:2] == [True, False] and said[5][2].startswith("A controller is there") and said[6] == [True, True, ""], "a real controller comes and goes"
+    assert said[7][:2] == [True, False] and said[8] == [True, True, ""], "the same for a controller at the phone itself"
     asked, _ = visit("watch")
-    alone = [one["with"] for one in asked if one.get("what") == "hold" and "down" not in one["with"]]
-    assert alone == [{"fingers": {}}], "and then this phone is no second player"
+    alone = [words for _, words in holds(asked, 673) if "down" not in words]
+    assert alone and all(words == {"fingers": {}} for words in alone), "and then this phone is no second player"
+
+
+def test_every_kind_of_input_takes_the_buttons_away_and_a_touch_brings_them_back():
+    _, said = visit("watch", "around")
+    assert [one[0] for one in said] == ["controller", "keyboard", "mouse", "touch", "remote"]
+    for name, gone, words, *others in said:
+        assert gone and words.endswith("so the buttons are gone. Touch the picture to see them."), name
+        assert others == [True, True, True, True], f"{name}: a touch brings them back, they stay until something changes, and are there again in the end"
 
 
 def test_a_controller_at_the_phone_is_one_at_the_display():
     asked, _ = visit("watch")
-    last = [one["with"] for one in asked if one.get("what") == "hold"][-1]
-    before = [one["with"] for one in asked if one.get("what") == "hold" and one["with"].get("sticks")]
-    assert before[-1]["sticks"] == {"left": [0.5, 0]} and any(one["down"] == ["a"] for one in before)
-    assert last["down"] == [] and last["sticks"] == {}, "once it is gone, nobody runs on"
+    all_of_them = [words for _, words in holds(asked)]
+    leaning = [words for words in all_of_them if words.get("sticks")]
+    assert leaning[-1]["sticks"] == {"left": [0.5, 0]} and any(words["down"] == ["a"] for words in leaning)
+    assert all_of_them[-1]["down"] == [] and all_of_them[-1]["sticks"] == {}, "once it is gone, nobody runs on"
+
+
+def test_the_buttons_have_the_names_of_the_console_and_only_those_are_there():
+    _, said = visit("watch", "fingers", app="Arcade", controls=NINTENDO)
+    assert {key: words.strip() for key, words in said[0]} == NINTENDO["buttons"]
+
+
+def test_a_finger_slides_from_one_button_to_the_next_and_two_can_be_down():
+    asked, _ = visit("watch", "fingers", app="Arcade", controls=NINTENDO)
+    steps = []
+    for _, words in holds(asked, 1):
+        if not steps or steps[-1] != words["down"]:
+            steps.append(words["down"])
+    assert steps[-1] == [], "other buttons have come, and nothing hangs"
+    assert [step for step in steps if step][:4] == [["a"], ["b"], ["a", "b"], ["a"]] and steps[-2] == ["a", "b"], "between two of them it means both"
+
+
+def test_the_page_tells_only_the_ways_in_that_there_are():
+    _, said = visit("watch", "enter")
+    assert said[0] == ["The display of the Raspberry Pi shows six letters and digits. Type them here."]
+    assert said[1] == ["Arcade is on and has the display, so it cannot show a code at the moment.", "With the display"]
+    assert said[2] == ["Somebody with the controller of the Raspberry Pi can let this device in.", "With the controller", "With the display"]
+    assert said[3][0] == said[4][0] == "The Raspberry Pi has no display that could show a code." and said[3][1:] == said[4][1:] == ["With its own Wi-Fi", "With a controller or a keyboard"]
+    assert "Join the Wi-Fi Pi" in said[5]
+    assert said[6][0] == "A phone or computer that is in already shows six letters and digits now. Type them here."
+    assert said[7:] == [True, False], "nobody can say yes any more after a minute, and then the page offers to ask again"
 
 
 def test_the_page_about_the_storage_asks_before_it_deletes():
