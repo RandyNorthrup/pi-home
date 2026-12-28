@@ -210,6 +210,20 @@ def test_settings_power_and_the_codes_for_phones(show):
     assert screen.result == ("power", "poweroff")
 
 
+def test_work_while_nobody_is_here_can_be_turned_off_if_an_app_has_some(show, install):
+    label = "Apps work while nobody is here"
+    screen = show()
+    screen.settings_panel()
+    assert label not in [choice.label for choice in screen.panel.choices], "no app has such work"
+    install("Worker", idle=["python3", "work.py"])
+    screen.renew(apps.find())
+    screen.settings_panel(label)
+    row = screen.panel.choices[screen.panel.focus]
+    assert row.label == label and row.value() == "On"
+    press(screen, "RETURN")
+    assert row.value() == "Off" and Settings().idle == "off" and screen.panel is not None
+
+
 def test_the_mouse(show):
     screen = show()
 

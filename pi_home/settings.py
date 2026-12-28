@@ -9,17 +9,18 @@ import threading
 log = logging.getLogger(__name__)
 
 FILE = Path.home() / ".pi_home.json"
-OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never"), "watch": ("on", "off")}
+OPTIONS = {"theme": ("light", "dark"), "start": ("home", "last"), "saver": (3, 10, 1), "hotspot": ("automatic", "always", "never"), "watch": ("on", "off"), "idle": ("on", "off")}
 # The first one counts until somebody chooses.
 # saver: minutes without a touch until the screen saver comes
 # hotspot: "automatic" means that it is on while there is no other network
 # watch: whether phones and computers may show the display
+# idle: whether apps may work while nobody uses the Raspberry Pi
 
 
 class Settings:
     def __init__(self, path=None):
         self.path = path or FILE
-        self.theme, self.start, self.saver, self.hotspot, self.watch = (options[0] for options in OPTIONS.values())
+        self.theme, self.start, self.saver, self.hotspot, self.watch, self.idle = (options[0] for options in OPTIONS.values())
         self._lock = threading.Lock()
         self.running = ""       # the app that is on, to go on with it after a power cut
         self.sound = ""         # the output for sound that somebody has chosen (see sound.py)

@@ -276,6 +276,7 @@ class Screen:
             Choice("Theme", turn("theme"), lambda: settings.theme.capitalize()),
             Choice("Screen saver after", turn("saver"), lambda: f"{settings.saver} minute{'s' if settings.saver > 1 else ''}"),
             Choice("After power comes back", turn("start"), lambda: "Home screen" if settings.start == "home" else "The app that was on"),
+            *([Choice("Apps work while nobody is here", turn("idle"), lambda: settings.idle.capitalize())] if any(app.idle for app in self.apps) else []),
             *([Choice("Files", self.adding.from_settings, self.adding.short)] if self.desk is not None else []),
             Choice("Network", self.connect.show, self.connect.short),
             *([Choice("Bluetooth", self.devices.from_settings, self.devices.short)] if self.radio.now.there else []),

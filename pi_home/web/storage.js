@@ -60,6 +60,7 @@ function showApp(now) {
   if (!thing) { app = ""; if (!$("app").hidden) open("card"); return; }
   put("app-name", thing.name);
   for (const what of ["code", "data", "cache"]) $(`app-${what}`).textContent = thing[what] ? size(thing[what]) : "Nothing";
+  $("app-costly").replaceChildren(...thing.costly.map((one) => (one.size && !now.busy ? row("button", one.title, `${size(one.size)} \u203a`, () => part_with(one)) : row("div", one.title, one.size ? size(one.size) : "Nothing"))));
   $("clear").hidden = Boolean(now.busy) || !thing.cache;
   $("clear").textContent = `Clear the cache, frees ${size(thing.cache)}`;
   $("uninstall").hidden = !now.shop || Boolean(now.busy);
@@ -137,6 +138,15 @@ function walk(way) {
   act();
 }
 
+/** The question before something goes that an app needs hours to make again. */
+function part_with(one) {
+  doomed = { hoard: one.path };
+  put("sure-title", `Delete \u201c${one.title}\u201d?`);
+  $("sure-names").replaceChildren();
+  put("sure-text", `${one.loss} This frees ${size(one.size)}. Your files, saves and settings stay.`);
+  open("sure");
+}
+
 function sure(title, items, path, after) {
   doomed = { path, marks: items.map((item) => item.mark).join(""), after };
   put("sure-title", title);
@@ -164,8 +174,9 @@ $("delete").onclick = () => {
   sure(`Delete ${chosen.length === 1 ? "this file" : many(chosen.length)}?`, chosen, here().path, trail);
 };
 $("whole").onclick = () => sure("Delete this folder?", [here().item], trail[trail.length - 2].path, trail.slice(0, -1));
-$("sure-no").onclick = () => open("folder");
+$("sure-no").onclick = () => open(doomed.hoard ? "app" : "folder");
 $("sure-go").onclick = () => {
+  if (doomed.hoard) { open("app"); act("drop", { id: app, path: doomed.hoard }); return; }
   const { path, marks, after } = doomed;
   trail = after;
   marked.clear();

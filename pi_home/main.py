@@ -22,6 +22,7 @@ from . import apps as shelf, console, network, presence, remote, system
 from .bluetooth import Bluetooth
 from .button import HomeButton
 from .files import Files
+from .idle import Idle
 from .keeper import Keeper
 from .screen import Screen, run
 from .server import Page
@@ -52,6 +53,7 @@ class Home:
         self.sound.start()
         self.supply, self.weak, self.told = Supply(), None, False      # weak: (app, seconds without enough power, seconds) of the last app, until somebody has seen it
         self.supply.start()
+        self.idle = Idle(settings, self.supply)     # what apps do while nobody is here
         self.button = HomeButton(volume=self.sound.press)
         self.button.start()
         self.net, self.door = network.Plain(), None
@@ -147,12 +149,14 @@ class Home:
                 screen.result = "renew", None
             if self.over.is_set():
                 screen.result = "end", None
+            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming()), self.files.place)
 
         self.stage = screen, page
         result = "end", None
         try:
             result = run(screen, ask)
         finally:
+            self.idle.end()
             if result[0] != "start" or not result[1].handover or os.name != "posix":
                 self.leave()
         return None if result[0] == "end" else result
