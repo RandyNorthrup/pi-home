@@ -40,7 +40,7 @@ class Output:
 class Bluez:
     def __init__(self):
         self.known = {"/org/bluez": {}, RADIO: {ADAPTER: {"Alias": "Pi", "Powered": False}}}
-        self.changed, self.lines, self.helpers, self.wrong = [], [], [], {}
+        self.changed, self.lines, self.helpers, self.wrong, self.radios = [], [], [], {}, []
         self.output, self.silent, self.after = None, False, lambda: None
 
     def path(self, address):
@@ -107,6 +107,7 @@ def bluez(monkeypatch, tmp_path):
     monkeypatch.setattr(bluetooth, "objects", lambda: bluez.known)
     monkeypatch.setattr(bluetooth, "begin", bluez.begin)
     monkeypatch.setattr(bluetooth, "helper", bluez.helper)
+    monkeypatch.setattr(bluetooth, "hear_endings", bluez.radios.append)
     monkeypatch.setattr(bluetooth.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(bluetooth.nm, "switch_bluetooth", lambda on: bluez.changed.append(("network", on)))
     yield bluez
@@ -482,10 +483,53 @@ def test_the_code_for_a_keyboard(radio, bluez):
     assert until(lambda: bluez.lines[-1] == "0000")
 
 
+def test_the_log_tells_why_a_connection_has_ended(monkeypatch, caplog):
+    """The messages are as the kernel sends them: an event, number 5, its length, whether that has worked, two bytes for the connection, and the reason."""
+    caplog.set_level("INFO")
+    lost, off, strange = b"\x04\x05\x04\x00\x0b\x00\x08", b"\x04\x05\x04\x00\x0b\x00\x15", b"\x04\x05\x04\x00\x0b\x00\x77"
+    told, asked = [lost, b"\x04\x05\x04\x0c\x0b\x00\x08", b"\x04\x03\x0b" + bytes(11), b"\x04\x05", off, strange, b""], []
+
+    class Line:
+        def __init__(self, *kind):
+            asked.append(kind)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def setsockopt(self, *words):
+            asked.append(words)
+
+        def bind(self, place):
+            asked.append(place)
+
+        def recv(self, _most):
+            return told.pop(0)
+
+    monkeypatch.setattr(bluetooth, "socket", SimpleNamespace(socket=Line, AF_BLUETOOTH=31, SOCK_RAW=3, BTPROTO_HCI=1, SOL_HCI=0, HCI_FILTER=2))
+    monkeypatch.setattr(bluetooth.os, "getloadavg", lambda: (3.94, 1, 1), raising=False)
+    bluetooth.hear_endings("hci1")
+    assert asked == [(31, 3, 1), (0, 2, bytes.fromhex("10000000200000000000000000000000")), (1,)]
+    assert caplog.messages == ["a Bluetooth connection has ended: reason 0x08, the link was lost. Load 3.9", "a Bluetooth connection has ended: reason 0x15, the other side switches off. Load 3.9",
+                               "a Bluetooth connection has ended: reason 0x77, whatever that is. Load 3.9"]
+    monkeypatch.setattr(bluetooth, "socket", SimpleNamespace())
+    bluetooth.hear_endings("hci0")
+    assert len(caplog.messages) == 3, "a computer without BlueZ does without"
+
+
 def test_no_radio(radio, bluez):
-    del bluez.known[RADIO]
+    assert until(lambda: bluez.radios == ["hci0"]), "once for each radio, and not at each look"
+    taken = bluez.known.pop(RADIO)
     later(radio)
     assert not radio.now.there and not radio.now.devices
+    bluez.known[RADIO] = taken
+    later(radio)
+    later(radio)
+    assert until(lambda: bluez.radios == ["hci0", "hci0"]), "it has been pulled out, and is there again"
+    del bluez.known[RADIO]
+    later(radio)
     radio.show(True)
     later(radio)
     assert not radio.now.good and not radio.now.visible

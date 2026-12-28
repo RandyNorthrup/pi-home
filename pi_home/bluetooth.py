@@ -19,9 +19,12 @@ All changes happen in one thread. Others read ``now`` and call the first few met
 from collections import deque
 from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import threading
 import time
@@ -64,6 +67,8 @@ ENDS = re.compile(r"Request cancell?ed")
 FACTS = re.compile(r'"(Address|AddressType|Name|Alias|Icon)" s "((?:[^"\\]|\\.)*)"|"(Paired|Connected|Powered)" b (true|false)|"(Percentage|Class|RSSI)" [yun] (-?\d+)', re.DOTALL)
 SINK = '"0000110b-0000-1000-8000-00805f9b34fb"'     # the service of everything that plays music
 SCREENS = 0x09, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12     # TVs, cameras and toys have the same icon as speakers. This is what tells them apart
+REASONS = {0x05: "it has another key", 0x08: "the link was lost", 0x13: "the other side has ended it", 0x14: "the other side has no room for it", 0x15: "the other side switches off", 0x16: "ended here",
+           0x22: "the other side does not answer", 0x3D: "the link was damaged", 0x3E: "it was never complete"}
 PLACES = re.compile(r'"(/org/bluez[^"\\]*)" \d+ (?="org)|"(org\.bluez\.(?:Adapter1|Device1|Battery1))" \d+ (?=")')
 ESCAPES = re.compile(rb"\\(?:x([0-9a-fA-F]{2})|([0-7]{3})|(.))", re.DOTALL)
 LETTERS = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
@@ -150,6 +155,29 @@ def helper():
 
 def objects():
     return read(ask("call", SERVICE, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects") or "")
+
+
+def ending(told):
+    """What a message of the radio says about a connection that has ended, or nothing if it is about something else."""
+    if len(told) < 7 or told[:2] != b"\x04\x05" or told[3]:
+        return ""
+    return f"reason {told[6]:#04x}, {REASONS.get(told[6], 'whatever that is')}"
+
+
+def hear_endings(radio):
+    """Write down why each connection has ended, until ``radio`` is gone. BlueZ does not tell, and without that nobody knows whether headphones were switched off or got lost.
+
+    The kernel hands out these messages to every program, and it takes no time while nothing ends. They have no name and no address in them.
+    """
+    try:
+        with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as line:
+            line.setsockopt(socket.SOL_HCI, socket.HCI_FILTER, struct.pack("<IIIHxx", 1 << 4, 1 << 5, 0, 0))    # only events, and of them only this one
+            line.bind((int(radio.removeprefix("hci")),))
+            while told := line.recv(260):
+                if why := ending(told):
+                    log.info("a Bluetooth connection has ended: %s. Load %.1f", why, os.getloadavg()[0])
+    except (OSError, ValueError, AttributeError) as error:      # the last one: a computer without BlueZ
+        log.debug("nobody tells why connections end: %r", error)
 
 
 def _built_in(path):
@@ -377,8 +405,10 @@ class Bluetooth(threading.Thread):
     # -- what there is -----------------------------------------------------------------------------
     def _refresh(self):
         self._looked, known = self._clock(), objects()
-        radios = sorted((path for path, its in known.items() if ADAPTER in its), key=lambda path: (_built_in(path), path))
+        radios, before = sorted((path for path, its in known.items() if ADAPTER in its), key=lambda path: (_built_in(path), path)), self._radio
         self._radio = radios[0] if radios else ""
+        if self._radio and self._radio != before:
+            threading.Thread(target=hear_endings, args=(self._radio.rsplit("/", 1)[-1],), daemon=True, name="endings").start()
         if not radios:
             self._devices, self._paths = (), {}
             return
