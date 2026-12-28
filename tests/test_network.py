@@ -285,6 +285,15 @@ def test_with_a_display_it_does_not_come_beside_the_wifi(start):
     assert not run(600).hotspot
 
 
+def test_beside_the_wifi_it_comes_only_once(start):
+    _, keep, run = start(known, is_new=for_a_while, **ONE)
+    assert run(30).hotspot
+    keep.choose("never")
+    assert not run(10).hotspot
+    keep.choose("automatic")
+    assert not run(300).hotspot, "somebody has ended it"
+
+
 def test_it_interrupts_nobody_who_is_watching_over_the_wifi(start):
     watched = [True]
     air, _, run = start(known, is_new=for_a_while, is_watched=lambda: watched[0], **ONE)

@@ -137,7 +137,9 @@ class Viewing(Handler):
     # -- the video and the sound --------------------------------------------------------------
     def _may(self, watch, words):
         self.who, self.since = watch.admits(words.get("ticket", "")), time.monotonic()
-        if watch.on and (self.who is not None or watch.phones.opens(words.get("key", ""))):
+        if self.who is None:
+            self.who = watch.phones.opens(words.get("key", ""))
+        if watch.on and self.who is not None:
             return True
         self.json({"error": "Use the page" if watch.on else "That is turned off at the display"}, 403)
         return False
@@ -470,7 +472,7 @@ class Watch:
         if what == "loud" and self.sound is not None:
             return self._loud(words)
         if what == "link":
-            return {"value": self.phones.link()}
+            return {"value": self.phones.link(key)}
         return {"error": "That is not possible."}
 
     def _put_out(self, key, number):

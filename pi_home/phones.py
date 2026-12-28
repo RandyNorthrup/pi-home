@@ -22,11 +22,11 @@ MOST = 30
 class Phones:
     def __init__(self, path=None):
         self.path, self._lock = path or FILE, threading.Lock()
-        self._known, self._link = {}, ""        # the public key, and (name, since when). link: a secret in the address for programs such as OBS
+        self._known, self._links = {}, {}        # the public key, and (name, since when). links: {a secret in the address for programs such as OBS: the key of the page that has asked for it}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self._known = {str(key): (str(name), int(since)) for key, (name, since) in data["phones"].items()}
-            self._link = str(data["link"])
+            self._links = {str(link): str(key) for link, key in data.get("links", {}).items()} | ({str(data["link"]): ""} if data.get("link") else {})        # once there was one for everybody
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -50,29 +50,41 @@ class Phones:
             self._save()
 
     def forget(self, key=None):
-        """One of them, or all, and then also the address for programs."""
+        """One of them, or all, and with each also the address for programs that it has made."""
         with self._lock:
             if key is None:
-                self._known, self._link = {}, ""
+                self._known, self._links = {}, {}
             else:
                 self._known.pop(key, None)
+                self._links = {link: owner for link, owner in self._links.items() if owner != key}
             self._save()
 
-    def link(self):
+    def link(self, key):
+        """The secret for the programs of this phone."""
         with self._lock:
-            if not self._link:
-                self._link = secrets.token_urlsafe(18)
+            found = next((link for link, owner in self._links.items() if owner == key), None)
+            if found is None:
+                found = secrets.token_urlsafe(18)
+                self._links[found] = key
+                while len(self._links) > MOST:
+                    del self._links[next(iter(self._links))]
                 self._save()
-            return self._link
+            return found
 
     def opens(self, link):
-        return bool(self._link) and isinstance(link, str) and secrets.compare_digest(link.encode(), self._link.encode())
+        """The key of the page that has made this secret, or None if it is none."""
+        found = None
+        if isinstance(link, str):
+            for known, owner in tuple(self._links.items()):
+                if secrets.compare_digest(link.encode(), known.encode()):
+                    found = owner
+        return found
 
     def _save(self):
         fresh = self.path.with_suffix(".new")
         try:
             with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
-                json.dump({"phones": self._known, "link": self._link}, file)
+                json.dump({"phones": self._known, "links": self._links}, file)
                 file.flush()
                 os.fsync(file.fileno())
             fresh.replace(self.path)

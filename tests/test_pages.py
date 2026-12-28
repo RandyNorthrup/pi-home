@@ -109,6 +109,11 @@ def test_the_buttons_have_the_names_of_the_console_and_only_those_are_there():
     assert {key: words.strip() for key, words in said[0]} == NINTENDO["buttons"]
 
 
+def test_nothing_lies_on_the_picture_of_a_menu():
+    _, said = visit("watch", "shares", app="Arcade", controls=NINTENDO | {"menu": True})
+    assert said == [[390, "up", "up", "up"], [568, "beside", "over", "low"], [844, "beside", "over", "low"], [1180, "low", "over", "low"]], "the menu, a game, and the menu for somebody with a controller"
+
+
 def test_a_finger_slides_from_one_button_to_the_next_and_two_can_be_down():
     asked, _ = visit("watch", "fingers", app="Arcade", controls=NINTENDO)
     steps = []

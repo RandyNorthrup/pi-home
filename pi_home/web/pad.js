@@ -147,7 +147,7 @@ const stick = (name, as) => element("div", { className: "stick", data: { stick: 
 /** The display speaks of the letters of a controller. So they stand above a word, but not above the names that a console has for its buttons. */
 const LETTERS = { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT" };
 const button = (key, buttons) => element("button", { type: "button", tabIndex: -1, data: { key } },
-  buttons[key].length > (LETTERS[key]?.length ?? 99) && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
+  buttons[key].length > (LETTERS[key]?.length ?? 99) && !SIGNS[buttons[key]] && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
 /** The four of a PlayStation, because a font makes each of them as large as it likes, and a word that is too long for a round button. */
 const SIGNS = { Favorite: "M12 3.6l2.5 5.4 5.9.7-4.4 4 1.2 5.8-5.2-2.9-5.2 2.9L8 13.7l-4.4-4 5.9-.7z", "\u2715": "M5.5 5.5l13 13M18.5 5.5l-13 13", "\u25cb": "M12 4.5a7.5 7.5 0 1 0 .01 0z", "\u25a1": "M5.5 5.5h13v13h-13z", "\u25b3": "M12 4.2l8 14H4z" };
 function sign(name) {
@@ -183,7 +183,7 @@ function share(wanted) {
   const low = Math.min(across, most - (takes(wanted, LOW)[1] + 2 * GAP) * 16 / 9), beside = Math.min(across - 2 * (takes(wanted, slim(across), true)[0] + 2 * GAP), most);
   return low >= beside ? "low" : "beside";
 }
-const LOW = 150, slim = (across) => Math.max(84, Math.min(150, across * 0.135));
+const LOW = 150, slim = (across) => Math.max(96, Math.min(150, across * 0.135));
 
 function build() {
   const wanted = every() ? EVERYTHING : layout, how = share(wanted);

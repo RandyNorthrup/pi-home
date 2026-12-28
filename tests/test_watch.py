@@ -26,6 +26,9 @@ class Hands:
     def __init__(self):
         self.held = []
 
+    def drop(self, who):
+        self.dropped = who
+
     def hold(self, who, words, sticks):
         self.held.append((words, sticks))
         self.last = who
@@ -100,6 +103,14 @@ class Phone:
 
     def back(self):
         return self._come("/api/return", {"again": True})
+
+    def ask(self, **words):
+        """Asks for a yes from somebody with a controller. If there is one, this phone is in."""
+        status, content, _ = ask(self.watch, "POST", "/api/ask", json.dumps({"key": self.key, **words}))
+        found = json.loads(content)
+        if "session" in found:
+            self.session, self.count = found["session"], 0
+        return found if status == 200 else status
 
     def do(self, what, **words):
         self.count += 1
@@ -178,7 +189,7 @@ def test_the_switch_ends_it_for_everybody(watch):
         watch.lines[0].sendall(b"SECRET")
         assert len(answer.read()) <= 6, "what was on its way may still arrive"
     assert "error" in phone.do("look") and "error" in phone.do("hold", down=["a"])
-    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link()}")[0] == 403
+    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link("K")}")[0] == 403
     assert json.loads(ask(watch, "GET", "/api/hello")[1])["on"] is False
 
 
@@ -225,6 +236,53 @@ def test_who_is_in_lets_another_one_in(watch):
 def test_a_picture_on_the_display_lets_a_phone_in(watch):
     port, _, code = watch.ending().partition("/#")
     assert port == f":{watch.port}" and Phone(watch)._come("/api/enter", {"code": code}) == 200
+
+
+def test_somebody_with_a_controller_lets_a_phone_in(watch, caplog):
+    caplog.set_level("INFO")
+    phone = Phone(watch)
+    assert phone.ask()["left"] == 60 and watch.door.visible, "the display shows the code as well"
+    assert watch.asking.agree()
+    assert "session" in phone.ask() and not watch.door.visible
+    assert phone.do("look", name="Name")["ticket"] and not watch.asking.agree(), "a yes is for one phone, and the asking ends with it"
+    assert json.loads(ask(watch, "GET", "/api/hello")[1])["came"] == 1
+    said = " ".join(line.getMessage() for line in caplog.records)
+    assert "let a phone in with a controller" in said and "Name" not in said and "127.0.0.1" not in said and phone.key not in said
+
+
+def test_a_yes_is_worth_nothing_for_somebody_else(watch):
+    phone, thief = Phone(watch), Phone(watch)
+    phone.ask()
+    watch.asking.agree()
+    assert "session" not in thief.ask()
+    session = json.loads(ask(watch, "POST", "/api/ask", json.dumps({"key": phone.key}))[1])["session"]      # somebody has heard the key of the phone, and is quicker
+    thief.session = session
+    assert thief.do("look") == 403, "without the other half of the key"
+    assert all(ask(watch, "POST", "/api/ask", json.dumps({"key": key}))[0] == 403 for key in (None, "", "A" * 44, 7))
+    assert ask(watch, "POST", "/api/ask", json.dumps({"key": phone.key}), {"Host": "192.168.4.1:8082"})[0] == 403, "another website cannot ask"
+
+
+def test_who_is_in_hears_of_new_ones_and_can_put_them_out(watch):
+    old, new = Phone(watch).enter(), Phone(watch)
+    old.do("look", name="Old")
+    new.ask()
+    watch.asking.agree()
+    new.ask()
+    ticket, link = new.do("look", name="New")["ticket"], new.do("link")
+    new.do("keep", name="New")
+    news = old.do("new")
+    assert [one["name"] for one in news] == ["New"] and new.do("new") == []
+    assert "error" in new.do("out", id=1) and old.do("look")["ticket"], "who has come later cannot put out who was there"
+    connection, answer = look(watch, f"ticket={ticket}")
+    program, seen = look(watch, f"key={link}")
+    with closing(connection), closing(program):
+        assert answer.read(5) == seen.read(5) == b"BEGIN"
+        assert old.do("out", id=news[0]["id"]) is True
+        for line in watch.lines:
+            line.sendall(b"SECRET")
+        assert len(answer.read()) <= 6 and len(seen.read()) <= 6, "what was on its way may still arrive"
+    assert new.do("look") == 403 and new.back() == 403 and ask(watch, "GET", f"/live.mp4?key={link}")[0] == 403
+    assert old.do("new") == [] and "error" in old.do("out", id=news[0]["id"])
 
 
 def test_it_says_when_there_is_no_video(watch, monkeypatch):

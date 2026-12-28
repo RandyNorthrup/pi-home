@@ -7,7 +7,7 @@ import time
 import pytest
 
 from pi_home import button
-from pi_home.button import AXIS, EVENT, HAT, KEY, HomeButton
+from pi_home.button import ASIDE, AXIS, EVENT, HAT, KEY, RIGHT, HomeButton
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the kernel of Linux tells about buttons")
 
@@ -63,3 +63,47 @@ def test_the_volume(pad):
     assert not home.pressed.wait(0.6) and heard[4:] == [10, -10, 10, -10], "held for the volume, and not to come home"
     send((KEY, 316, 0), (KEY, 316, 1))
     assert home.pressed.wait(2)
+
+
+@pytest.fixture()
+def yes(pad, monkeypatch):
+    """``yes(events)``: how often somebody has said yes a moment after them."""
+    home, send = pad
+    said = []
+    home.agree = lambda: said.append(1)
+    monkeypatch.setattr(button, "AGREE", 0.4)
+    monkeypatch.setattr(button, "is_real", lambda path: home.is_here)
+    home.is_here = True
+
+    def after(*events, seconds=0.7):
+        send(*events)
+        time.sleep(seconds)
+        return len(said)
+    return home, after
+
+
+def test_the_home_button_and_right_together_say_yes(yes):
+    home, after = yes
+    assert after((KEY, 316, 1), (AXIS, ASIDE, 1)) == 1 and not home.pressed.is_set(), "and that does not lead home"
+    assert after((KEY, 316, 0), (AXIS, ASIDE, 0)) == 1, "once"
+    assert after((KEY, 316, 1), (KEY, RIGHT, 1)) == 2, "some controllers have a button for right"
+
+
+def test_a_yes_has_to_be_meant(yes):
+    home, after = yes
+    assert after((AXIS, ASIDE, 1)) == 0, "right alone"
+    assert after((AXIS, ASIDE, 0), (KEY, 316, 1), (AXIS, ASIDE, -1)) == 0, "left"
+    assert after((AXIS, ASIDE, 0), (KEY, 316, 0), (KEY, 316, 1), (AXIS, ASIDE, 1), seconds=0.2) == 0 and after((AXIS, ASIDE, 0)) == 0, "too short"
+    assert after((KEY, 316, 0), (KEY, 316, 1), (AXIS, ASIDE, 1), seconds=0.2) == 0 and after((KEY, 316, 0)) == 0, "let go of the home button too early"
+    assert after((AXIS, ASIDE, 0), (KEY, 125, 1), (AXIS, ASIDE, 1)) == 0, "the Windows key is no home button of a controller"
+    home.is_here = False
+    assert after((KEY, 125, 0), (AXIS, ASIDE, 0), (KEY, 316, 1), (AXIS, ASIDE, 1)) == 0, "the controller of a phone, or of another program"
+
+
+def test_what_a_program_has_made_is_nothing_in_a_hand(tmp_path, monkeypatch):
+    monkeypatch.setattr(button, "DEVICES", tmp_path / "class")
+    (tmp_path / "class").mkdir()
+    for name, place in ("event1", "devices/virtual/input/input9/event1"), ("event2", "devices/virtual/misc/uhid/0005/input/input3/event2"), ("event3", "devices/platform/usb1/input/input4/event3"):
+        (tmp_path / place).mkdir(parents=True)
+        (tmp_path / "class" / name).symlink_to(tmp_path / place)
+    assert [button.is_real(f"/dev/input/event{number}") for number in (1, 2, 3, 4)] == [False, True, True, False], "Bluetooth is real as well, and what is gone is nothing"

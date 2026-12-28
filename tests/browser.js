@@ -100,13 +100,13 @@ class MediaSource {
 
 const shared = new Uint8Array(32).fill(7);
 const kept = scene === "enter" ? {} : { network: JSON.stringify({ session: "s", count: 0, shared: text(shared) }) };
-const everywhere = {}, pads = [], stored = {};
+const everywhere = {}, pads = [], stored = {}, sideways = { matches: false, addEventListener: (_, work) => { sideways.turn = work; } };
 class Clock extends Date { static now() { return now; } }
 const world = vm.createContext({
   document, fetch, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob, console: { ...console, info: console.error }, Date: Clock, Image: function () { return part(); },
   setTimeout: (work, wait) => later(work, wait, false), setInterval: (work, wait) => later(work, wait, true), clearTimeout: stop, clearInterval: stop,
   sessionStorage: { getItem: (name) => kept[name] ?? null, setItem() {}, removeItem() {} }, location: { replace() {}, reload() {}, hash: "", pathname: "/", hostname: "pi", origin: "http://pi:8082" }, history: { replaceState() {} }, scrollTo() {}, addEventListener: (what, work) => { everywhere[what] = work; },
-  localStorage: { getItem: (name) => stored[name] ?? null, setItem(name, value) { stored[name] = String(value); }, removeItem(name) { delete stored[name]; } }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, EventSource, matchMedia: () => ({ matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
+  localStorage: { getItem: (name) => stored[name] ?? null, setItem(name, value) { stored[name] = String(value); }, removeItem(name) { delete stored[name]; } }, navigator: { userAgent: "", getGamepads: () => pads }, requestAnimationFrame: (work) => later(work, 16, false), AbortController, MediaSource, EventSource, matchMedia: (which) => (which.includes("landscape") ? sideways : { matches: false, addEventListener() {} }), URL: { createObjectURL: () => "", revokeObjectURL() {} },
 });
 world.self = world;
 
@@ -231,6 +231,24 @@ const scenes = {
     await pass(0.2);
     await tell({ app: "Other", controls: { ...pi.news.controls, buttons: { a: "Jump" } } });       // other buttons, while a finger is down
     await pass(0.2);
+  },
+  /* Devices that lie on their side, in the menu that is on, in a game, and with a controller. */
+  async shares() {
+    await pass(1);
+    const how = () => ["over", "low", "beside"].filter((name) => document.body.classList.contains(name)).join() || "up", menu = pi.news.controls;
+    for (const [across, high] of [[390, 763], [568, 320], [844, 390], [1180, 746]]) {
+      Object.assign(parts.look, { clientWidth: across, clientHeight: high });
+      sideways.matches = across > high;
+      sideways.turn();
+      await tell({ controls: { ...menu } });
+      const found = [across, how()];
+      await tell({ controls: { ...menu, menu: false } });
+      found.push(how());
+      await tell({ controls: { ...menu }, real: ["controller"] });
+      found.push(how());
+      await tell({ real: [] });
+      said.push(found);
+    }
   },
   /* A phone that is not in yet. */
   async enter() {
