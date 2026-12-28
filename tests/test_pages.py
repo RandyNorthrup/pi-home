@@ -109,10 +109,10 @@ def test_the_search_for_devices_ends_with_the_page():
 
 def test_what_the_page_about_bluetooth_shows():
     asked, said = visit("bluetooth")
-    assert said[:4] == ["Pad is connected.", "Find devices", 1, 0], "the search ends once the controller is there"
+    assert said[:4] == ["Pad is connected.", "Look for new devices", 1, 0], "the search ends once the controller is there"
     assert said[4:6] == [0, False], "it asks first whether to forget it"
     assert said[6] == "Forgetting Pad \N{HORIZONTAL ELLIPSIS}" and said[7] is False and said[8] == "", "nobody waits forever for news"
     assert [(one["what"], one["with"]["id"]) for one in asked if one["what"] in ("pair", "unpair")] == [("pair", "AA"), ("unpair", "AA")]
     assert said[9:13] == [1, "Other devices nearby (1)", False, True], "what most likely belongs to somebody else has a place of its own"
-    assert said[13:] == ["Find devices", False], "headphones end the search, and can be tried"
+    assert said[13:] == ["Look for new devices", False], "headphones end the search, and can be tried"
     assert [one["with"]["id"] for one in asked if one["what"] == "test"] == ["EE"] and sum(one["with"].get("seek") is True for one in asked) == 3

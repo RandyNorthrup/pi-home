@@ -665,7 +665,7 @@ def test_pairing_a_controller(show):
     on = replace(PAD, paired=True, connected=True, battery=80)
     radio.change(busy="", note="Xbox Wireless Controller is connected.", devices=(on, KEYS))
     run(screen, 0.05)
-    assert screen.panel.lines == ("Xbox Wireless Controller is connected.",) and screen.panel.choices[0].value() == "Connected, 80%"
+    assert screen.panel.lines == ("Xbox Wireless Controller is connected.", devices.LOOKS) and screen.panel.choices[0].value() == "Connected, 80%"
     go(screen, PAD.name)
     assert labels(screen) == ["Disconnect", "Forget it", "Back"]
     go(screen, "Forget it")
@@ -720,7 +720,7 @@ def test_the_test_sound_of_headphones(show):
     assert radio.asked == [("seek",)] and screen.panel.title == "Bluetooth"
     radio.change(quiet=False)
     run(screen, 0.05)
-    assert "Look for new devices" not in labels(screen) and screen.panel.lines[1] == devices.GAPS
+    assert "Look for new devices" not in labels(screen) and screen.panel.lines == (devices.HOLD, devices.GAPS)
 
 
 def test_devices_of_somebody_else_have_an_entry_of_their_own(show):
@@ -728,7 +728,7 @@ def test_devices_of_somebody_else_have_an_entry_of_their_own(show):
     radio = Radio(star, lamp, Device("N1", "Notebook", "computer", other=True))
     screen = show(net=Net(), radio=radio)
     press(screen, "UP", "LEFT", "RETURN")
-    assert labels(screen) == [star.name, "Other devices nearby (2)", "How to pair something", "Connect a phone", "Close"] and screen.panel.choices[0].value() == "Unknown"
+    assert labels(screen) == [star.name, "Other devices nearby (2)", "How to pair something", "Connect a phone", "Close"] and screen.panel.choices[0].value() == "New"
     press(screen, "DOWN")
     radio.change(devices=(star, lamp))
     run(screen, 0.05)
@@ -736,7 +736,7 @@ def test_devices_of_somebody_else_have_an_entry_of_their_own(show):
     radio.change(devices=(star, lamp, Device("N1", "Notebook", "computer", other=True)))
     run(screen, 0.05)
     go(screen, "Other devices nearby (2)")
-    assert labels(screen) == ["Lamp", "Notebook", "Back"] and screen.panel.lines == devices.FOREIGN and look(screen).std() > 5
+    assert labels(screen) == ["Lamp", "Notebook", "Back"] and screen.panel.choices[0].value() == "Unknown" and screen.panel.lines == devices.FOREIGN and look(screen).std() > 5
     press(screen, "ESCAPE")
     assert screen.panel.title == "Bluetooth" and not radio.asked
     go(screen, "Other devices nearby (2)")
@@ -783,7 +783,7 @@ def test_a_phone_and_its_code(show):
     assert radio.asked.pop() == ("answer", True)
     radio.change(question="", visible=0, note="Phone is paired.", devices=(Device("DD", "Phone", "phone", paired=True),))
     run(screen, 0.05)
-    assert screen.panel.title == "Bluetooth" and screen.panel.lines == ("Phone is paired.",)
+    assert screen.panel.title == "Bluetooth" and screen.panel.lines[0] == "Phone is paired."
     radio.change(typing="123456", busy="Pairing Keyboard K380")
     run(screen, 0.05)
     assert "Type 123456" in screen.panel.lines[0]

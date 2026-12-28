@@ -7,11 +7,13 @@ HELP = (
     "PlayStation: hold Share or Create together with the PS button.",
     "Nintendo: hold the small SYNC button at the top.",
     "Steam and 8BitDo: hold the button for pairing until the light blinks.",
-    "Headphones, speakers: hold their button until a light blinks fast.",
+    "Headphones, speakers: hold their button until a light blinks.",
     "Then choose it in the list. Its light stays on when it is done.",
 )
 LATE = "In games you hear everything a moment late: that is how Bluetooth works."
-GAPS = "The sound can stutter while this searches."
+HOLD = "Hold the pairing button of your device, then choose it here."
+LOOKS = "Looking for devices \N{HORIZONTAL ELLIPSIS}"
+GAPS = f"{LOOKS} The sound can stutter meanwhile."
 FOREIGN = "These may belong to somebody else.", "Choose one only if you know that it is yours."
 SLIDES = 1.0        # seconds in which nothing is paired that has come under the choice by itself
 
@@ -57,7 +59,7 @@ class Devices:
             found, rest = [], sum(device.other for device in self.now.devices)
             for device in self.now.devices:
                 if device.other == other:
-                    how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind] or "Unknown"
+                    how = f"Connected, {device.battery}%" if device.connected and device.battery is not None else "Connected" if device.connected else "Paired" if device.paired else WHAT[device.kind] or ("Unknown" if other else "New")
                     found.append(self.choice(device.name, lambda device=device: self._chosen(device), lambda how=how: how, icon=ICON[device.kind], key=device.address))
             if other:
                 return [*found, self.choice("Back", self._list)]
@@ -72,16 +74,17 @@ class Devices:
                 return
             if panel.focus != update.focus:     # somebody has just chosen that one
                 self._slid = -SLIDES
+            # Always two lines, so that the list below them stays where it is.
             if now.typing:
-                panel.lines = (f"Type {now.typing} on the new keyboard, and press Enter there.",)
+                panel.lines = (f"Type {now.typing} on the new keyboard, and press Enter there.", "")
             elif now.busy:
-                panel.lines = (now.busy + self._dots(),)
+                panel.lines = (now.busy + self._dots(), "")
             elif other:
                 panel.lines = FOREIGN
             elif now.quiet:
-                panel.lines = (now.note or "Nothing is searched for, so that the sound does not stutter.",)
+                panel.lines = (now.note or "Nothing is searched for, so that the sound does not stutter.", "")
             else:
-                panel.lines = (now.note or f"Hold the pairing button of your device, then choose it here{self._dots()}", *((GAPS,) if any(device.connected and device.kind == "sound" for device in now.devices) else ()))
+                panel.lines = (now.note or HOLD, GAPS if any(device.connected and device.kind == "sound" for device in now.devices) else LOOKS)
             (before, quiet), update.seen = update.seen, (now.devices, now.quiet)
             if now.quiet != quiet or now.devices is not before and now.devices != before:     # comparing many devices takes time, so only after each look at them, and not in each frame
                 chosen = panel.choices[panel.focus]

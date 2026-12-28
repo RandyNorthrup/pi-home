@@ -99,11 +99,11 @@ From then on it connects by itself when you switch it on. Keyboards and mice are
 
 **Headphones and speakers** are paired in the same way. Hold their button for Bluetooth until they blink or say so, and choose them in the list. The sound of all apps comes out there, see [Sound](#sound). To hear whether all is well, choose them once more and then *Play a test sound*: left, right, both, and some music.
 
-**What is in the list:** first what you have paired, then controllers, headphones, speakers, keyboards, mice and phones, and whatever is close or has just been switched on. Everything else, such as the lamp or the computer of a neighbor, is behind *Other devices nearby*, with the number of them, so that nobody chooses it by accident. If something of yours says *Unknown*, that is fine: some headphones only tell what they are once they are connected.
+**What is in the list:** first what you have paired, then controllers, headphones, speakers, keyboards, mice and phones, and whatever is close or has just been switched on. Everything else, such as the lamp or the computer of a neighbor, is behind *Other devices nearby*, with the number of them, so that nobody chooses it by accident. If something of yours only says *New*, that is fine: some headphones tell what they are once they are connected.
 
 **While headphones are connected,** the Raspberry Pi does not go on searching, because the sound could stutter. To pair something else then, choose *Look for new devices*. That search ends after a minute.
 
-**With a phone:** the page has a link *Bluetooth*, for when there is no controller yet. As with the network, it asks for the code that the TV shows. Choose *Find devices* there. The Raspberry Pi only searches while somebody looks at the list, because Bluetooth and the built-in Wi-Fi share an antenna.
+**With a phone:** the page has a link *Bluetooth*, for when there is no controller yet. As with the network, it asks for the code that the TV shows. Choose *Look for new devices* there. The Raspberry Pi only searches while somebody looks at the list, because Bluetooth and the built-in Wi-Fi share an antenna.
 
 ![Pairing with a phone](docs/screenshots/bluetooth-phone.jpg)
 

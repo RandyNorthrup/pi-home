@@ -15,7 +15,7 @@ function row(device) {
   button.type = "button";
   button.className = "row app";
   name.textContent = device.name;
-  kind.textContent = device.kind || (device.paired ? "" : "Unknown");
+  kind.textContent = device.kind || (device.paired ? "" : device.other ? "Unknown" : "New");
   now.textContent = device.paired ? how(device) : "Pair";
   now.className = !device.paired ? "get" : device.connected ? "" : "off";
   words.append(name, kind);
@@ -47,7 +47,7 @@ function show(now) {
   $("typing-code").textContent = now.typing;
   $("none").hidden = now.devices.some((device) => device.paired);
   put("look-note", finding() && !now.busy ? `Looking for devices \u2026 Hold the pairing button of yours.${now.devices.some(plays) ? " The sound can stutter meanwhile." : ""}` : "");
-  $("find").textContent = finding() ? "Stop looking" : "Find devices";
+  $("find").textContent = finding() ? "Stop looking" : "Look for new devices";
   $("find").className = finding() ? "plain" : "go";
   $("find").hidden = Boolean(now.busy);         // the search pauses meanwhile
   for (const button of document.querySelectorAll("#found button, #others button, #connect, #forget")) button.disabled = Boolean(now.busy);
