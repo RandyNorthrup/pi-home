@@ -152,6 +152,7 @@ def test_the_player_stays_as_near_as_the_network_allows():
     assert max(found["slow in the beginning"][0]) <= 0.12, "that says nothing about the network"
     assert found["every three seconds"][1] <= 2 and max(found["every three seconds"][0]) <= 0.4, "there it stays far enough away"
     assert max(found["uneven"][0]) <= 0.25 and not found["uneven"][1]
+    assert max(found["bad in the first ten seconds"][0][5:]) <= 0.16, "after a minute, nobody notices that any more"
     assert len(seen) == 1800 and len(stops) > 25 and len(dry) <= len(stops), "half an hour, and no hiccup costs more than itself"
     for begin in range(0, 1800, 300):
         assert statistics.median(seen[begin:begin + 300]) <= 0.12, "it does not go away little by little"

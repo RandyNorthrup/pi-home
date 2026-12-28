@@ -363,7 +363,7 @@ const scenes = {
   /* Two minutes of video over different networks, and a whole evening with hiccups. */
   async distance() {
     const hiccup = (at) => [at, 0.5];
-    for (const [name, late, stops] of [["quiet", 0.005, []], ["busy", 0.08, []], ["one stop", 0.005, [hiccup(40)]], ["again and again", 0.005, [30, 45, 60, 75].map(hiccup)], ["slow in the beginning", 0.005, [[0.2, 0.4], [0.9, 0.4], [1.4, 0.4]]], ["every three seconds", 0.005, Array.from({ length: 36 }, (_, at) => [10 + at * 3, 0.3])], ["uneven", 0.2, []]]) {
+    for (const [name, late, stops] of [["quiet", 0.005, []], ["busy", 0.08, []], ["one stop", 0.005, [hiccup(40)]], ["again and again", 0.005, [30, 45, 60, 75].map(hiccup)], ["slow in the beginning", 0.005, [[0.2, 0.4], [0.9, 0.4], [1.4, 0.4]]], ["every three seconds", 0.005, Array.from({ length: 36 }, (_, at) => [10 + at * 3, 0.3])], ["uneven", 0.2, []], ["bad in the first ten seconds", 0.005, [[3, 0.2], [5, 0.2], [7, 0.3], [9, 0.24]]]]) {
       const { seen, dry } = await playing(120, () => late, stops);
       said.push([name, seen.filter((_, at) => at % 10 === 9), dry.filter((one) => one > 20).length]);
     }

@@ -286,7 +286,7 @@ class Distance {
     this.spare = Math.min(this.spare, behind - Math.max(0, end - this.newest));
     Object.assign(this, { newest: end, last: now });
     if (now - this.judged < 3000) return;
-    if (now - Math.max(this.close + 20000, this.lower) > 10000) { this.lower = now; this.least = Math.max(NEAR, this.least - 0.02); }
+    if (now - Math.max(this.close + 5000, this.lower) > 10000) { this.lower = now; this.least = Math.max(NEAR, this.least * 0.7); }
     if (now - this.calm > 10000 && behind < this.aim + 0.08 && this.spare > SPARE && this.aim > this.least) {
       this.aim = Math.max(this.least, this.aim - this.spare + SPARE);
     }
@@ -304,7 +304,7 @@ class Distance {
     this.row = now - this.calm < 10000 ? this.row + 1 : 1;
     if (uneven || this.row > 2) {
       this.aim = Math.min(FAR, this.aim + Math.min((now - this.dry) / 1000, STOP) + 0.02);
-      if (uneven && now - this.close < 60000) this.least = this.aim;            // the second time in a minute, so not that near again for a while
+      if (uneven && now - this.close < 60000) this.least = this.aim;            // the second time in a minute, so it takes a while to come near again
       if (uneven) this.close = now;
     }
     Object.assign(this, { calm: now, dry: 0, spare: Infinity, judged: now });
@@ -454,7 +454,7 @@ $("full").onclick = () => {
 };
 
 /* On its side, the bar would lie on the picture, where games show the points. So it goes away and leaves a small line at the edge. Touching that brings it back. */
-const BEHIND = "Home, the sound and the rest are behind the small line at the top. Touch it to see them.";
+const BEHIND = "Touch the small line at the top for Home, the sound and more.";
 let going = 0, due = 0;         // due: when it goes
 function peek(milliseconds = 3000) {
   document.body.classList.remove("away");
@@ -470,7 +470,7 @@ function peek(milliseconds = 3000) {
 }
 /* Whoever plays has seen it. */
 pad.addEventListener("pointerdown", () => { if (due - Date.now() > 1000) peek(1000); }, { capture: true, passive: true });
-$("edge").onclick = () => { $("edge").blur(); peek(); };
+$("edge").onclick = () => { $("edge").blur(); if ($("line").textContent === BEHIND) hint("", 0); peek(); };
 $("tools").addEventListener("pointerdown", () => peek(), { capture: true, passive: true });
 document.addEventListener("pointermove", (event) => { if (event.pointerType === "mouse" && event.clientY < 60) peek(); }, { passive: true });
 for (const what of ["gesturestart", "dblclick"]) document.addEventListener(what, (event) => { if (!$("look").hidden) event.preventDefault(); }, { passive: false });      // an iPhone would zoom
