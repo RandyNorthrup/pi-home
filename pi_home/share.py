@@ -12,13 +12,13 @@ which reads the password, and "share off".
 from dataclasses import dataclass, replace
 import json
 import logging
-import os
 from pathlib import Path
 import secrets
 import socket
 import subprocess
 import threading
 
+from . import disk
 from .store import missing
 
 log = logging.getLogger(__name__)
@@ -87,11 +87,7 @@ class Share:
 
     def _keep(self, password):
         """Only the user of Pi Home can read it."""
-        fresh = self.file.with_suffix(".new")
-        fresh.unlink(missing_ok=True)
-        with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
-            json.dump({"password": password}, file)
-        fresh.replace(self.file)
+        disk.write(self.file, json.dumps({"password": password}), private=True)
 
     # -- the switch ----------------------------------------------------------------------------------
     def switch(self, on, *, renew=False):

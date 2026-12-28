@@ -41,7 +41,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import apps, packages as debian
+from . import apps, disk, packages as debian
 from .files import words as amount
 from .packages import missing
 from .scales import Scales
@@ -270,7 +270,8 @@ def read_list(text, base=""):
 # -- Git -------------------------------------------------------------------------------------
 STEP = re.compile(rb"(Receiving objects|Updating files):\s+(\d+)%")
 QUIET = {
-    "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_CONFIG_COUNT": "4",
+    "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",      # who only looks writes nothing, which would not be on the card yet when somebody pulls the plug
+    "LC_ALL": "C", "GIT_CONFIG_COUNT": "4",
     "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": os.devnull,
     "GIT_CONFIG_KEY_1": "core.autocrlf", "GIT_CONFIG_VALUE_1": "false",
     "GIT_CONFIG_KEY_2": "http.lowSpeedLimit", "GIT_CONFIG_VALUE_2": "500",      # bytes in a second. Less than that
@@ -446,11 +447,13 @@ def _swap(fresh, target):
     _sync()
 
 
-def _translate(folder):
-    """Let Python translate an app right now, which it would do at the first start otherwise. On a Raspberry Pi 3 that takes up to five seconds, and the display is black that long. It runs nothing of the app."""
+def _translate(folder, target):
+    """Let Python translate an app right now, which it would do at the first start otherwise. On a Raspberry Pi 3 that takes up to five seconds, and the display is black that long. It runs nothing of the app.
+
+    ``target``: where the folder will be. It happens before that, because half a translation, after a power cut, would keep an app from ever starting again."""
     calm = ["/usr/bin/nice", "-n", "10"] if sys.platform == "linux" else []
     try:
-        subprocess.run([*calm, sys.executable, "-I", "-m", "compileall", "-q", "-x", UNUSED, str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=SLOW)
+        subprocess.run([*calm, sys.executable, "-I", "-m", "compileall", "-q", "-x", UNUSED, "-s", str(folder), "-p", str(target), str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=SLOW)
     except (OSError, subprocess.TimeoutExpired) as error:
         log.info("%s is translated at its first start: %s", folder.name, error)
 
@@ -555,9 +558,10 @@ def fetch(offer, target, tell=lambda words, share: None, *, packages=True):
                 _put_together(offer, fresh, target, tell, packages=packages)
                 tell(f"Installing {offer.name}", -1.0)
                 check()     # a download can take long
+                _translate(fresh, target)
+                git(fresh, "update-index", "-q", "--refresh")       # so that a look at it is quick from now on
                 _carry(target, fresh)
                 _swap(fresh, target)
-                _translate(target)
             finally:
                 tidy(target.parent)
     except PermissionError as error:
@@ -680,6 +684,7 @@ def delete(mine, *, data=False):
             mine.folder.rename(_room(mine.folder.parent, "gone") / mine.folder.name)    # at once, and not bit by bit
             left = [path for path in (kept(mine.data) if data else ()) if not _clear(path)]
             tidy(mine.folder.parent)
+            _sync()
     except OSError as error:
         log.warning("%s could not be removed: %s", mine.folder, error)
         raise Trouble(f"{mine.name} could not be removed.") from error
@@ -891,10 +896,8 @@ class Store(threading.Thread):
         try:
             CACHE.mkdir(parents=True, exist_ok=True)
             (CACHE / "catalog.tag").unlink(missing_ok=True)
-            for name, data in ("catalog.json", text), ("catalog.tag", json.dumps(tags).encode()):
-                fresh = CACHE / f"{name}.new"
-                fresh.write_bytes(data)
-                fresh.replace(CACHE / name)
+            disk.write(CACHE / "catalog.json", text)
+            disk.write(CACHE / "catalog.tag", json.dumps(tags))
         except OSError as error:
             log.warning("the list cannot be kept: %s", error)
 
@@ -916,9 +919,7 @@ class Store(threading.Thread):
         file = cover_file(offer)
         if offer.cover and not file.exists():
             try:
-                fresh = file.with_suffix(".new")
-                fresh.write_bytes(load(offer.cover, COVER_MOST))
-                fresh.replace(file)
+                disk.write(file, load(offer.cover, COVER_MOST))
             except (Trouble, OSError) as error:
                 log.info("no picture of %s: %s", offer.name, error)
                 return False
