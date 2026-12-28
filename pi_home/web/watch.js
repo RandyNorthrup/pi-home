@@ -454,7 +454,6 @@ $("full").onclick = () => {
 };
 
 /* On its side, the bar would lie on the picture, where games show the points. So it goes away and leaves a small line at the edge. Touching that brings it back. */
-const BEHIND = "Touch the small line at the top for Home, the sound and more.";
 let going = 0, due = 0;         // due: when it goes
 function peek(milliseconds = 3000) {
   document.body.classList.remove("away");

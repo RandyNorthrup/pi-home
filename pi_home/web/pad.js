@@ -202,6 +202,7 @@ function share(wanted) {
   const low = Math.min(across, most - (takes(wanted, LOW)[1] + 2 * GAP) * 16 / 9), beside = Math.min(across - (wanted.way || wanted.look ? 2 : 1) * (takes(wanted, slim(across), true)[0] + 2 * GAP), most);
   return low >= beside ? "low" : "beside";
 }
+const BEHIND = "Touch the small line at the top for Home, the sound and more.";
 const LOW = 150, slim = (across) => Math.max(96, Math.min(150, across * 0.135));
 
 function build() {
