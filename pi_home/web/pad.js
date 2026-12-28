@@ -89,7 +89,7 @@ function press(who, words) {
   uses.pads = true;
   note();
   const on = new Set(held());
-  for (const part of pad.querySelectorAll("[data-key], [data-way]")) part.classList.toggle("on", (part.dataset.key || part.dataset.way).split("+").every((word) => on.has(word)));
+  for (const part of document.querySelectorAll("#pad [data-key], #pad [data-way], #extra [data-key]")) part.classList.toggle("on", (part.dataset.key || part.dataset.way).split("+").every((word) => on.has(word)));
 }
 
 /** ``x`` and ``y``: how far a stick leans, 1 for as far as it goes. */
@@ -145,7 +145,15 @@ function cross() {
 const stick = (name, as) => element("div", { className: "stick", data: { stick: name, as } }, element("b"));
 /** The display speaks of the letters of a controller. So they stand above a word, but not above the names that a console has for its buttons. */
 const LETTERS = { a: "A", b: "B", x: "X", y: "Y", lb: "LB", rb: "RB", lt: "LT", rt: "RT" };
-const button = (key, buttons) => element("button", { type: "button", tabIndex: -1, data: { key } }, buttons[key].length > (LETTERS[key]?.length ?? 99) && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), element("b", { textContent: buttons[key] }));
+const button = (key, buttons) => element("button", { type: "button", tabIndex: -1, data: { key } },
+  buttons[key].length > (LETTERS[key]?.length ?? 99) && !/^L[1-3]$|^R[1-3]$/.test(buttons[key]) && element("small", { textContent: LETTERS[key] }), SIGNS[buttons[key]] ? sign(buttons[key]) : element("b", { textContent: buttons[key] }));
+/** The four of a PlayStation. A font makes each of them as large as it likes. */
+const SIGNS = { "\u2715": "M5.5 5.5l13 13M18.5 5.5l-13 13", "\u25cb": "M12 4.5a7.5 7.5 0 1 0 .01 0z", "\u25a1": "M5.5 5.5h13v13h-13z", "\u25b3": "M12 4.2l8 14H4z" };
+function sign(name) {
+  const picture = drawing("svg", { viewBox: "0 0 24 24", "aria-label": { "\u2715": "Cross", "\u25cb": "Circle", "\u25a1": "Square", "\u25b3": "Triangle" }[name] });
+  picture.append(drawing("path", { d: SIGNS[name] }));
+  return picture;
+}
 
 /** Where the main buttons are, as [name, across, down, size], in parts of the height. ``wide``: how wide all of them are. */
 function places({ buttons, rows }) {
@@ -160,27 +168,33 @@ function places({ buttons, rows }) {
 }
 
 function build() {
-  const wanted = every() ? EVERYTHING : layout, stickly = localStorage.getItem("stick") === "yes", text = JSON.stringify([wanted, stickly]);
+  const wanted = every() ? EVERYTHING : layout, stickly = localStorage.getItem("stick") === "yes", over = document.body.classList.contains("over"), text = JSON.stringify([wanted, stickly, over]);
   if (!wanted || text === shown) return;
   shown = text;
   loose();
-  const { buttons, way, look, rows } = wanted, { wide, found } = places(wanted), inside = new Set(rows.flat());
+  const { buttons, way, look, rows } = wanted, { wide, found } = way || look ? places(wanted) : { wide: 1, found: [] }, inside = new Set([...rows.flat(), ...found.map(([key]) => key)]);
   const some = (kind, keys) => { const here = keys.filter((key) => buttons[key] && !inside.has(key)); return here.length && element("div", { className: `group ${kind}` }, ...here.map((key) => button(key, buttons))); };
   const face = found.length && element("div", { className: "group face" }, ...found.map(([key, across, high, size]) => {
     const made = button(key, buttons), longest = Math.max(...buttons[key].split(" ").map((word) => word.length));
-    for (const [name, value] of [["--x", across], ["--y", high], ["--d", size], ["--f", buttons[key].charCodeAt(0) > 0x2000 ? 0.56 : Math.min(0.36, 1.3 / Math.max(longest, buttons[key].length / 2))]]) made.style.setProperty(name, value);
+    for (const [name, value] of [["--x", across], ["--y", high], ["--d", size], ["--f", Math.min(0.36, 1.3 / Math.max(longest, buttons[key].length / 2))]]) made.style.setProperty(name, value);
     return made;
   }));
   const directions = way === "cross" ? [stickly ? stick("left", "ways") : cross()] : way === "stick" ? [stick("left", "lean")] : way === "both" ? [cross(), stick("left", "lean")] : [];
-  const pills = some("pills", ["select", "start", "ls", "rs", ...Object.keys(buttons).filter((key) => key.includes("+"))]);
-  const left = [some("top", ["lt", "lb"]), ...directions], right = [some("top", ["rb", "rt"]), face, look && stick("right", "lean")];
-  pad.replaceChildren(...[
+  /* Upright, the small ones stand in a row below. On its side nothing may lie on the middle of the picture: Select is above the cross, Start above the buttons, and the rest is in the bar. */
+  const sides = way || look, small = ["b", "a", "x", "y", "lt", "lb", "rb", "rt", "select", "start", "ls", "rs", ...Object.keys(buttons).filter((key) => key.includes("+"))].filter((key) => !sides || !LETTERS[key]);
+  const beside = over && sides, extra = over && some("pills", small.filter((key) => !beside || key !== "select" && key !== "start"));
+  const pills = !over && some("pills", small);
+  $("extra").replaceChildren(...[extra].filter(Boolean));
+  const left = [beside && some("pills", ["select"]), sides && some("top", ["lt", "lb"]), ...directions], right = [beside && some("pills", ["start"]), sides && some("top", ["rb", "rt"]), face, look && stick("right", "lean")];
+  const turn = !over && !sides && element("p", { className: "turn", textContent: "Touch the picture. It is larger when you turn this device on its side." });
+  pad.replaceChildren(...[turn,
     left.some(Boolean) && element("div", { className: "side left" }, ...left), pills, right.some(Boolean) && element("div", { className: "side right" }, ...right),
   ].filter(Boolean));
   pad.style.setProperty("--wide", wide);
   pad.dataset.stories = way === "both" || look ? "2" : directions.length || face ? "1" : "0";
   pad.dataset.tops = pad.querySelector(".top") ? "1" : "0";
   pad.dataset.wide = wide;
+  document.body.classList.toggle("wide", Boolean(sides && playing));
   arrange();
 }
 
@@ -188,9 +202,11 @@ function build() {
 function arrange() {
   if (pad.hidden || !pad.children.length) return;
   const { clientWidth: across, clientHeight: high } = pad, stories = Number(pad.dataset.stories), wide = Number(pad.dataset.wide), over = document.body.classList.contains("over");
-  const tops = Number(pad.dataset.tops) * 58, pills = pad.querySelector(".pills") && !over ? 62 : 0;
-  const size = over ? Math.min(high - tops - 14, across * 0.2, 240) * (stories > 1 ? 0.9 : 1) : Math.min((across - 48) / (1 + wide), (high - tops - pills - 24 - (stories - 1) * 16) / Math.max(1, stories), 250);
-  pad.style.setProperty("--s", `${Math.max(84, Math.round(size))}px`);
+  const tops = Number(pad.dataset.tops), pills = pad.querySelector(".pills") ? 1 : 0, parts = 0.72 * (stories > 1) + (stories > 0);       // a second story is a stick, and smaller than a cross
+  const room = (tight) => (high - (tops + pills) * (tight ? 46 : 58) - (over ? 0 : tight ? 14 : 28) - (stories > 1) * (tight ? 8 : 16)) / Math.max(1, parts);
+  const most = over ? Math.min(across * 0.2, 240) : Math.min((across - 48) / (1 + wide), 250), tight = room(false) < Math.min(most, 150);
+  pad.classList.toggle("tight", tight);
+  pad.style.setProperty("--s", `${Math.max(84, Math.floor(Math.min(most, room(tight))))}px`);
 }
 addEventListener("resize", arrange);
 
@@ -239,7 +255,7 @@ function finger(part, begin) {
   part.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });        // no magnifier, no zoom, no way back over the edge of an iPhone
 }
 
-finger(pad, (event) => {
+for (const part of [pad, $("extra")]) finger(part, (event) => {
   const group = event.target.closest(".group"), crossing = event.target.closest(".cross"), leaning = event.target.closest(".stick"), who = event.pointerId;
   const holds = (words) => { if (words.join() !== (down.get(who) || []).join()) { if (words.length) navigator.vibrate?.(8); press(who, words); } };
   if (group || crossing) {
@@ -360,11 +376,13 @@ type.addEventListener("input", compare);
 type.addEventListener("focus", () => { fill(); document.body.classList.add("writing"); fitScreen(); });
 type.addEventListener("blur", () => { document.body.classList.remove("writing"); type.value = ""; fitScreen(); });
 $("strip").onsubmit = (event) => { event.preventDefault(); write("\n"); fill(); };
+$("strip-off").addEventListener("pointerdown", (event) => event.preventDefault());       // the field would lose the keyboard before this has been pressed
 $("strip-off").onclick = () => { asksText = false; type.blur(); strip(); };
 let asksText = false, gave = false;        // whether somebody has chosen the keyboard in the menu, and whether the strip is there because a text is wanted
 function strip() {
   const wants = active() && mode !== "picture" && (asksText || Boolean(layout?.typing) && glassy());
   $("strip").hidden = !wants;
+  $("strip").classList.toggle("asked", asksText);
   if (!wants && document.activeElement === type) type.blur();
   if (gave !== wants) { gave = wants; arrange(); }
 }
@@ -469,7 +487,7 @@ function fit(fresh = "") {
   arrange();
   strip();
   greet();
-  if (fresh && spare()) hint(here.has(fresh) && fresh !== "controller" ? explain() : `${NAMES[fresh]} is there, so the buttons are gone. Touch the picture to see them.`, 7000);
+  if (!spare()) hint("", 0); else if (fresh) hint(here.has(fresh) && fresh !== "controller" ? explain() : `${NAMES[fresh]} is there, so the buttons are gone. Touch the picture to see them.`, 7000);
 }
 $("glass").onclick = () => {
   here.delete("nothing");
@@ -479,6 +497,8 @@ $("glass").onclick = () => {
   $("glass").blur();
   fit();
 };
+
+document.addEventListener("pointermove", (event) => { if (event.pointerType === "mouse" && active()) has("mouse"); }, { passive: true });
 
 let gone = 0;
 /** A sentence below the picture, that goes away by itself. */

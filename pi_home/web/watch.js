@@ -64,7 +64,7 @@ async function keepMe() {
 /* ---------- coming in ---------- */
 /* The page asks by itself, once. Then the code is on the display and on the phones that are in,
    and somebody with a controller can say yes (see asking.py). */
-let asking = 0, answered = {};      // answered: what the Raspberry Pi has said to that last
+let asking = 0, knocked = false, answered = {};      // answered: what the Raspberry Pi has said to that last
 const entering = () => !$("enter").hidden;
 
 async function enterHere() {
@@ -82,12 +82,14 @@ async function enterHere() {
   answered = {};
   sayHow();
   if (hello.app === "" && hello.display) $("code").focus({ preventScroll: true });
+  if (knocked) { $("show-code").hidden = false; return; }        // somebody has just put this device out, or it wants to be forgotten
   knock();
 }
 
 /** Ask again and again, until somebody lets this phone in or nobody can say yes any more. */
 async function knock(fresh = false) {
   const mine = asking += 1;
+  knocked = true;
   let shown = false, again = fresh;
   $("code-label").hidden = $("code-go").hidden = false;
   while (mine === asking && entering()) {
@@ -206,6 +208,7 @@ async function start() {
   open("look");
   document.body.classList.add("looking");
   lie();
+  peek(6000);
   learn(hello);
   show(mode);
   startHearing();
@@ -285,8 +288,10 @@ function learn(fresh) {
   if (!$("off").hidden) { if (now.on && !old.on) refresh(); return; }
   if ($("look").hidden) return;
   if (!now.on) { fail("Somebody has turned this off at the display: Settings, Watch from elsewhere."); return; }
+  if (now.app !== playing) peek(6000);
   playing = now.app;
   layout = now.controls;
+  dress(now.colors);
   document.body.dataset.app = playing;
   $("home").hidden = !playing || !hands;
   $("what").textContent = playing ? layout.name && layout.name !== playing ? `${playing}: ${layout.name}` : playing : "Pi Home";
@@ -300,14 +305,27 @@ function learn(fresh) {
   count(now.real);
   build();
   strip();
-  if (now.asking !== old.asking || now.came !== old.came || !guests.known) guests();
+  if (now.asking !== old.asking || now.came !== old.came || now.app !== old.app || !guests.known) guests();
+}
+
+/** The page belongs to the app that is on, and takes its colors. It is dark then, because a bright page beside a film or a game is hard on the eyes. Pi Home has its own. */
+const parts = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)), mix = (one, other, much) => `rgb(${parts(one).map((part, at) => Math.round(part + (parts(other)[at] - part) * much)).join(" ")})`;
+const bright = (color) => parts(color).map((part) => (part / 255) ** 2.2).reduce((sum, part, at) => sum + part * [0.213, 0.715, 0.072][at], 0);
+function dress(colors) {
+  const { ground = "#17171a", accent = "#5ce2de" } = colors || {}, style = document.body.style, text = JSON.stringify([playing && 1, ground, accent]);
+  if (dress.last === text) return;
+  dress.last = text;
+  document.body.classList.toggle("inside", Boolean(playing));
+  const own = playing ? { "--ground": ground, "--key": mix(ground, "#ffffff", 0.15), "--line": mix(ground, "#ffffff", 0.35), "--text": "#f6f6f8", "--soft": mix(ground, "#ffffff", 0.68), "--accent": accent, "--ring": accent, "--on": bright(accent) > 0.25 ? "#101012" : "#ffffff" } : {};
+  for (const name of ["--ground", "--key", "--line", "--text", "--soft", "--accent", "--ring", "--on"]) if (own[name]) style.setProperty(name, own[name]); else style.removeProperty(name);
+  for (const mark of document.querySelectorAll("meta[name=theme-color]")) { mark.dataset.usual ||= mark.content; mark.content = playing ? ground : mark.dataset.usual; }
 }
 
 /** Somebody wants to come in, or has just done so. */
 async function guests() {
   guests.known = true;
   const code = now.asking ? await askAgain("code").catch(() => "") : "", fresh = now.came ? await askAgain("new").catch(() => []) : [], one = fresh.find(({ id }) => !guests.seen.has(id));
-  $("guest").hidden = !one && (!code || code === guests.closed);
+  $("guest").hidden = !one && (!code || code === guests.closed || now.display && !playing);      // the picture shows it already
   $("guest-out").hidden = !one;
   $("guest").querySelector("span").textContent = one ? `Another device is in now: ${one.name || "a phone or computer"}.` : `Another device wants to come in. Its code is ${code}`;
   $("guest-out").onclick = async () => { guests.seen.add(one.id); await askAgain("out", { id: one.id }).catch(() => {}); guests(); };
@@ -374,23 +392,32 @@ function lie() {
   document.body.classList.toggle("over", !$("look").hidden && lying.matches);
   $("full").hidden = !document.documentElement.requestFullscreen || alone.matches && !document.fullscreenElement;
   $("stand").hidden = !/iPhone|iPad/.test(whoAmI()) || alone.matches || navigator.standalone === true;
+  build();
   arrange();
 }
-lying.addEventListener("change", lie);
+lying.addEventListener("change", () => { lie(); peek(6000); });
 document.addEventListener("fullscreenchange", lie);
 $("full").onclick = () => {
   $("full").blur();
   if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
 };
 
-/* The bar on the picture fades while nobody touches it, but it stays where it is. */
-let fading = 0;
-function stir() {
-  document.body.classList.remove("still");
-  clearTimeout(fading);
-  fading = setTimeout(() => document.body.classList.add("still"), 4000);
+/* On its side, the bar would lie on the picture, where games show the points. So it goes away and leaves a small line at the edge. Touching that brings it back. */
+let going = 0;
+function peek(milliseconds = 3000) {
+  document.body.classList.remove("away");
+  clearTimeout(going);
+  going = setTimeout(() => {
+    if (document.querySelector("dialog[open]")) { peek(); return; }
+    document.body.classList.add("away");
+    if (!document.body.classList.contains("over") || !playing || !hands || localStorage.getItem("edge")) return;
+    localStorage.setItem("edge", "told");
+    hint("Home, the sound and the rest are behind the small line at the top. Touch it to see them.", 8000);
+  }, milliseconds);
 }
-for (const what of ["pointerdown", "pointermove", "keydown"]) document.addEventListener(what, stir, { passive: true });
+$("edge").onclick = () => { $("edge").blur(); peek(); };
+$("tools").addEventListener("pointerdown", () => peek(), { capture: true, passive: true });
+document.addEventListener("pointermove", (event) => { if (event.pointerType === "mouse" && event.clientY < 60) peek(); }, { passive: true });
 for (const what of ["gesturestart", "dblclick"]) document.addEventListener(what, (event) => { if (!$("look").hidden) event.preventDefault(); }, { passive: false });      // an iPhone would zoom
 
 /* A page that nobody sees needs no video. */

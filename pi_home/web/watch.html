@@ -33,15 +33,17 @@
       <div id="tools">
         <button type="button" id="home" hidden aria-label="Home, leave the app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6.5 10v10h11V10"/></svg><span>Home</span></button>
         <b id="what"></b>
+        <span id="extra"></span>
         <button type="button" id="glass" aria-label="Show or hide the buttons" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 4.9 5.8l-.5 3a2.6 2.6 0 0 1-4.6 1.2L15 15H9l-1.8 2a2.6 2.6 0 0 1-4.6-1.2l-.5-3A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg></button>
         <button type="button" id="hear" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="waves" d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/><path class="cut" d="m15.5 9.5 5 5M20.5 9.5l-5 5"/></svg><span></span></button>
         <button type="button" id="full" aria-label="Full screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         <button type="button" id="menu" aria-label="More"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
       </div>
       <div id="stage"><video id="screen" muted playsinline autoplay disablepictureinpicture></video><p id="say" role="status"></p></div>
+      <button type="button" id="edge" aria-label="Show Home, the sound and the rest"><i></i></button>
       <div id="notes">
         <p id="line" role="status" hidden></p>
-        <p id="guest" hidden><span></span> <button type="button" id="guest-out" hidden>Put it out</button><button type="button" id="guest-ok">OK</button></p>
+        <p id="guest" hidden><span></span> <button type="button" id="guest-out" hidden>Remove it</button><button type="button" id="guest-ok">OK</button></p>
       </div>
       <form id="strip" hidden><input type="text" id="type" aria-label="Type here" placeholder="Touch here to type" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" id="strip-off" aria-label="Close the keyboard">Close</button></form>
       <div id="pad" hidden></div>

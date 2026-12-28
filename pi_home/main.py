@@ -59,6 +59,10 @@ class Nearby(Around):
         app = self.home.app
         return app is not None and (app.page or self.home.said.wants_page)
 
+    def colors(self):
+        app = self.home.app
+        return app.colors if app is not None else None
+
     def remote_at(self):
         return self.home.button.remote_at
 

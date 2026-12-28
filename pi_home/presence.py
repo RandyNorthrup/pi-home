@@ -112,6 +112,11 @@ def controllers():
     return inputs().count("controller")
 
 
+def is_new():
+    """Whether the Raspberry Pi has just got power and has no display. Somebody may want to reach it with a phone for the first time, or again after everything else has gone wrong."""
+    return awake() < FIRST and not display()
+
+
 def awake():
     """For how many seconds the Raspberry Pi has had power."""
     return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else 1e9

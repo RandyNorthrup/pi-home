@@ -298,6 +298,10 @@ class Around:
         """Whether the app that is on has a page of its own."""
         return False
 
+    def colors(self):
+        """Those of the app that is on, or None (see apps.py)."""
+        return None
+
     def remote_at(self):
         """When somebody has last used the remote control of the TV."""
         return float("-inf")
@@ -392,7 +396,7 @@ class Watch:
             real.add("remote")
         return {
             "on": self.on, "app": self.playing, "page": self.around.has_page(), "hands": self.hands.there, "display": self.display, "real": sorted(real),
-            "controls": self.around.controls(), "asking": self.door is not None and self.door.visible, "came": self.asking.came, "hotspot": self.around.hotspot(),
+            "controls": self.around.controls(), "colors": self.around.colors(), "asking": self.door is not None and self.door.visible, "came": self.asking.came, "hotspot": self.around.hotspot(),
             "supply": self.supply.help() if self.supply is not None and self.supply.is_news else [],
         }
 
@@ -413,7 +417,10 @@ class Watch:
         if again or not data.get("shown"):
             self.door.show()
         left = self.asking.ask(key, again=again)
-        return self.door.admit(key) if left == "yes" else {"left": left, "alone": self.asking.waiting < 2, "others": self.others}
+        if left == "yes":
+            self.door.hide()        # the code was for this one
+            return self.door.admit(key)
+        return {"left": left, "alone": self.asking.waiting < 2, "others": self.others}
 
     def _ticket(self, key):
         now, ticket = time.monotonic(), secrets.token_urlsafe(18)
