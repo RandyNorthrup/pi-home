@@ -55,7 +55,8 @@ class Nearby(Around):
         app, stage = self.home.app, self.home.stage
         if app is not None:
             return self.home.said.controls(app.controls)
-        return TYPING if stage is not None and stage[0].keys is not None else HOME
+        keys = stage[0].keys if stage is not None else None
+        return HOME if keys is None else {**TYPING, "secret": keys.private}
 
     def has_page(self):
         app = self.home.app
