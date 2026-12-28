@@ -20,9 +20,6 @@ class Hearing:
         level, muted = self.sound.state
         return "Off" if muted else f"{level}%"
 
-    def _testing(self):
-        return "Playing" if self.sound.testing else ""
-
     def short(self):
         """For the row in the settings."""
         output = self.sound.now.current
@@ -63,7 +60,7 @@ class Hearing:
             self.choice("Volume", do(sound.mute), self.loud, step=lambda by: sound.step(by * 5), share=lambda: 0 if sound.state[1] else sound.state[0] / 100, place=place),
             self.choice("Mute", do(sound.mute), lambda: "On" if sound.state[1] else "Off"),
             self.choice("Play through", self._outputs, lambda: sound.now.current.name if sound.now.current else ""),
-            self.choice("Play a test sound", do(sound.test), self._testing),
+            self.choice("Play a test sound", do(sound.test)),
             self.choice("Back", self._back),
         ]
         self.screen.panel = self.panel("Sound", choices, ("In any app: hold the home button and press up or down.",), focus=focus, back=self._back, update=update, width=800)
@@ -88,7 +85,7 @@ class Hearing:
 
             return [self.choice("Automatic", use(""), how("")),
                     *(self.choice(output.name, use(output.node), how(output.node), icon=ICON.get(output.kind, "sound"), key=output.node) for output in sound.now.outputs),
-                    self.choice("Play a test sound", lambda: sound.test() or True, self._testing), self.choice("Back", back)]
+                    self.choice("Play a test sound", lambda: sound.test() or True), self.choice("Back", back)]
 
         def update(panel):
             if not self.there:

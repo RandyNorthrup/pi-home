@@ -146,9 +146,13 @@ class Devices:
         first = self.choice("Disconnect", then(radio.disconnect)) if device.connected else self.choice("Connect", then(radio.connect))
         sound, plays = device.kind == "sound", self.screen.sound
         lines = ((LATE,) if sound else ()) if device.connected else ("It connects by itself as soon as somebody switches it on.",) if sound or device.kind == "pad" else ()
-        test = [self.choice("Play a test sound", lambda: plays.test(plays.near().get(device.address, "")) or True, lambda: "Playing" if plays.testing else "")] if sound and device.connected and plays is not None else []
-        return self._open(device.name, [*test, first, self.choice("Forget it", then(radio.forget)), self.choice("Back", self._list)], lines,
-                          back=self._list, update=lambda panel: radio.look(search=False), width=800)
+        test = [self.choice("Play a test sound", lambda: plays.test(plays.near().get(device.address, "")) or True)] if sound and device.connected and plays is not None else []
+
+        def update(panel):
+            radio.look(search=False)
+            panel.lines = ("Left, right, both, and some music.",) if test and plays.testing else lines
+
+        return self._open(device.name, [*test, first, self.choice("Forget it", then(radio.forget)), self.choice("Back", self._list)], lines, back=self._list, update=update, width=800)
 
     def _help(self):
         return self._open("How to pair something", [self.choice("Back", self._list)], HELP, back=self._list, update=lambda panel: self.screen.radio.look(), width=900)

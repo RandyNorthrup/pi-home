@@ -711,7 +711,10 @@ def test_the_test_sound_of_headphones(show):
     assert noise.tested == ["bluez_output.EE.1"] and screen.panel.title == box.name
     noise.testing = True
     look(screen)
-    assert screen.panel.choices[0].value() == "Playing" and not radio.searches, "the search would make gaps in it"
+    assert "some music" in screen.panel.lines[0] and not radio.searches, "the search would make gaps in it"
+    noise.testing = False
+    look(screen)
+    assert screen.panel.lines == (devices.LATE,)
     press(screen, "ESCAPE")
     go(screen, "Look for new devices")
     assert radio.asked == [("seek",)] and screen.panel.title == "Bluetooth"

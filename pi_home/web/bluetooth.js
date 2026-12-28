@@ -60,6 +60,7 @@ function show(now) {
   $("itself").hidden = device.connected || !(sound || device.kind === "Controller");
   $("late").hidden = $("test").hidden = !plays(device);
   $("connect").textContent = device.connected ? "Disconnect" : "Connect";
+  $("connect").className = plays(device) ? "plain" : "go";
   $("sure-title").textContent = `Forget ${device.name}?`;
 }
 
