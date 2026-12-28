@@ -53,8 +53,8 @@ LOCK = ".cache/pi-home/work.lock"       # in the home folder
 GENTLY = ("nice", "-n", "19", "ionice", "-c", "3") if os.name == "posix" else ()
 # $1: the folder with the ways to the sound. $2, $3: the numbers of the user and the group, who has to be somebody else for the first lines.
 # The empty line at the end says that everything is hidden. Without it the system has refused something, and the command has not run.
-HIDE = """for place in /dev/snd /dev/dri /dev/input "$1"; do [ ! -d "$place" ] || mount -t tmpfs none "$place" || exit; done
-for place in /dev/cec* /dev/fb* /dev/video* /dev/media* /dev/vchiq /dev/uinput; do [ ! -e "$place" ] || mount --bind /dev/null "$place" || exit; done
+HIDE = """for place in /dev/snd /dev/dri /dev/input /dev/bus "$1"; do [ ! -d "$place" ] || mount -t tmpfs none "$place" || exit; done
+for place in /dev/cec* /dev/fb* /dev/video* /dev/media* /dev/vchiq /dev/uinput /dev/hidraw*; do [ ! -e "$place" ] || mount --bind /dev/null "$place" || exit; done
 user=$2 group=$3; shift 3; exec unshare --user --map-user="$user" --map-group="$group" -- sh -c 'echo; exec "$@"' sh "$@\""""
 SILENT = {"SDL_AUDIODRIVER": "dummy", "SDL_VIDEODRIVER": "dummy"}       # so that programs do not look for what is not there
 LOUD = "DISPLAY", "WAYLAND_DISPLAY", "PI_HOME_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE"

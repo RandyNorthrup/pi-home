@@ -268,14 +268,14 @@ def test_it_has_no_sound_no_display_and_no_controller_even_if_it_tries(world, in
     code = """import json, os, stat
 def there(folder):
     return os.listdir(folder) if os.path.isdir(folder) else []
-real = [f"/dev/{name}" for name in os.listdir("/dev") if name.startswith(("cec", "fb", "video", "media", "vchiq", "uinput")) and stat.S_ISCHR(os.stat(f"/dev/{name}").st_mode) and os.stat(f"/dev/{name}").st_rdev != os.stat("/dev/null").st_rdev]
-open("new", "w").write(json.dumps([real, [there(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input", f"/run/user/{os.getuid()}")], os.getuid(), os.path.exists(os.environ["TMPDIR"])]))
+real = [f"/dev/{name}" for name in os.listdir("/dev") if name.startswith(("cec", "fb", "video", "media", "vchiq", "uinput", "hidraw")) and stat.S_ISCHR(os.stat(f"/dev/{name}").st_mode) and os.stat(f"/dev/{name}").st_rdev != os.stat("/dev/null").st_rdev]
+open("new", "w").write(json.dumps([real, [there(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input", "/dev/bus", f"/run/user/{os.getuid()}")], os.getuid(), os.path.exists(os.environ["TMPDIR"])]))
 os.rename("new", "on")"""
     before = [os.listdir(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input") if os.path.isdir(folder)]
     folder = work(install, code=code)
     assert world.look()
     wait_for((folder / "on").exists)
-    assert json.loads((folder / "on").read_text()) == [[], [[], [], [], []], os.getuid(), True]
+    assert json.loads((folder / "on").read_text()) == [[], [[], [], [], [], []], os.getuid(), True]
     assert (folder / "on").stat().st_uid == os.getuid()
     assert before == [os.listdir(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input") if os.path.isdir(folder)], "everybody else still has them"
 
