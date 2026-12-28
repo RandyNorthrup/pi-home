@@ -67,7 +67,7 @@ async function askNow(what, data) {
 async function stillHere() {
   const answer = await fetch("/api/hello", { cache: "no-store" }).catch(() => { throw new Away(); });
   if (answer.status === 404) {
-    location.replace("/");
+    location.replace("/?apps");
     await new Promise(() => {});
   }
   return answer.json();

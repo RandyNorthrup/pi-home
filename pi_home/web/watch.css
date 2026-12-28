@@ -1,87 +1,180 @@
-/* the page that shows the display */
-.watch { --wide: 560px; --glass: rgb(70 70 78 / .55); max-width: none; }
-.watch header, .watch main, .watch footer { max-width: var(--wide); margin-inline: auto; }
-.watch.looking { --wide: min(1060px, max(480px, (100dvh - 170px) * 16 / 9)); }
-.watch.looking.pressing { --wide: min(1060px, max(480px, (100dvh - 420px) * 16 / 9)); }     /* the picture and the buttons are on the glass together */
-#stage { position: relative; margin-top: 10px; }
-#screen { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; object-fit: contain; }
-.watch #stage #say { position: absolute; inset: 0 0 auto; margin: 0; padding: 14px 18px; color: #fff; text-shadow: 0 1px 6px #000; pointer-events: none; }
-.watch details { margin-top: 18px; }
-.watch summary { padding: 8px 0; color: var(--accent); cursor: pointer; }
+/* the page that shows the display, with the controls for it */
+.watch { --on: var(--ground); --over: #5ce2de; --glass: rgb(38 38 44 / .8); --s: 150px; --tools: 52px; max-width: none; }
+.watch main { max-width: 560px; margin-inline: auto; }
+.watch [hidden] { display: none !important; }
+.watch svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
 .watch pre { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: var(--key); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; font: 15px/1.4 ui-monospace, monospace; }
-.watch .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.watch .tools .plain { flex: 1 1 140px; width: auto; min-height: 46px; margin: 0; padding: 8px 12px; }
-.watch .tools [aria-pressed=true] { background: var(--accent); color: var(--ground); font-weight: 700; }
-.watch .loud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 14px; }
+.watch .plain, .watch .go { justify-content: center; text-align: center; color: var(--text); text-decoration: none; }
+.watch .go, .watch .parts button[aria-pressed=true] { color: var(--on); }
+.inside { --over: var(--accent); color-scheme: dark; }
+
+/* coming in */
+#enter .hint { font-size: 19px; }
+#ways section { margin-top: 26px; }
+#ways h2 { margin: 0 0 6px; }
+.watch .controller { display: block; width: min(260px, 80%); height: auto; margin: 6px 0 10px; }
+.controller .body { fill: var(--key); stroke: none; }
+.controller .part { fill: var(--line); stroke: none; }
+.controller .hot { fill: var(--accent); stroke: none; animation: hot 1.6s infinite; }
+@keyframes hot { 50% { opacity: .45; } }
+
+/* The picture and the controls fill the glass, and nothing of it moves away under a finger. */
+.looking { position: fixed; inset: 0; overflow: hidden; min-height: 0; padding: 0; overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.looking main { max-width: none; }
+.looking #look { display: flex; flex-direction: column; height: var(--high, 100dvh); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#tools { display: flex; flex: none; align-items: center; gap: 4px; height: var(--tools); padding: 0 6px; }
+#tools b { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+#tools button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; width: auto; min-width: 46px; height: 44px; padding: 0 11px; border-radius: 22px; font-weight: 700; touch-action: manipulation; }
+#tools #home { padding: 0 16px 0 12px; background: var(--key); }
+#tools span { color: inherit; }
+@media (max-width: 560px) { .looking:not([data-app=""]) #what { visibility: hidden; } }        /* the name of the app is in the picture, and there is little room */
+#tools #menu svg { stroke-width: 4; }
+#tools [aria-pressed=true] { color: var(--accent); }
+#tools #hear span { font-size: 15px; }
+@media (max-width: 400px) { #tools:has(#full:not([hidden])) #hear:not(.waits) span { display: none; } }        /* there is only room for the icon */
+@media (max-width: 350px) { #tools #hear:not(.waits) span { display: none; } }
+@media (max-width: 370px) { #tools { gap: 0; } #tools button { min-width: 44px; padding: 0 9px; } #tools #home { padding: 0 12px 0 9px; gap: 5px; } #tools b { padding: 0 4px; } }
+#hear .cut, #hear[aria-pressed=true] .cut { display: none; }
+#hear[aria-pressed=false] .cut { display: inline; }
+#hear[aria-pressed=false] .waves { display: none; }
+#stage { position: relative; flex: none; background: #000; }
+#screen { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - var(--tools)); background: #000; object-fit: contain; touch-action: none; }
+.watch #say { position: absolute; inset: 0 0 auto; padding: 14px 18px; color: #fff; text-shadow: 0 1px 6px #000; pointer-events: none; }
+.looking:not(.pressing):not(.over) #stage { flex: 1; min-height: 0; }
+.looking:not(.pressing):not(.over) #screen { height: 100%; aspect-ratio: auto; max-height: none; }
+#notes { flex: none; }
+.watch #notes p { padding: 10px 16px; background: var(--key); color: var(--text); font-size: 15px; }
+#guest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#guest span { flex: 1 1 200px; }
+#guest button { width: auto; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--ground); color: var(--accent); font-weight: 700; }
+#strip { display: flex; flex: none; gap: 8px; padding: 8px 12px; }
+.net #strip input::placeholder { color: var(--text); opacity: .8; }
+.net #strip input { flex: 1; min-width: 0; min-height: 48px; margin: 0; user-select: text; -webkit-user-select: text; }
+#strip button { flex: none; width: auto; min-height: 48px; padding: 0 14px; border-radius: 12px; background: var(--key); }
+body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
+.writing #pad { display: none; }
+
+/* The controls. --s is the size of the cross, and each button has its place and its size as a part of that (see "arrange" in pad.js). */
+#pad { display: grid; flex: 1; grid-template: 1fr auto / auto auto; align-content: center; align-items: center; justify-content: space-between; min-height: 0; padding: 4px 18px; touch-action: none; }
+#pad .side { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+#pad .right { justify-self: end; }
+#pad .left { justify-self: start; }
+#pad .pills { grid-area: 2 / 1 / auto / span 2; justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 6px 0 10px; }
+#pad button { display: grid; place-items: center; background: var(--key); color: var(--text); font-weight: 700; line-height: 1.05; text-align: center; overflow-wrap: anywhere; pointer-events: auto; }
+#pad button b, #extra button b { display: block; margin: 0; padding: 0; color: inherit; font-weight: 700; pointer-events: none; }
+#pad button small { display: block; font-size: 14px; opacity: .85; pointer-events: none; }
+#pad .face button { align-content: center; gap: 3px; }
+#pad .face svg { width: 62%; height: 62%; }
+#pad .face small { font-size: min(14px, calc(var(--px) * .3)); }
+#pad .top small, #pad .pills small, #extra small { display: none; }     /* there is only room for what it does */
+#pad .turn { grid-column: 1 / -1; align-self: center; max-width: 300px; margin: auto; color: var(--soft); text-align: center; }
+.watch .pills button { width: auto; min-width: 74px; height: 46px; padding: 0 16px; border-radius: 23px; font-size: 15px; }
+#pad .top { display: flex; justify-content: space-between; gap: 10px; width: 100%; }
+#pad .top button { flex: 1; min-width: 0; height: 42px; border-radius: 14px; font-size: clamp(12px, 3.9vw, 15px); line-height: 1; }
+.over #pad .top button { padding: 0 3px; font-size: clamp(12px, 1.9vw, 13px); }
+#pad .top button { overflow-wrap: normal; }
+#pad.tight { padding-block: 2px; }
+#pad.tight .side { gap: 8px; }
+#pad.tight .top button, .watch .tight .pills button { height: 38px; }
+#pad.tight .pills { gap: 6px; padding: 6px 0 2px; }
+.watch .tight .pills button { min-width: 60px; padding: 0 11px; font-size: 14px; }
+#pad .cross, #pad .stick { position: relative; flex: none; width: var(--s); height: var(--s); }
+#pad .face { position: relative; flex: none; width: calc(var(--s) * var(--wide)); height: var(--s); }
+#pad .face button { --px: calc(var(--s) * var(--d)); position: absolute; left: calc(var(--s) * var(--x)); top: calc(var(--s) * var(--y)); width: var(--px); height: var(--px); border-radius: 50%; font-size: calc(var(--px) * var(--f)); translate: -50% -50%; }
+#pad .cross svg { display: block; width: 100%; height: 100%; }
+#pad .cross path { fill: var(--key); stroke: none; }
+#pad .cross .arrow { fill: var(--text); }
+#pad .cross .on path { fill: var(--accent); }
+#pad .cross .on .arrow { fill: var(--on); }
+#pad .on, #extra .on { background: var(--accent); color: var(--on); }
+#pad .cross .on { background: none; }
+#pad .stick { border-radius: 50%; background: var(--key); }
+#pad[data-stories="2"] .stick { width: calc(var(--s) * .72); height: calc(var(--s) * .72); }
+#pad .stick b { position: absolute; inset: 28%; border-radius: 50%; background: var(--text); opacity: .75; pointer-events: none; }
+
+#edge { display: none; }
+
+/* A phone or a tablet on its side: the picture fills it, and the controls lie on top, as far out as possible. Nothing lies on the middle of it. */
+.over.watch { --side: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); --above: max(6px, env(safe-area-inset-top)); background: #000; }
+.over #look { padding: 0; }
+.over #stage { position: absolute; inset: 0; }
+.over #screen { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; }
+.over #tools { position: absolute; z-index: 3; inset: var(--above) var(--side) auto; height: 46px; padding: 0; transition: translate .25s, opacity .25s; pointer-events: none; }
+.over #tools button, .over #tools #home { background: rgb(38 38 44 / .9); color: #fff; pointer-events: auto; }
+.over #tools b { visibility: hidden; }
+.over #tools button b { visibility: visible; }
+.over #tools [aria-pressed=true] { color: var(--over); }
+#extra .pills { display: flex; gap: 6px; }
+#pad, #extra { transition: opacity .25s; }
+.over.still :is(#pad, #extra) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+.over.away #tools { translate: 0 -120%; opacity: 0; visibility: hidden; transition: translate .25s, opacity .25s, visibility 0s .25s; }
+.over #edge { position: absolute; z-index: 2; top: 0; left: 50%; width: 150px; height: calc(22px + env(safe-area-inset-top)); translate: -50%; touch-action: manipulation; }
+.over #edge i { display: block; width: 58px; height: 5px; margin: calc(6px + env(safe-area-inset-top)) auto 0; border-radius: 3px; background: rgb(255 255 255 / .75); box-shadow: 0 0 0 1px rgb(0 0 0 / .45); }
+.over:not(.away) #edge { display: none; }
+.over.away #edge { display: block; }
+.over.away.gripped #edge { width: 100%; }       /* where nobody touches the picture, the whole edge will do */
+.over #notes { position: absolute; z-index: 2; inset: calc(var(--above) + 50px) 0 auto; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
+.over #notes p { max-width: min(560px, 90%); border-radius: 14px; }
+.over #guest { pointer-events: auto; }
+.over #strip { position: absolute; z-index: 2; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); width: min(460px, 46%); padding: 0; translate: -50%; }
+.over.writing #strip { bottom: auto; top: calc(var(--high, 100dvh) - 56px); width: min(560px, 94%); }
+.over #pad { position: absolute; z-index: 1; inset: var(--above) var(--side) max(12px, env(safe-area-inset-bottom)); grid-template: 1fr / auto 1fr auto; align-content: stretch; align-items: end; gap: 0; padding: 0; pointer-events: none; }
+.over #pad .side { gap: 12px; pointer-events: auto; }
+.over #pad .pills { grid-area: auto; padding: 0; }
+.over #pad .left { grid-area: 1 / 1; align-items: start; }
+.over #pad .right { grid-area: 1 / 3; align-items: end; }
+.over #pad .top { width: max(var(--s), 128px); }
+.over:not(.away) #pad.tight .pills { visibility: hidden; }      /* the bar has this place while it is there */
+.over #pad button, .over #pad .stick { background: var(--glass); color: #fff; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .28); }
+.over #pad .cross path { fill: var(--glass); stroke: rgb(255 255 255 / .28); stroke-width: 1; }
+.over #pad .cross .arrow, .over #pad .stick b { fill: #fff; stroke: none; background: #fff; }
+.over #pad .on, .over #extra .on { background: var(--over); color: #000; }
+.over #pad .cross .on { background: none; }
+.over #pad .cross .on path { fill: var(--over); }
+.over #pad .cross .on .arrow { fill: #000; }
+
+/* A menu on a device on its side: there is something to read everywhere, so nothing lies on the picture. */
+.flat #stage { flex: 1; min-height: 0; background: none; }
+.flat #screen { height: 100%; max-height: none; aspect-ratio: auto; background: none; }
+.flat #pad { grid-template: 1fr / auto 1fr auto; align-content: stretch; align-items: end; }
+.flat #pad .pills { grid-area: 1 / 2; align-self: center; }
+.flat #pad .right { grid-area: 1 / 3; }
+.low #pad { flex: none; padding: 12px 24px; }
+.low #pad .top { width: max(var(--s), 176px); }
+.beside #look { position: relative; }
+.beside:not(.writing) #stage, .beside:not(.writing) #notes, .beside:not(.writing) #strip { margin-inline: var(--column); }
+.beside #pad { position: absolute; inset: calc(var(--tools) + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); padding: 0; pointer-events: none; }
+.beside #pad .side { gap: 10px; pointer-events: auto; }
+.beside #pad .top { width: max(var(--s), 128px); }
+.beside #pad[data-stories="1"] .top { flex-direction: column; gap: 6px; width: var(--s); }
+.beside #pad[data-stories="1"] .top button { flex: none; width: 100%; }
+.beside #pad .pills { grid-area: auto; padding: 0; }
+.beside #pad .pills button { min-width: 0; max-width: calc(var(--column) - 16px); padding: 0 12px; line-height: 1; }
+.lone:not(.writing) #stage, .lone:not(.writing) #notes, .lone:not(.writing) #strip { margin-inline: 0 var(--column); }
+.stack { display: grid; gap: 6px; width: calc(var(--column) - 24px); }
+#pad .stack button { grid-auto-flow: column; justify-content: center; gap: 7px; width: 100%; height: var(--k, 40px); padding: 0 8px; border-radius: 14px; font-size: 13.5px; line-height: 1; overflow-wrap: normal; }
+#pad .stack small { font-size: 12px; }
+#pad .stack svg { width: 20px; height: 20px; }
+.beside #pad .left { align-items: start; }
+.beside #pad .right { align-items: end; }
+
+/* only the controls: this phone is a controller in front of the display */
+.padonly #stage { display: none; }
+
+/* the menu */
+.watch dialog { width: min(480px, 100%); max-width: none; max-height: 100dvh; margin: auto; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); border: 0; border-radius: 20px; background: var(--ground); color: var(--text); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+.watch dialog::backdrop { background: rgb(0 0 0 / .55); }
+.watch dialog h2 { margin: 22px 0 8px; }
+.watch #leave h2 { margin-top: 0; font-size: 22px; }
+.watch #sheet-off { position: sticky; z-index: 1; top: 0; width: auto; min-height: 44px; margin: 0 0 0 auto; }
+.watch .parts { display: flex; border-radius: 12px; background: var(--key); }
+.watch .parts.tall { flex-direction: column; }
+#outs-line { margin: 8px 0 0; }
+.watch .parts button { flex: 1; min-height: 50px; padding: 6px 8px; border-radius: 12px; text-align: center; line-height: 1.2; }
+.watch .parts button[aria-pressed=true] { background: var(--accent); font-weight: 700; }
+.watch .loud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 18px; }
 .watch .loud input { flex: 1 1 100%; width: 100%; min-height: 44px; margin: 0; accent-color: var(--accent); }
 .watch .loud output { margin-left: auto; }
-#modes { display: flex; flex: 1 1 260px; border-radius: 12px; background: var(--key); }
-#modes button { min-height: 46px; border-radius: 12px; text-align: center; }
-#modes button[aria-pressed=true] { background: var(--accent); color: var(--ground); font-weight: 700; }
-.watch [hidden] { display: none !important; }
-#screen { touch-action: none; }
-#veil { display: none; }
-.watch .plain { justify-content: center; text-align: center; }
-#keys, #drag, #spare { margin-top: 14px; font-size: 15px; }
-@media (hover: none) { #keys { display: none; } }
-
-/* --s is the size of the cross and of the four buttons. Two of them and the middle fit on every phone. */
-#pad { --s: min(158px, (100vw - 106px) / 2); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; margin-top: 14px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-#pad button { display: grid; place-items: center; width: calc(var(--s) * .37); height: calc(var(--s) * .37); border-radius: 50%; background: var(--key); color: var(--text); font-weight: 700; }
-#pad svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
-#pad .on { background: var(--accent); color: var(--ground); }
-#pad .top { display: flex; justify-content: space-between; margin-bottom: 14px; }
-#pad .top button { width: calc(var(--s) * .47); height: 42px; border-radius: 14px; }
-#pad .left { justify-self: start; }
-#pad .right { justify-self: end; }
-#pad .left, #pad .right { width: var(--s); }
-#pad .middle { display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(var(--s) / 2 - 79px); }
-#pad .middle button { width: 46px; height: 46px; }
-#pad .four, #pad .cross, #pad .stick { position: relative; height: var(--s); }
-#pad .stick { display: none; border-radius: 50%; background: var(--key); }
-#pad .stick b { position: absolute; inset: 28%; border-radius: 50%; background: var(--text); opacity: .75; }
-.sticky #pad .cross { display: none; }
-.sticky #pad .left .stick { display: block; }
-#pad .four button { position: absolute; }
-#pad [data-key=y] { left: 31.5%; top: 0; } #pad [data-key=x] { left: 0; top: 31.5%; } #pad [data-key=b] { right: 0; top: 31.5%; } #pad [data-key=a] { left: 31.5%; bottom: 0; }
-#pad .cross i { position: absolute; background: var(--key); }
-#pad .cross i::after { content: ""; position: absolute; inset: 0; margin: auto; width: 0; height: 0; border: 9px solid transparent; border-bottom-color: var(--text); border-top: 0; }
-#pad .cross i[data-way=up] { left: 33.5%; top: 0; width: 33%; height: 50%; border-radius: 14px 14px 0 0; } #pad .cross i[data-way=down] { left: 33.5%; bottom: 0; width: 33%; height: 50%; border-radius: 0 0 14px 14px; }
-#pad .cross i[data-way=left] { left: 0; top: 33.5%; width: 50%; height: 33%; border-radius: 14px 0 0 14px; } #pad .cross i[data-way=right] { right: 0; top: 33.5%; width: 50%; height: 33%; border-radius: 0 14px 14px 0; }
-#pad .cross i[data-way=up]::after { top: -40%; } #pad .cross i[data-way=down]::after { bottom: -40%; rotate: 180deg; }
-#pad .cross i[data-way=left]::after { left: -40%; rotate: -90deg; } #pad .cross i[data-way=right]::after { right: -40%; rotate: 90deg; }
-#pad .cross i.on { z-index: 1; }
-
-/* only the buttons: this phone is a controller, with everything that a real one has */
-.padonly #screen, .padonly #drag { display: none; }
-.padonly #stage #say:not(:empty) { position: static; color: var(--text); text-shadow: none; }
-.padonly #pad .cross, .padonly #pad .left .stick, .padonly #pad .right .stick { display: block; }
-.padonly #pad .stick { margin-top: 22px; }
-.padonly #pad .middle { padding-bottom: calc(var(--s) * 1.5 + 22px - 79px); }
-
-/* A phone or a tablet on its side, or the whole screen: the picture fills it, with the buttons on top (see "lie" in watch.js). */
-.over.watch { padding: 0; background: #000; }
-.over header, .over footer, .over #keys, .over .loud, .over #drag, .over #spare, .over details, .over #forget { display: none; }
-.over #stage { position: fixed; inset: 0; margin: 0; background: #000; }
-.over #screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-.over #pad { position: absolute; inset: auto max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); margin: 0; }
-.over #pad button, .over #pad .cross i, .over #pad .stick, .over #modes, .over .tools .plain, .over #veil { background: var(--glass); color: #fff; }
-.over #pad .stick b { background: #fff; }
-.over #pad .cross i::after { border-bottom-color: #fff; }
-.over #pad .on, .over .tools [aria-pressed=true] { background: rgb(0 200 190 / .85); color: #000; }
-.over #pad .middle { flex-direction: row; justify-self: center; padding: 0; }
-.over .tools { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; translate: -50%; flex-wrap: nowrap; margin: 0; font-size: 14px; transition: opacity .5s; }
-.over .tools .plain, .over #modes, .over #modes button { flex: none; width: auto; min-height: 36px; padding: 0 14px; white-space: nowrap; }
-.over #modes { padding: 0; }
-.over #veil { display: grid; place-items: center; position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 40px; height: 40px; border-radius: 50%; transition: opacity .5s; }
-#veil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
-.over.bare #pad, .over.bare .tools { display: none; }
-.over.still.bare #veil, .over.still:not(.pressing) #veil, .over.still:not(.pressing) .tools { opacity: 0; pointer-events: none; }
-.over.padonly #pad { --s: min(24dvw - 36px, 100dvh - 130px, 230px); inset-block: 50px 0; align-content: center; align-items: center; }
-.over.padonly #pad .side { display: grid; grid-template-columns: var(--s) var(--s); gap: 0 14px; width: auto; }
-.over.padonly #pad .left .top, .over.padonly #pad .cross { grid-column: 1; }
-.over.padonly #pad .right .top, .over.padonly #pad .four { grid-column: 2; }
-.over.padonly #pad .left .stick { grid-area: 2 / 2; }
-.over.padonly #pad .right .stick { grid-area: 2 / 1; }
-.over.padonly #pad .stick { margin: 0; }
-.over.padonly #pad .middle { flex-direction: column; }
+.watch dialog details { margin-top: 14px; }
+.watch dialog #stand { margin-top: 14px; }
+@media (max-height: 540px) { .watch dialog { padding-top: 12px; } }

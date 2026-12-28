@@ -1,5 +1,6 @@
 """The home screen: a row of apps, a few round buttons, and panels for the rest."""
 
+from collections import deque
 from dataclasses import dataclass, field
 import functools
 import logging
@@ -181,6 +182,7 @@ class Screen:
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
+        self.typed = deque()    # letters from the keyboard of a phone. "\b" deletes one, and "\n" means that this was all
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
         self.sound, self.storage, self.supply, self.idle = sound, storage, supply, idle
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
@@ -247,14 +249,19 @@ class Screen:
         self.shop = Shop(self)
 
     def _phone(self):
+        def shows():
+            return self.watch is not None and self.watch.on
+
         def update(panel):
             codes, line = network.codes(self.net.now)
+            if shows():         # they lead to the picture with its buttons, and let the phone in
+                codes = self.looking.codes(self.net.now) or codes
             panel.lines = (line,) if line else ()
             if codes != panel.codes:  # the hotspot has come or gone
                 panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
         self.panel = Panel("Choose with a phone", [*([Choice("Add files", self.adding.from_phone)] if self.desk is not None else []),
-                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None else []), Choice("Close", lambda: False)], update=update)
+                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None and not shows() else []), Choice("Close", lambda: False)], update=update)
         self.panel.focus = len(self.panel.choices) - 1
         update(self.panel)
 
@@ -469,6 +476,12 @@ class Screen:
         if self.leaving is None and not asleep:  # what wakes the display does nothing else
             if letters and self.keys is not None:
                 self.keys.type(letters)
+            while self.typed and self.keys is not None:
+                letter = self.typed.popleft()
+                if letter in "\b\n":
+                    self._obey("erase" if letter == "\b" else "done")
+                else:
+                    self.keys.type(letter)
             for word in words:
                 self._obey(word)
             if click or self.pads.moved:

@@ -6,7 +6,9 @@ import http.client
 import json
 from pathlib import Path
 import socket
+import sys
 import time
+from types import SimpleNamespace
 
 from nacl.public import Box, PrivateKey, PublicKey
 import pytest
@@ -26,9 +28,27 @@ class Hands:
     def __init__(self):
         self.held = []
 
+    def drop(self, who):
+        self.dropped = who
+
     def hold(self, who, words, sticks):
         self.held.append((words, sticks))
         self.last = who
+        return True
+
+    def player(self, who):
+        return 1
+
+    def keys(self, who, names):
+        self.held.append(names)
+        return True
+
+    def point(self, x, y, buttons, wheel):
+        self.held.append((x, y, buttons, wheel))
+        return True
+
+    def write(self, text):
+        self.held.append(text)
         return True
 
     def touch(self, who, fingers):
@@ -97,6 +117,14 @@ class Phone:
 
     def back(self):
         return self._come("/api/return", {"again": True})
+
+    def ask(self, **words):
+        """Asks for a yes from somebody with a controller. If there is one, this phone is in."""
+        status, content, _ = ask(self.watch, "POST", "/api/ask", json.dumps({"key": self.key, **words}))
+        found = json.loads(content)
+        if "session" in found:
+            self.session, self.count = found["session"], 0
+        return found if status == 200 else status
 
     def do(self, what, **words):
         self.count += 1
@@ -175,7 +203,7 @@ def test_the_switch_ends_it_for_everybody(watch):
         watch.lines[0].sendall(b"SECRET")
         assert len(answer.read()) <= 6, "what was on its way may still arrive"
     assert "error" in phone.do("look") and "error" in phone.do("hold", down=["a"])
-    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link()}")[0] == 403
+    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link('K')}")[0] == 403
     assert json.loads(ask(watch, "GET", "/api/hello")[1])["on"] is False
 
 
@@ -190,8 +218,8 @@ def test_programs_have_an_address_of_their_own(watch):
 
 def test_the_page_presses_buttons(watch):
     phone = Phone(watch).enter()
-    assert phone.do("hold", down=["a", "left"]) is True and phone.do("hold", down=[]) is True
-    assert phone.do("hold", down=[], sticks={"left": [0.5, -1]}) is True
+    assert phone.do("hold", down=["a", "left"]) == 1 and phone.do("hold", down=[]) == 1
+    assert phone.do("hold", down=[], sticks={"left": [0.5, -1]}) == 1
     assert watch.hands.held == [(["a", "left"], {}), ([], {}), ([], {"left": [0.5, -1]})] and watch.hands.last == phone.key, "every phone is a player of its own"
     assert all("error" in phone.do("hold", down=down) for down in ("a", [1])) and "error" in phone.do("nonsense")
     assert all("error" in phone.do("hold", down=[], sticks=sticks) for sticks in ([], {"nose": [0, 0]}, {"left": [0]}, {"left": [2, 0]}, {"left": ["1", 0]}, {"left": [True, 0]}))
@@ -222,6 +250,53 @@ def test_who_is_in_lets_another_one_in(watch):
 def test_a_picture_on_the_display_lets_a_phone_in(watch):
     port, _, code = watch.ending().partition("/#")
     assert port == f":{watch.port}" and Phone(watch)._come("/api/enter", {"code": code}) == 200
+
+
+def test_somebody_with_a_controller_lets_a_phone_in(watch, caplog):
+    caplog.set_level("INFO")
+    phone = Phone(watch)
+    assert phone.ask()["left"] == 60 and watch.door.visible, "the display shows the code as well"
+    assert watch.asking.agree()
+    assert "session" in phone.ask() and not watch.door.visible
+    assert phone.do("look", name="Name")["ticket"] and not watch.asking.agree(), "a yes is for one phone, and the asking ends with it"
+    assert json.loads(ask(watch, "GET", "/api/hello")[1])["came"] == 1
+    said = " ".join(line.getMessage() for line in caplog.records)
+    assert "let a phone in with a controller" in said and "Name" not in said and "127.0.0.1" not in said and phone.key not in said
+
+
+def test_a_yes_is_worth_nothing_for_somebody_else(watch):
+    phone, thief = Phone(watch), Phone(watch)
+    phone.ask()
+    watch.asking.agree()
+    assert "session" not in thief.ask()
+    session = json.loads(ask(watch, "POST", "/api/ask", json.dumps({"key": phone.key}))[1])["session"]      # somebody has heard the key of the phone, and is quicker
+    thief.session = session
+    assert thief.do("look") == 403, "without the other half of the key"
+    assert all(ask(watch, "POST", "/api/ask", json.dumps({"key": key}))[0] == 403 for key in (None, "", "A" * 44, 7))
+    assert ask(watch, "POST", "/api/ask", json.dumps({"key": phone.key}), {"Host": "192.168.4.1:8082"})[0] == 403, "another website cannot ask"
+
+
+def test_who_is_in_hears_of_new_ones_and_can_put_them_out(watch):
+    old, new = Phone(watch).enter(), Phone(watch)
+    old.do("look", name="Old")
+    new.ask()
+    watch.asking.agree()
+    new.ask()
+    ticket, link = new.do("look", name="New")["ticket"], new.do("link")
+    new.do("keep", name="New")
+    news = old.do("new")
+    assert [one["name"] for one in news] == ["New"] and new.do("new") == []
+    assert "error" in new.do("out", id=1) and old.do("look")["ticket"], "who has come later cannot put out who was there"
+    connection, answer = look(watch, f"ticket={ticket}")
+    program, seen = look(watch, f"key={link}")
+    with closing(connection), closing(program):
+        assert answer.read(5) == seen.read(5) == b"BEGIN"
+        assert old.do("out", id=news[0]["id"]) is True
+        for line in watch.lines:
+            line.sendall(b"SECRET")
+        assert len(answer.read()) <= 6 and len(seen.read()) <= 6, "what was on its way may still arrive"
+    assert new.do("look") == 403 and new.back() == 403 and ask(watch, "GET", f"/live.mp4?key={link}")[0] == 403
+    assert old.do("new") == [] and "error" in old.do("out", id=news[0]["id"])
 
 
 def test_it_says_when_there_is_no_video(watch, monkeypatch):
@@ -281,18 +356,19 @@ def test_the_switch_ends_the_sound_as_well(watch):
         assert answer.read() == b""
 
 
-def test_the_page_changes_how_loud_the_raspberry_pi_is(watch):
+def test_the_page_changes_how_loud_the_raspberry_pi_is_and_where_it_plays(watch):
     class Sound:
-        state, there = (40, False), True
+        asked = []
 
-        def put(self, level):
-            self.state = level, False
+        def page(self, words):
+            self.asked.append(words)
+            return {"level": 40, "there": True}
 
     phone, watch.sound = Phone(watch).enter(), Sound()
     assert phone.do("loud") == {"level": 40, "there": True}
-    assert phone.do("loud", level=75)["level"] == 75 == phone.do("loud", level=900)["level"]
-    watch.sound.state = 75, True
-    assert phone.do("loud")["level"] == 0, "nobody hears anything of it"
+    phone.do("loud", level=75)
+    phone.do("loud", output="jack", test=True)
+    assert Sound.asked == [{}, {"level": 75}, {"output": "jack"}], "and where it comes out, but it never plays a test in the middle of a film"
 
 
 def test_without_the_service_there_is_no_page_about_it(tmp_path):
@@ -301,3 +377,62 @@ def test_without_the_service_there_is_no_page_about_it(tmp_path):
     watch.close()
 
 
+
+
+def test_while_an_app_without_a_page_is_on_its_address_leads_here(watch):
+    sign = module.Sign(watch, 0, "127.0.0.1")
+    there = SimpleNamespace(port=sign.port)
+    code, _, headers = ask(there, "GET", "/", headers={"Host": "192.168.4.1"})
+    assert code == 302 and headers["Location"] == f"http://192.168.4.1:{watch.port}/"
+    assert "evil" not in ask(there, "GET", "/", headers={"Host": "evil.example"})[2]["Location"]
+    assert ask(there, "GET", "/api/apps")[0] == 404 and ask(there, "POST", "/api/start", "{}")[0] == 404
+    port = sign.port
+    sign.close()
+    with socket.socket() as free:
+        if sys.platform == "linux":
+            free.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)      # as every server does it. It still fails while somebody listens
+        free.bind(("127.0.0.1", port))      # the app that comes next may want it
+
+
+def test_a_page_hears_at_once_what_changes(watch, monkeypatch):
+    real = []
+    monkeypatch.setattr(module.presence, "inputs", lambda: tuple(real))
+    with closing(http.client.HTTPConnection("127.0.0.1", watch.port, timeout=5)) as line:
+        line.request("GET", "/api/news", headers=OWN)
+        answer = line.getresponse()
+
+        def hear():
+            text = answer.fp.readline()
+            while not text.startswith(b"data: "):
+                text = answer.fp.readline()
+            return json.loads(text[6:])
+
+        assert answer.headers["Content-Type"] == "text/event-stream" and hear()["real"] == []
+        real.append("controller")
+        began = time.monotonic()
+        assert hear()["real"] == ["controller"] and time.monotonic() - began < 1
+        watch.around.remote_at = time.monotonic
+        assert hear()["real"] == ["controller", "remote"]
+        watch.playing = "Arcade"
+        assert hear()["app"] == "Arcade"
+
+
+def test_a_phone_is_no_player_beside_a_real_controller(watch, monkeypatch):
+    phone = Phone(watch).enter()
+    monkeypatch.setattr(module.presence, "inputs", lambda: ("controller",))
+    phone.do("hold", fingers={})
+    assert watch.hands.dropped == phone.key
+    watch.hands.dropped = None
+    phone.do("hold", down=["a"])
+    assert watch.hands.dropped is None, "but somebody may bring the buttons back"
+
+
+def test_a_page_types_and_points(watch):
+    phone = Phone(watch).enter()
+    assert phone.do("hold", keys=["a", "Shift"]) is True and phone.do("hold", mouse={"at": [0.5, 0.25], "down": ["left"], "wheel": -1}) is True
+    assert watch.hands.held == [["a", "Shift"], (0.5, 0.25, ["left"], -1)]
+    assert phone.do("write", text="hello") == {"good": True, "lost": ""} and watch.hands.held[-1] == "hello"
+    assert phone.do("hold", keys=["Shift", "\u4e16"]) == {"good": True, "lost": "\u4e16"}, "a key that this keyboard does not have"
+    assert all("error" in phone.do("hold", **words) for words in (
+        {"keys": "a"}, {"keys": [1]}, {"keys": ["a"] * 99}, {"mouse": []}, {"mouse": {"at": [2, 0]}}, {"mouse": {"at": [0, 0], "down": "left"}}, {"mouse": {"at": [0, 0], "wheel": 1e9}}))
+    assert "error" in phone.do("write", text="a" * 401) and "error" in phone.do("write", text=7)

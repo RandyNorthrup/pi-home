@@ -32,7 +32,7 @@ def start(tmp_path, monkeypatch):
     monkeypatch.setattr(keeper, "PROC", tmp_path / "route")
     monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path / "run"))
 
-    def start(prepare=lambda air: None, *, how="automatic", **radios):
+    def start(prepare=lambda air: None, *, how="automatic", is_new=lambda air: False, is_watched=lambda: False, **radios):
         air = Air(folder, **radios)
         prepare(air)
         monkeypatch.setattr(nm, "subprocess", SimpleNamespace(run=air.run, TimeoutExpired=subprocess.TimeoutExpired))
@@ -41,7 +41,7 @@ def start(tmp_path, monkeypatch):
         monkeypatch.setattr(nm, "_is_usb", lambda name: name in air.usb)
         settings = Settings()
         settings.change(hotspot=how)
-        keep = Keeper(settings, clock=lambda: air.now)
+        keep = Keeper(settings, clock=lambda: air.now, is_new=lambda: is_new(air), is_watched=is_watched)
         air._by_itself()
 
         def run(seconds):
@@ -245,6 +245,74 @@ def test_nobody_is_thrown_out_of_the_hotspot(start):
     assert run(60).hotspot, "somebody has come back in time"
     air.guests = 0
     assert not run(45).hotspot
+
+
+def known(air):
+    """The Raspberry Pi has joined this Wi-Fi before."""
+    air.net("Home", "12345678")
+    air.cons["h"] = {"id": "Home", "ssid": "Home", "mode": "sta", "psk": "12345678", "auto": True, "hidden": False}
+
+
+def for_a_while(air):
+    return air.now < 1000 + 900
+
+
+def test_without_a_display_the_hotspot_also_comes_beside_the_wifi(start, caplog):
+    caplog.set_level("INFO")
+    air, _, run = start(known, is_new=for_a_while, **ONE)
+    now = run(30)
+    assert now.wifi == "Home" and now.hotspot and air.hotspot == "ap0", "the Wi-Fi stays"
+    assert sum("no display" in line.message for line in caplog.records) == 1
+    assert run(840).hotspot
+    now = run(100)
+    assert not now.hotspot and now.wifi == "Home", "nobody is in it, and the time is over"
+    assert not run(300).hotspot
+
+
+def test_it_stays_for_who_is_in_it_and_never_means_never(start):
+    air, _, run = start(known, is_new=for_a_while, **ONE)
+    run(30)
+    air.guests = 1
+    assert run(1200).hotspot
+    air.guests = 0
+    assert not run(60).hotspot
+    _, _, run = start(known, is_new=for_a_while, how="never", **ONE)
+    assert not run(600).hotspot
+
+
+def test_with_a_display_it_does_not_come_beside_the_wifi(start):
+    _, _, run = start(known, **ONE)
+    assert not run(600).hotspot
+
+
+def test_beside_the_wifi_it_comes_only_once(start):
+    _, keep, run = start(known, is_new=for_a_while, **ONE)
+    assert run(30).hotspot
+    keep.choose("never")
+    assert not run(10).hotspot
+    keep.choose("automatic")
+    assert not run(300).hotspot, "somebody has ended it"
+
+
+def test_it_interrupts_nobody_who_is_watching_over_the_wifi(start):
+    watched = [True]
+    air, _, run = start(known, is_new=for_a_while, is_watched=lambda: watched[0], **ONE)
+    assert not run(300).hotspot and not air.lost
+    watched[0] = False
+    assert run(20).hotspot
+    _, _, run = start(lambda air: air.plug("192.168.1.50/24", "192.168.1.1"), is_new=for_a_while, is_watched=lambda: True, **ONE)
+    assert run(20).hotspot, "over the cable they notice nothing"
+
+
+def test_a_radio_that_cannot_do_both_keeps_the_wifi(start):
+    def prepare(air):
+        known(air)
+        air.twins = False
+
+    air, _, run = start(prepare, is_new=for_a_while, **ONE)
+    now = run(600)
+    assert now.wifi == "Home" and not now.hotspot
+    assert sum("interface add" in said for said in air.said) <= 1, "and it is tried only once"
 
 
 def test_always_and_never(start):

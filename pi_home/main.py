@@ -18,13 +18,15 @@ if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.
 
 import pygame
 
-from . import apps as shelf, console, network, presence, remote, system
+from . import apps as shelf, console, letters, network, presence, remote, system
 from .ahead import Ahead
 from .bluetooth import Bluetooth
 from .button import HomeButton
+from .controls import HOME, TYPING, Said
 from .files import Files
 from .idle import Idle
 from .keeper import Keeper
+from .presence import FIRST
 from .screen import Screen, run
 from .server import Page
 from .settings import Settings
@@ -34,20 +36,61 @@ from .storage import Storage
 from .store import Store
 from .supply import Supply
 from .upload import PORT as FILES_PORT, Desk
-from .watch import PORT as WATCH_PORT, Watch
+from .watch import PORT as WATCH_PORT, Around, Sign, Watch
 
 log = logging.getLogger("pi_home")
 
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
-FIRST = 900.0           # seconds after the power came in which the first phone is let in without a code, if there is no display
 LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+
+
+class Nearby(Around):
+    """What the page with the display and its buttons learns from this program, and may do."""
+
+    def __init__(self, home):
+        self.home = home
+
+    def controls(self):
+        app, stage = self.home.app, self.home.stage
+        if app is not None:
+            return self.home.said.controls(app.controls)
+        return TYPING if stage is not None and stage[0].keys is not None else HOME
+
+    def has_page(self):
+        app = self.home.app
+        return app is not None and (app.page or self.home.said.wants_page)
+
+    def colors(self):
+        app = self.home.app
+        return app.colors if app is not None else None
+
+    def remote_at(self):
+        return self.home.button.remote_at
+
+    def hotspot(self):
+        now = self.home.net.now
+        return now.ssid if now.hotspot else None if self.home.settings.hotspot == "never" or not now.radios else ""
+
+    def go_home(self):
+        if self.home.app is None:
+            return False
+        self.home.button.pressed.set()
+        return True
+
+    def write(self, text):
+        stage = self.home.stage
+        if self.home.app is not None or stage is None or stage[0].keys is None:
+            return False
+        stage[0].typed.extend(text)
+        return True
 
 
 class Home:
     def __init__(self, settings, *, port=8080, hidden=False):
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
+        self.app, self.said = None, Said()      # the app that is on, and what it says about its buttons
         self.early = None       # (app, line, when it began) of an app that loads already while its tile still grows
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.pictures = {}      # of the apps, see Screen. They stay in memory while an app is on, about 0.6 MB each
@@ -58,11 +101,10 @@ class Home:
         self.ahead = Ahead(low=lambda: self.supply.low)
         self.ahead.start()
         self.idle = Idle(settings, self.supply, after=self.ahead.forget)     # what apps do while nobody is here
-        self.button = HomeButton(volume=self.sound.press)
-        self.button.start()
-        self.net, self.door = network.Plain(), None
+        self.button = HomeButton(volume=self.sound.press, agree=lambda: self.watch.asking.agree())
+        self.net, self.door, self.watch = network.Plain(), None, None
         if network.REDIRECT.exists():  # network.sh has been here
-            self.net = Keeper(settings)
+            self.net = Keeper(settings, is_watched=lambda: self.watch is not None and self.watch.watching > 0)
             self.net.start()
         self.radio = Bluetooth(plays=self.sound.near)
         self.radio.start()
@@ -72,7 +114,8 @@ class Home:
         self.files, self.share = Files(), Share()
         self.storage = Storage(self.store, self.files)      # it starts with the first home screen, because it has to know the folders of the apps
         self.desk = Desk(self.files, door=self.door, share=self.share, net=self.net, port=FILES_PORT if port else 0, home=port)     # it stays while an app is on
-        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound, supply=self.supply)     # so does this one
+        self.watch = Watch(settings, self.door, port=WATCH_PORT if port else 0, sound=self.sound, supply=self.supply, around=Nearby(self))     # so does this one
+        self.button.start()
         if self.door is not None:
             self.door.free = self._is_free
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
@@ -194,6 +237,7 @@ class Home:
             self._rest()
 
     def _rest(self):
+        self.app = None
         self.files.playing = self.watch.playing = ""
         self.ahead.rest()
         self.storage.rest()
@@ -220,7 +264,11 @@ class Home:
         if early and (not asks or not self.store.play(app.id)):
             return None
         group = {"process_group": 0} if os.name == "posix" else {}  # so that everything it starts ends with it
-        environment, line, theirs = {**os.environ, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(self.files.place)}, None, None
+        environment, line, theirs = {**letters.environment(), **os.environ, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(self.files.place)}, None, None
+        if self.said.path is not None:
+            environment["PI_HOME_CONTROLS"] = str(self.said.path)
+        if self.watch.on:
+            environment["PI_HOME_WATCH_PAGE"] = f":{self.watch.port}/"
         if self.desk.has_door:
             environment["PI_HOME_FILES_PAGE"] = self.desk.ending()
         if isinstance(self.net, Keeper):
@@ -231,6 +279,8 @@ class Home:
             group["pass_fds"] = (theirs.fileno(),)
         log.info("starting %s", app.name)
         self.button.pressed.clear()
+        self.said.forget()
+        self.app = app
         began, self.child = time.monotonic(), None
         try:
             self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
@@ -257,11 +307,17 @@ class Home:
         if line is not None:
             with line:
                 self.hand_over(line)
-        while self.child.poll() is None:
-            self.desk.ending()  # what the app has got for its codes stays good
-            if self.button.pressed.wait(0.1) or self.over.is_set():
-                ended = True
-                self.end(self.child)
+        sign = None
+        try:
+            while self.child.poll() is None:
+                self.desk.ending()  # what the app has got for its codes stays good
+                sign = self._point(sign)
+                if self.button.pressed.wait(0.1) or self.over.is_set():
+                    ended = True
+                    self.end(self.child)
+        finally:
+            if sign is not None:
+                sign.close()
         code, seconds = self.child.returncode, time.monotonic() - began
         note.join()
         self.child = None
@@ -276,6 +332,16 @@ class Home:
         if ended or code == 0:
             return ""
         return f"{app.name} could not start." if seconds < AT_ONCE else f"{app.name} has stopped because of an error."
+
+    def _point(self, sign):
+        """The address of the pages leads to the picture of an app that has no page itself. ``sign``: what does so already, or None."""
+        needed = self.watch.on and not self.watch.around.has_page()
+        if needed and sign is None:
+            return Sign(self.watch, self.port)
+        if not needed and sign is not None:
+            sign.close()
+            return None
+        return sign
 
     def hand_over(self, line):
         """Show the picture of the app until it asks for the display, and answer when the display is free."""

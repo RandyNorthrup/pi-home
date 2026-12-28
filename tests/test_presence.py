@@ -45,3 +45,58 @@ def test_a_display_at_the_ribbon_cable_tells_nothing_but_is_there(tmp_path, monk
     (tmp_path / "card0-DSI-1" / "status").write_text("connected\n")
     (tmp_path / "card0-DSI-1" / "edid").write_bytes(b"")
     assert presence.display()
+
+
+@pytest.mark.parametrize("awake, there, new", [(30, False, True), (899, False, True), (901, False, False), (30, True, False)])
+def test_only_a_raspberry_pi_without_a_display_that_has_just_got_power_is_new(monkeypatch, awake, there, new):
+    monkeypatch.setattr(presence, "awake", lambda: awake)
+    monkeypatch.setattr(presence, "display", lambda: there)
+    assert presence.is_new() is new
+
+
+CABLE = """I: Bus=001e Vendor=0000 Product=0000 Version=0001
+N: Name="vc4-hdmi-0"
+S: Sysfs=/devices/platform/soc/hdmi/rc/rc0/input0
+H: Handlers=kbd event0
+B: KEY=ffffc000000000 3ff 0 400000320fc200 40830c900000000 0 210300 49d2c040ec00 1e378000000000 8010000010000000
+"""
+LETTERED = """I: Bus=0003 Vendor=046d Product=c31c Version=0110
+N: Name="Logitech USB Keyboard"
+S: Sysfs=/devices/platform/soc/usb1/input/input3
+H: Handlers=sysrq kbd leds event2
+B: KEY=1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe
+"""
+HEADSET = """I: Bus=0003 Vendor=0d8c Product=0014 Version=0100
+N: Name="C-Media USB Audio Device"
+S: Sysfs=/devices/platform/soc/usb1/input/input4
+H: Handlers=kbd event3
+B: KEY=e000000000000 0
+"""
+MOUSE = """I: Bus=0003 Vendor=046d Product=c077 Version=0111
+N: Name="Logitech USB Optical Mouse"
+S: Sysfs=/devices/platform/soc/usb1/input/input5
+H: Handlers=mouse0 event4
+B: KEY=ff0000 0 0 0 0
+"""
+PADDLE = """I: Bus=0005 Vendor=054c Product=0ce6 Version=8100
+N: Name="DualSense Wireless Controller Touchpad"
+S: Sysfs=/devices/virtual/misc/uhid/0005/input/input14
+H: Handlers=mouse1 event8
+B: PROP=5
+B: KEY=2420 10000 0 0 0 0
+"""
+GLASS = """I: Bus=0003 Vendor=0eef Product=0005 Version=0110
+N: Name="Waveshare Touch"
+S: Sysfs=/devices/platform/soc/usb1/input/input6
+H: Handlers=mouse2 event5
+B: PROP=2
+B: KEY=400 0 0 0 0 0
+"""
+
+
+@pytest.mark.parametrize("device, kind", [(XBOX, "controller"), (CLONE, None), (LETTERED, "keyboard"), (CABLE, None), (HEADSET, None), (MOUSE, "mouse"), (PADDLE, None), (GLASS, "touch"), (LETTERED.replace("/platform/soc/usb1", "/virtual"), None)])
+def test_what_somebody_has_in_the_hands(tmp_path, monkeypatch, device, kind):
+    monkeypatch.setattr(presence, "INPUTS", tmp_path / "devices")
+    monkeypatch.setattr(presence, "WORD", 64)
+    (tmp_path / "devices").write_text(device, encoding="utf-8")
+    assert presence.inputs() == ((kind,) if kind else ())
