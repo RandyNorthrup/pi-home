@@ -616,6 +616,7 @@ if (page === "storage") {
 (async () => {
   for (const [, script] of html.matchAll(/<script src="\/(\w+\.js)">/g)) {
     vm.runInContext(fs.readFileSync(path.join(web, script), "utf8"), world, { filename: script });
+    everywhere.resize?.();        // somebody turns the phone, or its bar goes away, while the page still loads
     if (script === "nacl.js") pi.nacl = vm.runInContext("nacl", world);
   }
   await settle();
