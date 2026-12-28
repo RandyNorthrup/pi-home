@@ -23,7 +23,9 @@ unless somebody wants them to go as well. So that no app can claim what belongs 
 others, every word of the name of the app has to be in their names. ``cache`` are those
 that the app makes or gets again by itself. Pi Home may empty them at any time while the
 app is not on, so nothing else may be in there. They may lie in one of ``data``. ``folders``
-are those that people fill with films, games and so on. See files.py.
+are those that people fill with films, games and so on. See files.py. ``controls`` are the
+buttons that a phone shows for this app, see controls.py. ``"page": false`` says that it has
+no page of its own at port 8080. Pi Home then keeps that address, and leads to the picture.
 """
 
 from dataclasses import dataclass, field
@@ -34,6 +36,7 @@ from pathlib import Path
 import re
 import sys
 
+from . import controls
 from .files import read_folders
 
 log = logging.getLogger(__name__)
@@ -59,6 +62,8 @@ class App:
     data: tuple = ()
     folders: tuple = ()
     cache: tuple = ()
+    page: bool = True           # whether it has one of its own, for phones
+    controls: dict | None = field(default=None, hash=False)
 
 
 def text(value, most):
@@ -127,7 +132,8 @@ def read(file):
         if not cover.is_relative_to(folder.resolve()) or not cover.is_file():
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
-    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), _read_cache(data.get("cache", []), name, kept))
+    return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), _read_cache(data.get("cache", []), name, kept),
+               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None)
 
 
 def find(places=None, *, wrong=None):

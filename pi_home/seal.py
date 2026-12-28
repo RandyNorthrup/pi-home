@@ -147,6 +147,17 @@ class Door:
                 del self._sessions[number]      # a phone has a few pages at most, and may not push out those of others
             return self._let_in(_Session(box, key, known=True))
 
+    def admit(self, key):
+        """A page that needs no code, because somebody at the Raspberry Pi has said yes to it. Like a phone that is known, it may only look at the display and press buttons."""
+        with self._lock:
+            return self._let_in(_Session(Box(self._secret, PublicKey(_bytes(key))), key, known=True))
+
+    def drop(self, key):
+        """This page is out."""
+        with self._lock:
+            for number in [number for number, session in self._sessions.items() if session.key == key]:
+                del self._sessions[number]
+
     def _let_in(self, session):
         number = secrets.token_urlsafe(18)
         self._sessions[number] = session

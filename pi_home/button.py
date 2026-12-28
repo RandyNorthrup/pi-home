@@ -7,12 +7,16 @@ from the app.
 
 The volume works in the same way, with the keys for it, or with "up" and "down"
 while the home button is held.
+
+And "right", held together with it for a moment, says yes to a phone that asks whether it may
+come in (see watch.py). That only counts on a real controller: whoever holds one is here.
 """
 
 import glob
 import logging
 import math
 import os
+from pathlib import Path
 import selectors
 import struct
 import threading
@@ -28,7 +32,11 @@ HOME = {316, 172, 125, 126}             # BTN_MODE, KEY_HOMEPAGE, KEY_LEFTMETA, 
 VOLUME = {115: 5, 114: -5, 113: 0}      # KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE: percent
 CROSS = {544: -1, 545: 1}               # BTN_DPAD_UP and BTN_DPAD_DOWN. Most controllers have an axis for them
 HAT = 17                                # ABS_HAT0Y
+ASIDE, RIGHT = 16, 547                  # ABS_HAT0X and BTN_DPAD_RIGHT
+MIDDLE = 316                            # the home button of a controller. A keyboard has none of these
 HOLD, LOOK = 1.0, 2.0                   # seconds
+AGREE = 1.5                             # seconds that both are held for a yes
+DEVICES = Path("/sys/class/input")
 WHICH = 0x80604521                      # EVIOCGBIT for the keys of a device: a bit for each of the 768 that there are
 
 
@@ -43,17 +51,27 @@ def is_useful(device):
     return any(keys[code // 8] >> code % 8 & 1 for code in HOME | VOLUME.keys())
 
 
+def is_real(path):
+    """Whether this is a thing that somebody can hold. Those of phones, and of other programs, are not (see hands.py)."""
+    try:
+        return "/devices/virtual/input/" not in f"{(DEVICES / os.path.basename(path)).resolve(strict=True).as_posix()}/"
+    except OSError:
+        return False
+
+
 def _made(about):
     """Tells a device from the one that had the same path before."""
     return about.st_ino, about.st_ctime_ns
 
 
 class HomeButton(threading.Thread):
-    """``pressed`` is set when it has been held. ``volume`` is called with percent to add. Zero: mute."""
+    """``pressed`` is set when it has been held. ``volume`` is called with percent to add. Zero: mute. ``agree`` is called for a yes."""
 
-    def __init__(self, pattern="/dev/input/event*", volume=lambda by: None):
+    def __init__(self, pattern="/dev/input/event*", volume=lambda by: None, agree=lambda: None):
         super().__init__(daemon=True, name="home button")
-        self.volume = volume
+        self.volume, self.agree = volume, agree
+        self._yes = {}                      # path: since when "right" is held together with the button
+        self.remote_at = -math.inf          # when somebody has last pressed something on the remote control of the TV
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
         self._remotes = set()               # the paths that belong to a TV
@@ -75,6 +93,10 @@ class HomeButton(threading.Thread):
                 if any(time.monotonic() - since > HOLD for since in self._down.values()):
                     self._down.clear()
                     self.pressed.set()
+                for path in [path for path, since in self._yes.items() if time.monotonic() - since > AGREE]:
+                    del self._yes[path]
+                    if is_real(path):
+                        self.agree()
             for file in self._devices.values():
                 os.close(file)
 
@@ -116,8 +138,19 @@ class HomeButton(threading.Thread):
             os.close(self._devices.pop(path))
             self._remotes.discard(path)
             self._down = {held: since for held, since in self._down.items() if held[0] != path}
+            self._yes.pop(path, None)
             return
         for _, _, kind, code, value in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
+            if kind == KEY and path in self._remotes:
+                self.remote_at = time.monotonic()
+            if kind == AXIS and code == ASIDE or kind == KEY and code == RIGHT:
+                if value == 1 and (path, MIDDLE) in self._down:
+                    self._down[path, MIDDLE] = math.inf         # it no longer leads home
+                    self._yes[path] = time.monotonic()
+                elif value != 1:
+                    self._yes.pop(path, None)
+            elif kind == KEY and code == MIDDLE and not value:
+                self._yes.pop(path, None)
             if kind == KEY and (code in HOME or code == remote.BACK and path in self._remotes):
                 if value == 1:
                     self._down[path, code] = time.monotonic()

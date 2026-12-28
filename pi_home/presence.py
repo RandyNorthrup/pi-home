@@ -1,11 +1,17 @@
 """What is plugged in at the moment: a display, and controllers."""
 
+import functools
 from pathlib import Path
 import re
+import struct
 import time
 
 SCREENS = Path("/sys/class/drm")
 INPUTS = Path("/proc/bus/input/devices")
+WORD = struct.calcsize("l") * 8         # bits in each number of that list
+TV = 0x1E                               # the bus of the line to a TV. It is always there, with or without a remote control
+LETTERS, TOUCHED, DIRECT = frozenset({16, 28, 30, 57}), 0x14A, 1        # Q, Enter, A and space. A finger is down. It lies on the picture
+PARTS = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con|motion sensors", re.IGNORECASE)
 
 
 def display():
@@ -57,13 +63,53 @@ def _parts(block):
         at += 1 + (block[at] & 31)
 
 
+def _bits(text):
+    """The numbers of the bits in a line such as "fffbc0 0 0 3ff". Each part has as many as a word of this system."""
+    return {place * WORD + bit for place, part in enumerate(reversed(text.split())) for bit in range(WORD) if int(part, 16) >> bit & 1}
+
+
+def _kind(block):
+    """What somebody has in the hands: "controller", "keyboard", "mouse" or "touch". Or "" for everything else that Linux lists.
+
+    Many things call themselves a keyboard and are none: the line to the TV, audio interfaces,
+    webcams and headphones with a button or two. So one has to have letters. What this
+    program has made itself is for phones (see hands.py), and no app has a hand either.
+    """
+    lines = dict(re.findall(r"^\w: (\w+)=(.*)$", block, re.MULTILINE))
+    bus, hears, name = re.search(r"Bus=(\w+)", block), lines.get("Handlers", ""), lines.get("Name", "")
+    if "/devices/virtual/input/" in lines.get("Sysfs", "") or bus and int(bus[1], 16) == TV:
+        return ""
+    if re.search(r"\bjs\d", hears):
+        return "controller"
+    try:
+        keys, traits = _bits(lines.get("KEY", "")), _bits(lines.get("PROP", ""))
+    except ValueError:
+        return ""
+    if LETTERS <= keys:
+        return "keyboard"
+    if PARTS.search(name):      # the touchpad of a controller, or its sensors
+        return ""
+    if TOUCHED in keys and DIRECT in traits:
+        return "touch"
+    return "mouse" if re.search(r"\bmouse\d", hears) and keys else ""
+
+
+@functools.lru_cache(4)
+def _kinds(text):
+    return tuple(filter(None, map(_kind, text.split("\n\n"))))
+
+
+def inputs():
+    """What people can press, move or touch at the Raspberry Pi itself, as one word for each device."""
+    try:
+        return _kinds(INPUTS.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return ()
+
+
 def controllers():
     """How many real ones there are. Those of phones do not count (see hands.py)."""
-    try:
-        blocks = INPUTS.read_text(encoding="utf-8", errors="replace").split("\n\n")
-    except OSError:
-        return 0
-    return sum(bool(re.search(r"Handlers=.*\bjs\d", block)) and "Sysfs=/devices/virtual/input/" not in block for block in blocks)
+    return inputs().count("controller")
 
 
 def awake():

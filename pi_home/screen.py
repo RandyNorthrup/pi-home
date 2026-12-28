@@ -1,5 +1,6 @@
 """The home screen: a row of apps, a few round buttons, and panels for the rest."""
 
+from collections import deque
 from dataclasses import dataclass, field
 import functools
 import logging
@@ -180,6 +181,7 @@ class Screen:
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
+        self.typed = deque()    # letters from the keyboard of a phone. "\b" deletes one, and "\n" means that this was all
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
         self.sound, self.storage, self.supply = sound, storage, supply
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
@@ -462,6 +464,12 @@ class Screen:
         if self.leaving is None and not asleep:  # what wakes the display does nothing else
             if letters and self.keys is not None:
                 self.keys.type(letters)
+            while self.typed and self.keys is not None:
+                letter = self.typed.popleft()
+                if letter in "\b\n":
+                    self._obey("erase" if letter == "\b" else "done")
+                else:
+                    self.keys.type(letter)
             for word in words:
                 self._obey(word)
             if click or self.pads.moved:
