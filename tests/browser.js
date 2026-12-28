@@ -253,6 +253,18 @@ const scenes = {
     }
   },
   /* A film on a phone that lies on its side. */
+  /* What stands beside a menu on a small phone: a cross with round buttons, or words one below the other. */
+  async lists() {
+    await pass(1);
+    Object.assign(parts.look, { clientWidth: 568, clientHeight: 320 });
+    sideways.matches = true;
+    sideways.turn();
+    const menu = pi.news.controls;
+    for (const [way, buttons] of [["cross", { a: "OK", b: "Back" }], ["cross", { a: "OK", b: "Back", x: "Delete" }], ["cross", { a: "Play film", b: "Back" }], ["", { b: "Back", start: "Menu" }]]) {
+      await tell({ controls: { ...menu, way, buttons } });
+      said.push([document.body.classList.contains("lone"), parts.pad.children.map((side) => side.children.map((group) => [group.className, ...group.children.map((one) => one.dataset.key).filter(Boolean)]))]);
+    }
+  },
   async film() {
     await pass(1);
     Object.assign(parts.look, { clientWidth: 844, clientHeight: 390 });

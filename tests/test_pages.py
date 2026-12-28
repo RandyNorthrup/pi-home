@@ -114,6 +114,12 @@ def test_nothing_lies_on_the_picture_of_a_menu():
     assert said == [[390, "up", "up", "up"], [568, "beside", "over", "low"], [844, "beside", "over", "low"], [1180, "low", "over", "low"]], "the menu, a game, and the menu for somebody with a controller"
 
 
+def test_words_beside_a_menu_stand_one_below_the_other():
+    _, said = visit("watch", "lists", app="Cinema", controls=NINTENDO | {"menu": True})
+    kinds = [(lone, [group[1:] for side in sides for group in side if "stack" in group[0]], len(sides)) for lone, sides in said]
+    assert kinds == [(False, [], 2), (False, [["x", "b", "a"]], 2), (False, [["b", "a"]], 2), (True, [["start", "b"]], 1)]
+
+
 def test_in_a_film_the_buttons_go_and_a_tap_brings_them_back():
     _, said = visit("watch", "film", app="Cinema", controls=NINTENDO | {"film": True})
     assert dict(said) == {
