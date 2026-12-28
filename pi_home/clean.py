@@ -65,12 +65,21 @@ def _touches(one, other):
 
 def caches(app, everything, files):
     """The caches of an app that are there. ``everything``: all apps, because none may name what belongs to another one. ``files``: the folder of people."""
+    return _of(app, app.cache, everything, files)
+
+
+def costly(app, everything, files):
+    """[(apps.Costly, its path)] of those that are there."""
+    return [(one, path) for one in app.costly for path in _of(app, (one.path,), everything, files)]
+
+
+def _of(app, names, everything, files):
     home, found = Path.home().resolve(), []
-    for name in app.cache:
+    for name in names:
         path = reach(home, name)
         if path is None:
             continue
-        others = [home / theirs for other in everything if other.name != app.name for theirs in (*other.data, *other.cache)]
+        others = [home / theirs for other in everything if other.name != app.name for theirs in (*other.data, *other.cache, *(one.path for one in other.costly))]
         others += [other.folder.resolve() for other in everything] + [Path(files).resolve()]
         if any(_touches(path, other) for other in others):
             log.warning("%s: %s belongs to something else as well, so it stays", app.name, name)

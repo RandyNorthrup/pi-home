@@ -137,6 +137,13 @@ const scenes = {
     await parts.things.children[2].onclick();   // the app
     await settle();
     await click("clear");
+    await parts["app-costly"].children[0].onclick();
+    await settle();
+    said.push(parts.sure.hidden, parts["sure-title"].textContent, parts["sure-text"].textContent, pi.asked.some((asked) => asked.what === "drop"));
+    await click("sure-no");
+    said.push(parts.app.hidden);
+    await parts["app-costly"].children[0].onclick();
+    await click("sure-go");
     await click("clean-go");
   },
   async watch() {
@@ -241,7 +248,7 @@ const said = [];
 pi.state = {
   bluetooth: calm, watch: { ticket: "t", known: false }, files: { folders: [], room: 5e9, app: "", piece: 8e6, share: null }, store: { doing: "", share: -1, last: "", good: true, looking: false, lacking: 0, apps: [] },
   storage: { total: 117e9, free: 95e9, parts: [1e9, 17e9, 3e9, 1e9, 95e9], known: true, busy: "", note: "", good: true, other: [], spare: 1e9, missing: "", shop: true, folder: null, waste: [{ words: "Old logs", size: 1e9, can: true }],
-    things: [{ kind: "folder", id: "Games", name: "Games", size: 17e9, files: 8, code: 0, data: 0, cache: 0 }, { kind: "app", id: "arcade", name: "Arcade", size: 1e9, files: 0, code: 7e8, data: 2e8, cache: 1e8 }] },
+    things: [{ kind: "folder", id: "Games", name: "Games", size: 17e9, files: 8, code: 0, data: 0, cache: 0, costly: [] }, { kind: "app", id: "arcade", name: "Arcade", size: 1e9, files: 0, code: 7e8, data: 2e8, cache: 1e8, costly: [{ path: ".cache/arcade/moments", title: "Pictures of games", loss: "Games show drawn covers.", size: 6e7 }] }] },
   sound: { there: true, level: 40, line: "", on: "TV or monitor (HDMI)", chosen: "", outputs: [{ node: "h", name: "TV or monitor (HDMI)" }, { node: "j", name: "Audio jack" }] },
   network: { busy: "", note: "", limit: "", good: true, radios: 1, canLook: true, cable: "", cableAddress: "", wifi: "", wifiAddress: "", hotspot: true, name: "Pi", how: "always", here: "hotspot", places: [] },
 }[page];

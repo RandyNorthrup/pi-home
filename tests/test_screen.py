@@ -210,6 +210,24 @@ def test_settings_power_and_the_codes_for_phones(show):
     assert screen.result == ("power", "poweroff")
 
 
+def test_work_while_nobody_is_here_says_what_it_has_done_and_can_be_turned_off(show, install):
+    title, idle = "Work while nobody is here", SimpleNamespace(state=lambda: "Last night, Worker made 34 covers.")
+    screen = show(idle=idle)
+    screen.settings_panel()
+    assert title not in [choice.label for choice in screen.panel.choices], "no app has such work"
+    install("Worker", idle=["python3", "work.py"])
+    screen.renew(apps.find())
+    screen.settings_panel(title)
+    row = screen.panel.choices[screen.panel.focus]
+    assert row.label == title and row.value() == "On"
+    press(screen, "RETURN")
+    assert screen.panel.title == title and screen.panel.lines[0] == "Last night, Worker made 34 covers."
+    press(screen, "RETURN")
+    assert screen.panel.choices[0].value() == "Off" and Settings().idle == "off" and screen.panel.title == title
+    press(screen, "ESCAPE")
+    assert screen.panel.title == "Settings" and screen.panel.choices[screen.panel.focus].label == title and row.value() == "Off"
+
+
 def test_the_mouse(show):
     screen = show()
 

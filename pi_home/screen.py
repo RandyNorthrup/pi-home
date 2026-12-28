@@ -19,6 +19,7 @@ from .corner import Corner, arcs
 from .devices import Devices
 from .draw import ASSETS, H, W, Pen, far, rounded
 from .hearing import Hearing
+from .idling import TITLE as IDLING, Idling
 from .looking import ROW as LOOKING, Looking
 from .pads import FULL, Pads
 from .saver import Saver
@@ -175,13 +176,13 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, pictures=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, idle=None, pictures=None, focus="", message="", hidden=False):
         """``pictures`` are the covers as the graphics chip takes them. Whoever shows a screen again and again keeps them for the next one. Covers that are missing there come one by one while the screen is seen."""
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
-        self.sound, self.storage, self.supply = sound, storage, supply
+        self.sound, self.storage, self.supply, self.idle = sound, storage, supply, idle
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -200,7 +201,7 @@ class Screen:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
         self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
-        self.storing, self.supplying = Storing(self, Panel, Choice), Supplying(self, Panel, Choice)
+        self.storing, self.supplying, self.idling = Storing(self, Panel, Choice), Supplying(self, Panel, Choice), Idling(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -283,6 +284,7 @@ class Screen:
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             *([Choice(STORING, self.storing.from_settings, self.storing.short)] if self.storage is not None else []),
+            *([Choice(IDLING, self.idling.from_settings, self.idling.short)] if self.idling.there else []),
             *([Choice(SUPPLYING, self.supplying.from_settings, self.supplying.short)] if self.supplying.there else []),
             Choice("Close", lambda: False),
         ]

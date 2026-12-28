@@ -10,7 +10,8 @@ It also looks after the card by itself, but never while an app is on:
 - A minute after the start, and then once a day, leftovers of interrupted downloads and
   packages that are installed already go.
 - When room gets short, everything goes that nobody misses, and caches only if the rest was
-  not enough. The home screen then says so in one line. Room is short below 5 percent of the
+  not enough. What an app needs hours to make again (see apps.py) is the very last thing, and
+  never a part of cleaning up. The home screen then says so in one line. Room is short below 5 percent of the
   card, because a card without free blocks gets slow and wears out, but not below 2 GB: a new
   version of a large app with its packages needs that much. And 5 GB are enough for any card.
 """
@@ -46,6 +47,15 @@ GENTLE = "leftovers", "downloads", "logs", "packages"       # what goes first wh
 
 
 @dataclass(frozen=True)
+class Hoard:
+    """What an app needs hours to make again."""
+    path: str
+    title: str
+    loss: str
+    size: int = 0
+
+
+@dataclass(frozen=True)
 class Thing:
     """A line in the list."""
     kind: str               # "app", "home" for Pi Home itself, "folder", or "rest" for files that are in no folder of an app
@@ -56,6 +66,7 @@ class Thing:
     code: int = 0           # of an app: its own folder
     data: int = 0           # what it remembers
     cache: int = 0          # what comes back by itself
+    costly: tuple = ()      # Hoards. ``size`` has them in it, and ``data`` has not
 
     @property
     def key(self):
@@ -178,6 +189,10 @@ class Storage(threading.Thread):
     def clear(self, number):
         """Empty the caches of an app."""
         self._order(self._clear, number, busy="Clearing the cache")
+
+    def drop(self, number, path):
+        """Delete what this app needs hours to make again. ``path``: of the Hoard."""
+        self._order(self._drop, number, path, busy="Deleting")
 
     def erase(self, path, marks):
         """Delete these things in a folder of people. ``marks``: of the Items."""
@@ -338,13 +353,14 @@ class Storage(threading.Thread):
 
         home = Path.home().resolve()
         for app in everything:
-            caches = broom.caches(app, everything, self.files.place)
+            caches, costly = broom.caches(app, everything, self.files.place), broom.costly(app, everything, self.files.place)
             data = [path for path in (broom.reach(home, name) for name in app.data) if path is not None]
             data = [path for path in data if not any(other in path.parents for other in data)]
-            weights = [weigh(app.folder)], [weigh(path, caches) for path in data], [weigh(path) for path in caches]
+            weights = [weigh(app.folder)], [weigh(path, [*caches, *(path for _, path in costly)]) for path in data], [weigh(path) for path in caches], [weigh(path) for _, path in costly]
             if None not in (one for part in weights for one in part):
-                code, kept, cache = (sum(one.bytes for one in part) for part in weights)
-                yield Thing("app", app.id, app.name, code + kept, code=code, data=kept, cache=cache)
+                code, kept, cache, hoards = (sum(one.bytes for one in part) for part in weights)
+                yield Thing("app", app.id, app.name, code + kept + hoards, code=code, data=kept, cache=cache,
+                            costly=tuple(Hoard(one.path, one.title, one.loss, found.bytes) for (one, _), found in zip(costly, weights[3], strict=True)))
         code = weigh(self.store.home)
         if code is not None:
             yield Thing("home", stores.SELF, "Pi Home", code.bytes, code=code.bytes)
@@ -430,9 +446,14 @@ class Storage(threading.Thread):
         if self.now.short and not self.playing:
             freed += self._sweep(("caches",))[0]
             self._measure()
+        gone = []
+        if self.now.short and not self.playing:
+            gone, more = self._sweep_costly()
+            freed += more
+            self._measure()
         log.warning("room was short. %s have been freed, %s are free now", amount(freed), amount(self.now.free))
         if not self.now.short and freed >= WORTH:
-            self._say(line=f"{amount(freed)} cleaned up")
+            self._say(line=f"{amount(freed)} cleaned up" + (f", with {' and '.join(gone)}" if gone else ""))
         self._looked = -1e9
 
     def _sweep(self, kinds):
@@ -464,23 +485,50 @@ class Storage(threading.Thread):
     def _sweep_caches(self, everything):
         for app in everything:
             if not self.store.holds(app.id):
-                self._empty(app, everything)
+                self._empty(app, broom.caches(app, everything, self.files.place))
         for path in broom.shared():
             broom.empty(path, stores._clear)
 
-    def _empty(self, app, everything):
-        """All caches of an app, unless it is on. Returns whether they are gone."""
-        return all([broom.empty(path, stores._clear, lambda: self._over or self.playing == app.id) for path in broom.caches(app, everything, self.files.place) if self.playing != app.id])
+    def _sweep_costly(self):
+        """The last thing before room for people themselves has to come from their files. Returns ([what it was], bytes)."""
+        gone, freed, everything = [], 0, shelf.find()
+        for app in everything:
+            for one, path in broom.costly(app, everything, self.files.place):
+                size = self._scales.weigh(path).bytes
+                if size >= WORTH and not self.store.holds(app.id) and self._empty(app, (path,)):
+                    log.warning("%s: %s had to go, because the card is full", app.name, one.path)
+                    gone.append(f"{one.title} of {app.name}")
+                    freed += size
+        return gone, freed
 
-    def _clear(self, number):
+    def _empty(self, app, paths):
+        """Empty these, unless the app is on. Returns whether all of it is gone."""
+        return all([broom.empty(path, stores._clear, lambda: self._over or self.playing == app.id) for path in paths if self.playing != app.id])
+
+    def _at_rest(self, number):
+        """(this app, all apps), if nobody needs it at the moment."""
         everything = shelf.find()
         app = next((app for app in everything if app.id == number), None)
         if app is None:
             raise Refused("This app is not here any more.")
         if number == self.playing or self.store.holds(number):
             raise Refused(f"{app.name} is on, or is just being changed. Please try it again later.")
+        return app, everything
+
+    def _drop(self, number, path):
+        app, everything = self._at_rest(number)
+        one, place = next(((one, place) for one, place in broom.costly(app, everything, self.files.place) if one.path == path), (None, None))
+        if one is None:
+            raise Refused("This is not here any more.")
+        before = self._scales.weigh(place).bytes
+        good = self._empty(app, (place,))
+        self._measure()
+        self._say(note=f"Deleted: {one.title}. {amount(before - self._scales.weigh(place).bytes)} have been freed." if good else f"Not all of this could be deleted: {one.title}.", good=good)
+
+    def _clear(self, number):
+        app, everything = self._at_rest(number)
         before = self._weight_of_caches(app, everything)
-        good = self._empty(app, everything)
+        good = self._empty(app, broom.caches(app, everything, self.files.place))
         freed = before - self._weight_of_caches(app, everything)
         self._say(note=f"{amount(freed)} have been freed." if good else f"Not all of the cache of {app.name} could be cleared.", good=good)
 
