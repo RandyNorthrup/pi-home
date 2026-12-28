@@ -248,14 +248,19 @@ class Screen:
         self.shop = Shop(self)
 
     def _phone(self):
+        def shows():
+            return self.watch is not None and self.watch.on
+
         def update(panel):
             codes, line = network.codes(self.net.now)
+            if shows():         # they lead to the picture with its buttons, and let the phone in
+                codes = self.looking.codes(self.net.now) or codes
             panel.lines = (line,) if line else ()
             if codes != panel.codes:  # the hotspot has come or gone
                 panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
         self.panel = Panel("Choose with a phone", [*([Choice("Add files", self.adding.from_phone)] if self.desk is not None else []),
-                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None else []), Choice("Close", lambda: False)], update=update)
+                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None and not shows() else []), Choice("Close", lambda: False)], update=update)
         self.panel.focus = len(self.panel.choices) - 1
         update(self.panel)
 

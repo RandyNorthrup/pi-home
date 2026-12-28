@@ -124,8 +124,8 @@ function sayHow() {
     : app ? `${app} is on and has the display, so it cannot show a code at the moment.` : "The Raspberry Pi has no display that could show a code.";
   if (pad) texts.push(["With the controller", alone ? "Hold the home button in its middle and press right as well, until this page goes on. That takes two seconds." : "Several devices are asking at the moment, and nobody can see which one a controller means. Please close this page on the others.", alone && left]);
   if (app && display && !others) texts.push(["With the display", `Leave ${app}: hold the home button of the controller, the Windows key of the keyboard, or Back on the remote control for a second. Then the code is on the display.`]);
-  if (!display && !others) texts.push(["With its own Wi-Fi", hotspot ? `Join the Wi-Fi ${hotspot} of the Raspberry Pi with this device and open this page again. It needs no code there.` : "Unplug the network cable of the Raspberry Pi, or go where it has no Wi-Fi. A few minutes later it makes a Wi-Fi of its own, and there this page needs no code."]);
-  if (!display && !others && !pad) texts.push(["With a controller or a keyboard", "Plug a game controller into the Raspberry Pi. It can let this device in."]);
+  if (!display && !others && hotspot !== null) texts.push(["With its own Wi-Fi", hotspot ? `Join the Wi-Fi ${hotspot} of the Raspberry Pi with this device and open this page again. It needs no code there. The installer has told its password at the end. A device that is in shows it as a code for the camera, behind the green button of the home screen.` : "Switch the Raspberry Pi off and on again. For 15 minutes after that it makes a Wi-Fi of its own, and there this page needs no code."]);
+  if (!display && !others && !pad) texts.push(["With a controller", "Plug a game controller into the Raspberry Pi. It can let this device in."]);
   const text = JSON.stringify(texts);
   if ($("ways").text === text) return;
   $("ways").text = text;

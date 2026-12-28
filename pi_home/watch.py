@@ -309,7 +309,7 @@ class Around:
         return float("-inf")
 
     def hotspot(self):
-        """The name of the Wi-Fi that the Raspberry Pi makes, or nothing."""
+        """The name of the Wi-Fi that the Raspberry Pi makes, "" while it makes none, or None if it never does."""
         return ""
 
     def go_home(self):

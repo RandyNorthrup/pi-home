@@ -1114,3 +1114,13 @@ def test_all_that_moves_has_all_pictures(resting, what):
 def test_the_screen_saver_has_the_pictures_it_had(resting):
     begin = resting.run(2, act=lambda: resting.screen.settings.change(saver=1) or setattr(resting.screen.pads, "idle", 63.0))
     assert 28 < resting.rate(begin + 0.1, begin + 1.9) < 32
+
+
+def test_the_green_button_leads_a_phone_to_the_picture_and_lets_it_in(show):
+    watch = SimpleNamespace(on=True, port=8082, watching=0, ending=lambda: ":8082/#CODE", phones=())
+    screen = show(watch=watch, net=SimpleNamespace(now=network.Now(wifi="Home", wifi_address="192.168.1.20"), look=lambda **_: None))
+    screen._phone()
+    assert [text for _, text, _ in screen.panel.codes] == ["http://192.168.1.20:8082/#CODE"] and "See this display on the phone" not in [choice.label for choice in screen.panel.choices]
+    watch.on = False
+    screen._phone()
+    assert [text for _, text, _ in screen.panel.codes] == [f"http://192.168.1.20:{network.PORT}"] and "See this display on the phone" in [choice.label for choice in screen.panel.choices]

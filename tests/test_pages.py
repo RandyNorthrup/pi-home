@@ -129,8 +129,8 @@ def test_the_page_tells_only_the_ways_in_that_there_are():
     assert said[0] == ["The display of the Raspberry Pi shows six letters and digits. Type them here."]
     assert said[1] == ["Arcade is on and has the display, so it cannot show a code at the moment.", "With the display"]
     assert said[2] == ["Somebody with the controller of the Raspberry Pi can let this device in.", "With the controller", "With the display"]
-    assert said[3][0] == said[4][0] == "The Raspberry Pi has no display that could show a code." and said[3][1:] == said[4][1:] == ["With its own Wi-Fi", "With a controller or a keyboard"]
-    assert "Join the Wi-Fi Pi" in said[5]
+    assert said[3][0] == said[4][0] == "The Raspberry Pi has no display that could show a code." and said[3][1:] == said[4][1:] == ["With its own Wi-Fi", "With a controller"]
+    assert "Join the Wi-Fi Pi" in said[5] and "password" in said[5]
     assert said[6][0] == "A phone or computer that is in already shows six letters and digits now. Type them here."
     assert said[7:] == [True, False], "nobody can say yes any more after a minute, and then the page offers to ask again"
 

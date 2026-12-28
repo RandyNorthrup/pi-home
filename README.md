@@ -163,18 +163,31 @@ The numbers are from the [documentation of Raspberry Pi](https://www.raspberrypi
 
 ## On a phone, a tablet or a computer
 
-The page at port 8082 shows what is on the display, with the sound, and it is a controller and a touch screen at the same time. It works in every app and every game. So a Raspberry Pi needs no display at all: give it power, take a phone or a tablet, and begin.
+Open the address of the Raspberry Pi in a browser, and you are in front of it: the picture, the sound, and the controls for whatever is on. It works in every app and every game. So a Raspberry Pi needs no display at all: give it power, take a phone or a tablet, and begin.
 
-1. **Get there.** With a display: choose the green button at the top and scan the code. Without one: join the hotspot, which the Raspberry Pi makes while it has no other network, and open `http://192.168.4.1`. The installer tells its name and its password at the end, so write them down. In a Wi-Fi of your own the address is the one of the Raspberry Pi, with `:8082` behind it.
-2. **Prove that you may.** The display shows a code of six letters and digits, once for each phone. Without a display nobody could read one, so a phone in the Wi-Fi of the Raspberry Pi needs none. In another network, the first one that opens the page within 15 minutes after the power came needs none either.
-3. **Play.** Touch the picture like a touch screen, or use the buttons below it. *Both*, *Picture* and *Buttons* choose what the page shows, and four phones can be four controllers. Turn a phone on its side, and the picture fills it.
+1. **Get there.** With a display: choose the green button at the top and scan the code. Without one: `http://raspberrypi.local`, or the address of the Raspberry Pi in your network. Or join its hotspot and open `http://192.168.4.1`. The installer tells the name and the password of the hotspot at the end, so write them down.
+2. **Prove that you may,** once for each phone. The page asks by itself, and tells what helps at the moment:
+   - The display shows six letters and digits. So does every phone that is in already.
+   - Or somebody holds the home button of a real controller at the Raspberry Pi and presses right as well, for two seconds. That works while an app has the display, too.
+   - In the hotspot of the Raspberry Pi no code is needed.
+3. **Play.** The buttons are those of the console or the app that is on, with their own names, and there are no others. Several fingers work at once, and a finger may slide from one button to the next. In the picture, a finger is a finger: tap an app to open it, or a link in the browser. Where a text is wanted, the keyboard of the phone comes up.
 
-- **Buttons on the glass go by themselves** as soon as a real controller is connected, at the Raspberry Pi or at the phone, and they come back when it is gone.
-- **Sound here** plays the sound on the phone as well. Without a display that is on from the beginning. Browsers only play something after you have touched the page once. *How loud the Raspberry Pi is* changes the volume of its own speakers, and nothing on the phone.
-- **More screens:** every phone, tablet or computer that opens the page shows the same picture, about a fifth of a second late. For OBS or VLC, the page has an address that needs no code.
+**The buttons go by themselves** as soon as somebody has something better: a controller, a keyboard, a mouse, a touch screen or the remote control of the TV at the Raspberry Pi, or a controller, a keyboard or a mouse at the phone or the computer that shows the page. They come back when it is gone. A touch on the picture brings them back before that.
+
+**On its side,** a phone or a tablet shows games as large as it can, with the buttons in the corners. *Home*, the sound and the rest go away after three seconds. Touch the small line at the top to see them. In menus nothing lies on the picture, because there is something to read everywhere.
+
+**With a computer** the keys do what the line below the picture says, and the mouse is a mouse.
+
+- **Sound** plays on the phone from the first touch, because browsers allow none before that. The speaker at the top turns it off. The three points at the top right change how loud the Raspberry Pi is itself, and where it plays its sound.
+- **Four phones** can be four controllers.
+- **More screens:** every phone, tablet or computer that opens the page shows the same picture, a moment late. For OBS or VLC, the page has an address that needs no code.
 - **To turn it off:** *Settings → Watch from elsewhere*. An eye in the corner of the display tells how many are watching.
+- **When somebody new comes in,** the phones that are in say so for three minutes, and can put the new one out again.
+- **The list of all apps,** the files, the Wi-Fi and more are behind the three points. While an app like Motion Studio is on, a page of its own is there as well.
 
-The picture has 1280 × 720 points and 30 pictures a second. The Raspberry Pi packs it with its video chip, and only while somebody looks. An app like Motion Studio that needs all of the graphics chip gets a smaller video for its own page. `scripts/eye.sh` sets all of this up, and the installer runs it.
+**No display, no phone that is in, and no controller?** Switch the Raspberry Pi off and on again. Without a display it makes its hotspot for 15 minutes, also beside another network, unless *Settings → Network* says *Never*. A device in the hotspot needs no code. While this starts, a Wi-Fi that the Raspberry Pi has joined can be away for some seconds. That does not happen while somebody watches over that Wi-Fi: then the hotspot does not come.
+
+The picture has 1280 × 720 points and up to 30 pictures a second. The Raspberry Pi packs it with its video chip, and only while somebody looks. An app like Motion Studio that needs all of the graphics chip gets a smaller video for its own page. `scripts/eye.sh` sets all of this up, and the installer runs it.
 
 ## The Pi Store
 
@@ -240,7 +253,7 @@ The Raspberry Pi can be in your Wi-Fi and have a hotspot of its own at the same 
 
 - **A cable** needs no settings. Plug it in. A phone or a tablet with USB tethering counts as a cable, but any other way into the internet is preferred to its mobile data.
 - **A Wi-Fi:** choose it from the list and type the password, with a keyboard or with the keys on the display. With a controller, X deletes, Y changes to capitals and Start joins. If the password is wrong, the display says so, and everything is as it was before.
-- **The hotspot** is for phones that are not in your network, and for places without any. *Automatically* means that it comes on when there has been no other network for half a minute, and that it goes when there is one and no phone is in the hotspot any more. It can also be on *always* or *never*. Phones in the hotspot reach the Raspberry Pi, but not each other and not your network.
+- **The hotspot** is for phones that are not in your network, and for places without any. *Automatically* means that it comes on when there has been no other network for half a minute, and that it goes when there is one and no phone is in the hotspot any more. Without a display it also comes for the first 15 minutes after the power came, so that a phone always finds a way in. It can also be on *always* or *never*. Phones in the hotspot reach the Raspberry Pi, but not each other and not your network.
 
 **With a phone:** the page has a link *Wi-Fi and hotspot*. It asks for a code that the TV shows, so only people in the room can change the network.
 
@@ -297,6 +310,22 @@ def take_display():
             line.send(b".")
             line.recv(1)
 ```
+
+**The buttons on a phone.** While your app is on, a phone shows the picture of the display with controls below it. Tell in `pi-home.json` which ones, otherwise there is a whole controller:
+
+```json
+{
+  "page": false,
+  "colors": {"ground": "#140d21", "accent": "#ff68ba"},
+  "controls": {"way": "cross", "buttons": {"a": "Jump", "b": "Back", "start": "Menu"}}
+}
+```
+
+- `controls`: only what your app uses, with a word of up to 14 letters for each. The names are those of an Xbox controller: `a`, `b`, `x`, `y`, `lb`, `rb`, `lt`, `rt`, `select`, `start`, `ls`, `rs`, and two with a `+` between them for both at once. `way` is `cross`, `stick`, `both`, or empty for an app that wants a finger or a mouse. `look` adds the right stick. `rows` puts the buttons in rows instead of a diamond: `[["x", "y"], ["a", "b"]]`. `menu` keeps the picture free, for pages with something to read.
+- `colors`: the page is dark and takes these two. `ground` lies around the picture, and `accent` is for what is pressed.
+- `page`: `false` says that your app has no page of its own at port 8080. The address of the Raspberry Pi then leads to the picture.
+
+If this changes while your app runs, write the new `controls` as JSON into the file that `PI_HOME_CONTROLS` names. Write another file beside it first and rename that, so that nobody reads half of it. `"typing": true` in there brings up the keyboard of the phone, and `"page": true` tells that your app needs port 8080 from now on.
 
 **Where phones find the app.** `PI_HOME_NETWORK` is the path of a JSON file that Pi Home keeps up to date while the app runs. Only the user of Pi Home can read it, because the password of the hotspot is in it. Read it again whenever you show how to connect, since the hotspot comes and goes:
 

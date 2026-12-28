@@ -189,7 +189,7 @@ def test_the_switch_ends_it_for_everybody(watch):
         watch.lines[0].sendall(b"SECRET")
         assert len(answer.read()) <= 6, "what was on its way may still arrive"
     assert "error" in phone.do("look") and "error" in phone.do("hold", down=["a"])
-    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link("K")}")[0] == 403
+    assert ask(watch, "GET", f"/live.mp4?key={watch.phones.link('K')}")[0] == 403
     assert json.loads(ask(watch, "GET", "/api/hello")[1])["on"] is False
 
 

@@ -55,7 +55,6 @@ async function look() {
   if (!answer.ok) { location.replace("/"); return; }  // an app has been started at the Raspberry Pi
   const state = await answer.json();
   if (state.starting) { follow(state.starting); return; }
-  if (state.watch && !state.display && location.search !== "?apps") { location.replace("/watch"); return; }      // there is nothing else to look at
   document.getElementById("network").hidden = !state.network;
   document.getElementById("bluetooth").hidden = !state.bluetooth;
   document.getElementById("sound").hidden = !state.sound;

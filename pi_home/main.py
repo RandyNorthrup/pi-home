@@ -68,7 +68,7 @@ class Nearby(Around):
 
     def hotspot(self):
         now = self.home.net.now
-        return now.ssid if now.hotspot else ""
+        return now.ssid if now.hotspot else None if self.home.settings.hotspot == "never" or not now.radios else ""
 
     def go_home(self):
         if self.home.app is None:

@@ -6,6 +6,8 @@
 body { min-height: 100dvh; padding: calc(28px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom)); background: var(--ground); color: var(--text);
   font: 500 17px/1.4 "Home", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 header, main, #note, footer { max-width: 860px; margin-inline: auto; }
+.wide { display: block; margin-bottom: 22px; padding: 15px 18px; border-radius: 14px; background: var(--accent); color: var(--ground); font-weight: 700; text-align: center; text-decoration: none; }
+.wide[hidden] { display: none; }
 h1 { font-size: 24px; font-weight: 700; margin-bottom: 20px; }
 main { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-items: start; gap: 22px 18px; }
 button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
