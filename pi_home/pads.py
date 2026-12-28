@@ -175,7 +175,7 @@ class Pads:
         name = next(reversed(self.pads.values())).name.lower()
         if any(word in name for word in ("ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense", "sony")):
             return "✕", "○", "PS button"
-        return "A", "B", "Steam button" if "steam" in name or "valve" in name else "Xbox button" if "xbox" in name else "home button"
+        return "A", "B", "Home" if name.startswith("phone ") else "Steam button" if "steam" in name or "valve" in name else "Xbox button" if "xbox" in name else "home button"
 
     def close(self):
         self.pads.clear()
