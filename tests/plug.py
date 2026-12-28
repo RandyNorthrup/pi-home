@@ -35,7 +35,8 @@ class Plug:
         monkeypatch.setattr(os, "sync", self.sync, raising=False)
 
     def sync(self):
-        self._step("os.sync")
+        if _now is self:
+            self._step("os.sync")
         self._safe |= {_mark(os.lstat(file)) for file in self._files()}
 
     def out(self, step=None):
@@ -63,9 +64,9 @@ class Plug:
         last = max((number for number, step in enumerate(self.steps) if step == "os.sync"), default=-1)
         return [step for step in self.steps[last + 1:] if step.startswith(("os.rename", "os.link"))]
 
-    def forget(self):
-        """The card after the cut. Returns the files that are empty now."""
-        lost = self.open()
+    def forget(self, but=""):
+        """The card after the cut. Returns the files that are empty now. ``but``: the name of one that has reached the card, because they do not go there in any order."""
+        lost = [file for file in self.open() if file.name != but]
         for file in lost:
             file.chmod(0o600)
             os.truncate(file, 0)

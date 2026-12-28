@@ -15,6 +15,7 @@ from tests.plug import plug     # noqa: F401  a fixture
 from tests.test_files import piece
 from tests.test_store import LIST, do, look, pi, shop     # noqa: F401  fixtures
 
+linux = pytest.mark.skipif(sys.platform != "linux", reason="Git takes minutes for this on Windows, and two folders cannot change places in one step there")
 PROGRAM = "print('racing')\n" * 40
 
 
@@ -32,12 +33,10 @@ def whole(folder):
     return json.loads((folder / "pi-home.json").read_text())["about"]
 
 
-@pytest.mark.parametrize(("what", "way"), [("install", "one after the other"), ("update", "one after the other"), ("update", "at once"), ("remove", "one after the other")])
+@pytest.mark.parametrize(("what", "way"), [("install", "one after the other"), pytest.param("update", "one after the other", marks=linux), pytest.param("update", "at once", marks=linux), ("remove", "one after the other")])
 def test_after_a_power_cut_an_app_is_whole(shop, pi, plug, tmp_path, monkeypatch, what, way):       # noqa: F811
     if way != "at once":
         monkeypatch.setattr(store, "_exchange", lambda *_: False)
-    elif sys.platform != "linux":
-        pytest.skip("two folders cannot change places in one step here")
     plug.looks = {"log", "get-url", "status", "stash", "rev-list", "rev-parse"}
     place, kept, target = tmp_path / "apps", tmp_path / "kept", tmp_path / "apps" / "racing"
     shop.publish("racing", "1.0.0", about="1", files={"racing.py": PROGRAM, "one/two.txt": "x"})
