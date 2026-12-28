@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from nacl.public import Box, PrivateKey, PublicKey
 import pytest
 
-from pi_home import seal, watch as module
+from pi_home import hands, seal, watch as module
 from pi_home.phones import Phones
 from pi_home.settings import Settings
 from pi_home.watch import Watch
@@ -436,3 +436,27 @@ def test_a_page_types_and_points(watch):
     assert all("error" in phone.do("hold", **words) for words in (
         {"keys": "a"}, {"keys": [1]}, {"keys": ["a"] * 99}, {"mouse": []}, {"mouse": {"at": [2, 0]}}, {"mouse": {"at": [0, 0], "down": "left"}}, {"mouse": {"at": [0, 0], "wheel": 1e9}}))
     assert "error" in phone.do("write", text="a" * 401) and "error" in phone.do("write", text=7)
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_no_log_tells_what_somebody_writes(watch, monkeypatch, caplog, there):
+    """Neither in the most talkative one, nor when the keyboard for Linux cannot be made."""
+    def begin(*_):
+        if there:
+            return 7
+        raise PermissionError("/dev/uinput")
+    monkeypatch.setattr(hands, "os", SimpleNamespace(open=begin, write=lambda *_: None, close=lambda *_: None, access=lambda *_: True, O_WRONLY=0, O_NONBLOCK=0, O_CLOEXEC=0, W_OK=2))
+    monkeypatch.setattr(hands, "ioctl", lambda *_: 0)
+    monkeypatch.setattr(hands, "SLOW", 0.0)
+    monkeypatch.setattr(hands, "READY", 0.0)
+    caplog.set_level("DEBUG")
+    watch.hands, phone, word = hands.Hands("x"), Phone(watch).enter(), "Zebra77\u00e9moon"
+    assert phone.do("write", text=word)["lost"] == "\u00e9"
+    for letter in word:
+        phone.do("hold", keys=[letter])
+        assert "error" in phone.do("hold", keys=[letter, 7])
+    assert "error" in phone.do("write", text=[word]) and "error" in phone.do("write", text=word * 99)
+    watch.hands.close()
+    assert there or "no Phone keyboard for the page" in caplog.text, "the log is on"
+    told = " ".join(record.getMessage() + str(record.exc_info or "") + str(record.args or "") for record in caplog.records) + caplog.text
+    assert not [part for part in ("Zebra", "77", "moon", "\u00e9", "\\xe9") if part in told]

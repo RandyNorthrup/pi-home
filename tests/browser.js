@@ -33,6 +33,7 @@ function part(id = "") {
   its.replaceChildren = (...children) => { its.children = own(children); };
   its.append = (...children) => { its.children.push(...own(children)); };
   its.prepend = (...children) => { its.children.unshift(...own(children)); };
+  its.remove = () => { if (its.above) its.above.children = its.above.children.filter((one) => one !== its); its.above = null; };
   its.querySelector = () => part();
   its.querySelectorAll = () => [];
   its.closest = (which) => { for (let one = its; one; one = one.above) if (which.startsWith(".") && one.className.split(" ").includes(which.slice(1))) return one; return null; };
@@ -402,6 +403,47 @@ const scenes = {
     parts.type.events.input();
     await pass(0.5);
     step("three dots are one letter for a phone");
+  },
+  /* A field turns into one for a password while somebody writes, then into an ordinary one, and is closed in the end. */
+  async secret() {
+    const come = (its) => { its.focus = () => { const old = document.activeElement; document.activeElement = its; old?.events.blur?.(); its.events.focus(); }; its.blur = () => { document.activeElement = null; its.events.blur(); }; return its; };
+    document.createElement = () => come(part());
+    const line = () => vm.runInContext("({ type, cover, before })", world), wants = async (more) => { await tell({ controls: { ...pi.news.controls, ...more } }); await pass(0.5); };
+    const write = async (text) => { const { type } = line(); type.value += text; type.events.input(); await pass(0.5); };
+    const step = (name) => {
+      const { type, cover, before } = line(), clean = (text) => text.replaceAll("\u200b", "");
+      said.push({ name, kind: type.type || "text", written: clean(type.value), known: clean(before), dots: cover ? cover.children[1].textContent : null, open: document.activeElement === type, lines: parts.strip.children.length, usual: clean(parts.type.value),
+        sent: pi.asked.filter((one) => one.what === "write").map((one) => one.with.text), line: parts.line.textContent });
+      pi.asked.length = 0;
+    };
+    pi.replies.write = { good: true, lost: "" };
+    await pass(1);
+    come(parts.type).focus();
+    await write("Ze");
+    step("an ordinary field");
+    pi.replies.write = { good: true, lost: "\u00e8" };
+    await write("\u00e8");
+    step("it has not every letter");
+    pi.replies.write = { good: true, lost: "" };
+    await wants({ secret: true });
+    step("it becomes one for a password");
+    await write("bra");
+    step("three letters");
+    pi.replies.write = { good: true, lost: "\u00e9" };
+    await write("\u00e9");
+    step("a letter that the keyboard does not have");
+    pi.replies.write = { good: true, lost: "" };
+    line().type.blur();
+    await pass(0.5);
+    step("the keyboard is closed");
+    line().type.focus();
+    await write("moon");
+    await wants({ secret: false });
+    step("an ordinary field again");
+    await wants({ secret: true });
+    await write("moon");
+    await wants({ typing: false, secret: false });
+    step("the field is closed");
   },
   /* A computer: its keyboard is there before the first letter as well, and Enter does not send off half a text. */
   async laptop() {
