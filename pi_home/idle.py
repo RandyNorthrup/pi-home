@@ -7,7 +7,8 @@ command has to go on by itself the next time. When it has ended by itself, there
 
 Nobody notices it. On Linux it gets a view of the system in which there is no sound, no display, no camera and no
 controller, so it cannot make a sound or wake the TV, even if it tries. If the system does not allow that, it does not
-run. And it does not count as a press, so the screen saver and the black display after it come as always.
+run, and the settings say so. And it does not count as a press, so the screen saver and the black display after it come
+as always.
 
 A charger that is too weak gives it up quietly: after the first time without enough power it waits for an hour, then
 for two, four, eight, and at last for a day. That makes four tries in a night at most, and one in a day later on. The
@@ -50,11 +51,11 @@ LONGEST = 60                # letters of what an app says about its work
 HEAT, PROC = Path("/sys/class/thermal/thermal_zone0/temp"), Path("/proc")
 LOCK = ".cache/pi-home/work.lock"       # in the home folder
 GENTLY = ("nice", "-n", "19", "ionice", "-c", "3") if os.name == "posix" else ()
-HIDING = 125                # what the lines below end with if the system does not allow them
 # $1: the folder with the ways to the sound. $2, $3: the numbers of the user and the group, who has to be somebody else for the first lines.
-HIDE = f"""for place in /dev/snd /dev/dri /dev/input "$1"; do [ ! -d "$place" ] || mount -t tmpfs none "$place" || exit {HIDING}; done
-for place in /dev/cec* /dev/fb* /dev/video* /dev/media* /dev/vchiq /dev/uinput; do [ ! -e "$place" ] || mount --bind /dev/null "$place" || exit {HIDING}; done
-user=$2 group=$3; shift 3; exec unshare --user --map-user="$user" --map-group="$group" -- "$@\""""
+# The empty line at the end says that everything is hidden. Without it the system has refused something, and the command has not run.
+HIDE = """for place in /dev/snd /dev/dri /dev/input "$1"; do [ ! -d "$place" ] || mount -t tmpfs none "$place" || exit; done
+for place in /dev/cec* /dev/fb* /dev/video* /dev/media* /dev/vchiq /dev/uinput; do [ ! -e "$place" ] || mount --bind /dev/null "$place" || exit; done
+user=$2 group=$3; shift 3; exec unshare --user --map-user="$user" --map-group="$group" -- sh -c 'echo; exec "$@"' sh "$@\""""
 SILENT = {"SDL_AUDIODRIVER": "dummy", "SDL_VIDEODRIVER": "dummy"}       # so that programs do not look for what is not there
 LOUD = "DISPLAY", "WAYLAND_DISPLAY", "PI_HOME_DISPLAY", "PULSE_SERVER", "PIPEWIRE_REMOTE"
 
@@ -97,10 +98,12 @@ class Idle:
         """``after`` is called when a work has ended, no matter how. It may have pushed out of the memory what others had read."""
         self.settings, self.supply, self.after = settings, supply, after
         self.app, self.child = None, None       # the app that works right now, and its process
+        self.refused = False    # the system does not let anything work unnoticed
         self._clock, self._date, self._seen, self._since = clock, date, float("-inf"), 0.0
         self._rested = {}       # {id: when its work ended by itself}
         self._cooling = float("-inf")           # when heat has ended it
         self._room, self._said, self._rest, self._lock = None, "", b"", None        # room: for what it writes for a moment
+        self._runs = False      # the command itself, and not only what hides it
         self._work = {"app": "", "said": "", "at": 0.0, "on": False, "weak": 0, "until": 0.0}      # what the card keeps
         for name, value in settings.worked.items():
             if type(value) is type(self._work.get(name)):
@@ -187,7 +190,9 @@ class Idle:
             self._room = tempfile.mkdtemp(prefix="idle-", dir=os.environ.get("RUNTIME_DIRECTORY"))
             environment = {**{name: value for name, value in os.environ.items() if name not in LOUD}, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(files), "TMPDIR": self._room, **SILENT}
             group = {"process_group": 0} if os.name == "posix" else {}
-            self.child = subprocess.Popen([*GENTLY, *hidden(app.idle)], cwd=app.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0, env=environment, **group)
+            command = hidden(app.idle)
+            self._runs = command == [*app.idle]
+            self.child = subprocess.Popen([*GENTLY, *command], cwd=app.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0, env=environment, **group)
             os.set_blocking(self.child.stdout.fileno(), False)
             self.app, self._since, self._said, self._rest = app, self._clock(), "", b""
             self._note(on=True, app=app.name)
@@ -202,6 +207,7 @@ class Idle:
         """The last line that it has written says what it has done."""
         with contextlib.suppress(OSError):
             while new := self.child.stdout.read(65536):
+                self._runs, self.refused = True, False
                 *lines, self._rest = (self._rest + new).split(b"\n")
                 self._rest = self._rest[-1000:]
                 self._said = next((said for line in reversed(lines) if (said := text(line.decode("utf-8", "replace"), LONGEST))), self._said)
@@ -209,6 +215,7 @@ class Idle:
     def end(self, why=""):
         """At once, with everything that it has started."""
         if self.child is not None:
+            by_itself = self.child.poll() is not None
             if why:
                 log.info("%s stops its work: %s", self.app.name, why)
             if os.name == "posix":
@@ -218,9 +225,10 @@ class Idle:
                 self.child.kill()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.child.wait(2)
-            if self.child.returncode == HIDING:
-                log.warning("the system does not let %s work without a display and sound, so it does not work at all", self.app.name if self.app else "it")
             self._hear()
+            if by_itself and not self._runs:
+                self.refused = True
+                log.warning("the system does not let %s work without a display and sound, so it does not work at all", self.app.name)
             self.child.stdout.close()
             self._note(on=False, **({"said": self._said, "at": self._date()} if self._said else {}))
         if self._room is not None:
@@ -234,6 +242,8 @@ class Idle:
     def state(self):
         """What it does now or has done last, in a sentence or two."""
         work = self._work
+        if self.refused:
+            return "This system cannot keep such work away from the sound and the TV. So no app works."
         if self.child is not None:
             return f"{self.app.name} is working right now." + (f" It has {self._said}." if self._said else "")
         done = f"{day(work['at'], self._date())}, {work['app']} {work['said']}." if work["said"] else "Nothing has been done yet."

@@ -280,13 +280,38 @@ os.rename("new", "on")"""
     assert before == [os.listdir(folder) for folder in ("/dev/snd", "/dev/dri", "/dev/input") if os.path.isdir(folder)], "everybody else still has them"
 
 
+REFUSED = "This system cannot keep such work away from the sound and the TV. So no app works."
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="views of the system")
-def test_where_it_could_be_heard_it_does_not_run_at_all(world, install, monkeypatch, tmp_path):
-    folder = work(install, code="open('on', 'w').close()")
-    monkeypatch.setattr(idle, "HIDE", f"exit {idle.HIDING}")
+@pytest.mark.parametrize("limit, refused", [(0, True), (1, True), (100, False)])
+def test_where_it_could_be_heard_it_does_not_run_at_all(world, install, monkeypatch, limit, refused):
+    """A real refusal: the system allows only so many views, one below the other."""
+    folder, hidden = work(install, code="open('on', 'w').close()"), idle.hidden
+    monkeypatch.setattr(idle, "hidden", lambda command: ["unshare", "--user", "--map-current-user", "--keep-caps", "sh", "-c", f'echo {limit} > /proc/sys/user/max_user_namespaces && exec "$@"', "sh", *hidden(command)])
     assert world.look()
     world.idle.child.wait(20)
-    assert not world.look() and not (folder / "on").exists() and not world.look(), "and not again before tomorrow"
+    assert not world.look() and (folder / "on").exists() != refused and (world.idle.state() == REFUSED) == refused
+    assert not world.look(), "and not again before tomorrow"
+
+
+def test_the_settings_say_if_the_system_refuses_to_hide_it(world, install, monkeypatch):
+    folder = work(install, code="open('on', 'w').close(); print('made 2 covers')")
+    monkeypatch.setattr(idle, "hidden", lambda command: [sys.executable, "-c", "raise SystemExit(1)"])
+    assert world.look() and world.idle.state() == "Test is working right now."
+    world.idle.child.wait(20)
+    assert not world.look() and world.idle.state() == REFUSED and not (folder / "on").exists()
+    monkeypatch.setattr(idle, "hidden", list)
+    world.now += 86400
+    assert world.look()
+    world.idle.child.wait(20)
+    assert not world.look() and world.idle.state().endswith("Test made 2 covers."), "as soon as it is allowed"
+
+
+def test_whoever_presses_before_everything_is_hidden_has_not_seen_a_refusal(world, install, monkeypatch):
+    work(install)
+    monkeypatch.setattr(idle, "hidden", lambda command: [sys.executable, "-c", "import time; time.sleep(60)"])
+    assert world.look() and not world.look(calm=0) and world.idle.state() == "Nothing has been done yet."
 
 
 def test_when_its_work_is_done_it_rests_for_a_day_and_the_next_app_has_its_turn(world, install):
@@ -307,7 +332,10 @@ def test_when_its_work_is_done_it_rests_for_a_day_and_the_next_app_has_its_turn(
 def test_a_command_that_is_not_there_hurts_nobody(world, install, tmp_path, monkeypatch):
     install("Test", idle=[str(tmp_path / "missing")])
     monkeypatch.setattr(idle, "GENTLY", ())
+    if world.look():            # on Linux what hides it is there, and finds nothing to start
+        world.idle.child.wait(20)
     assert not world.look() and not world.look() and not list(world.room.iterdir())
+    assert world.idle.state() == "Nothing has been done yet.", "that is not a refusal of the system"
 
 
 def test_an_app_without_such_work_is_left_alone(world, install):
