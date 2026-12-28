@@ -122,7 +122,7 @@ All sound of all apps comes out of the TV or monitor at HDMI, whatever else is p
 
 **What you choose stays,** also after a restart, an update, or when the TV was off. While it is not plugged in, the TV fills in, and as soon as it is there again, the sound goes back to it. *Automatic (TV)* takes your choice back.
 
-**A display that takes no sound** says so to the Raspberry Pi. Then the sound comes out of the audio jack, and Pi Home tells you once.
+**A display that takes no sound** says so to the Raspberry Pi. Then the sound comes out of the audio jack, and Pi Home tells you once. The same happens with a display that says nothing at all about itself, because the Raspberry Pi cannot send any sound to it.
 
 **With a phone:** the page has a link *Sound* with the same choices and the volume. It asks for the code that the TV shows.
 
