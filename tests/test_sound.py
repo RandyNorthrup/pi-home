@@ -126,7 +126,7 @@ def test_speakers_at_usb_do_not_take_the_sound_from_the_tv(ear):
 
 @pytest.mark.parametrize("chosen", [JACK, USB, sound.BOTH])
 def test_what_somebody_has_chosen_stays(ear, chosen):
-    """In the words of Randy: HDMI is the default unless another one has already been set."""
+    """HDMI is the default unless another output has already been chosen."""
     Settings().change(sound=chosen)     # by any version of Pi Home before this one
     everything = [*ALL[:-1], device(95, "usb"), output(96, 95, USB, "Speakers"), {**output(37, None, sound.BOTH, None, 1.0), "id": 37}]
     one = ear([*everything, uses(HDMI)])
