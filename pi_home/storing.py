@@ -213,6 +213,11 @@ class Storing:
             self.storage.clear(number)
             return True
 
+        def hoard(one):
+            """What comes back after hours only. Its row leads to the question."""
+            act = None if self.now.busy or not one.size else lambda: self._ask_hoard(number, one)
+            return self.choice(one.title, act, lambda: amount(one.size) if one.size else "Nothing", key=one.path)
+
         def back():
             return self.show(focus=f"app:{number}")
 
@@ -224,6 +229,7 @@ class Storing:
             return [
                 self.choice("The app itself", None, facts("code")), self.choice("What it remembers, such as settings and saves", None, facts("data")),
                 self.choice("Its cache, which comes back by itself", None, facts("cache")),
+                *map(hoard, thing.costly),
                 *([self.choice("Clear the cache", clear, lambda: f"Frees {amount(find().cache) if find() else ''}")] if thing.cache and not self.now.busy else []),
                 *([self.choice("Uninstall", uninstall)] if self.screen.store is not None and number in self.screen.store.now.mine else []), self.choice("Back", back),
             ]
@@ -234,7 +240,7 @@ class Storing:
                 back()
                 return
             panel.lines = self._lines()
-            state = bool(find().cache), self.now.busy
+            state = bool(find().cache), self.now.busy, find().costly
             if state != update.state:
                 label = panel.choices[panel.focus].label if update.state else "Clear the cache"
                 update.state, panel.choices = state, rows()
@@ -247,6 +253,19 @@ class Storing:
             return self.show()
         update.state = None
         return self._open(thing.name, rows(), update, back=back, rows=6)
+
+    def _ask_hoard(self, number, one):
+        """``one``: a storage.Hoard. People read first what is different without it."""
+        def back():
+            return self.app(number)
+
+        def go():
+            self.storage.drop(number, one.path)
+            return self.app(number)
+
+        lines = [line for text in (one.loss, "Your files, saves and settings stay.") for line in self.screen.pen.lines(text, 23, WIDE - 80)]
+        self.screen.panel = self.panel(f"Delete \N{LEFT DOUBLE QUOTATION MARK}{one.title}\N{RIGHT DOUBLE QUOTATION MARK}?", [self.choice("Cancel", back), self.choice("Delete", go, lambda: f"Frees {amount(one.size)}")], lines, width=WIDE, back=back)
+        return True
 
     # -- a folder ------------------------------------------------------------------------------------------
     def folder(self, trail, focus=""):

@@ -265,6 +265,7 @@ class Stage:
     """The home screen without a display. ``script`` is what happens in each frame."""
 
     leaving = panel = shop = None
+    pads = SimpleNamespace(idle=0.0)
 
     def __init__(self, apps, *_, store, **__):
         self.apps, self.store, self.result, self.said, self.started = apps, store, None, [], []

@@ -43,6 +43,26 @@ def test_a_manifest_cannot_name_what_is_no_cache_of_its_own(install, home, wrong
     assert [app.cache for app in apps.find()] == [(), ()], "but the apps are there"
 
 
+@pytest.mark.parametrize("wrong", [
+    {"path": ".cache/arcade/moments"}, {"path": ".cache/arcade/moments", "title": "Pictures"}, {"path": ".cache/arcade/moments", "title": 5, "loss": "x"}, {"title": "Pictures", "loss": "x"},
+    {"path": "Files", "title": "Pictures", "loss": "x"}, {"path": ".cache/other", "title": "Pictures", "loss": "x"}, {"path": "../x", "title": "Pictures", "loss": "x"}, {"path": [".cache/arcade"], "title": "Pictures", "loss": "x"},
+])
+def test_what_takes_hours_to_make_again_needs_a_name_and_what_is_lost(install, home, wrong):
+    install("Arcade", cache=[wrong, ".cache/arcade/covers"])
+    app, = apps.find()
+    assert app.costly == () and app.cache == (".cache/arcade/covers",)
+
+
+def test_no_cache_takes_along_what_takes_hours_to_make_again(install, home):
+    entry = {"path": ".cache/arcade/moments", "title": "Pictures of games", "loss": "Games show drawn covers."}
+    install("Arcade", data=[".cache/arcade"], cache=[".cache/arcade", ".cache/arcade/moments/a", ".cache/arcade/moments", ".cache/arcade/covers", entry, {**entry, "path": ".cache/arcade/moments/a"}])
+    install("Other Arcade", cache=[{**entry, "path": ".cache/arcade-other/x"}])
+    put(home / ".cache" / "arcade" / "moments" / "x"), put(home / ".cache" / "arcade" / "covers" / "x")
+    app, _ = everything = apps.find()
+    assert app.cache == (".cache/arcade/covers",) and [one.path for one in app.costly] == [".cache/arcade/moments"]
+    assert clean.costly(app, everything, home / "Files") == [(app.costly[0], home / ".cache" / "arcade" / "moments")]
+
+
 def test_what_an_app_remembers_is_no_cache(install, home):
     install("Arcade", data=[".local/share/arcade", ".cache/arcade", ".cache/arcade-b/saves"], cache=[".local/share/arcade", ".cache/arcade", ".cache/arcade-b", ".local/share/arcade/covers"])
     assert apps.find()[0].cache == (".cache/arcade", ".local/share/arcade/covers"), "only a part of it can be one, or something below .cache"

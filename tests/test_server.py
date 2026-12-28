@@ -17,7 +17,7 @@ from pi_home import apps, bluetooth, network, seal, server
 from pi_home.bluetooth import Device
 from pi_home.nm import Place
 from pi_home.server import Page
-from pi_home.storage import Item, Listing, Storage, Thing
+from pi_home.storage import Hoard, Item, Listing, Storage, Thing
 from test_storage import folder_of_people, put, Shop
 from test_storing import Fake, GB, MB, WASTE
 
@@ -471,13 +471,24 @@ def test_the_storage_on_a_phone(page, tidy):
     assert state["storage"] and not state["store"] and not state["room"]
     state = tidy.do("storage")["value"]
     assert (state["total"], state["free"], state["folder"]) == (117 * GB, 95 * GB, None) and sum(state["parts"]) == 117 * GB
-    assert state["things"][0] == {"kind": "app", "id": "arcade", "name": "Arcade", "size": 134 * MB, "files": 0, "code": 74 * MB, "data": 16 * MB, "cache": 44 * MB}
+    assert state["things"][0] == {"kind": "app", "id": "arcade", "name": "Arcade", "size": 134 * MB, "files": 0, "code": 74 * MB, "data": 16 * MB, "cache": 44 * MB, "costly": []}
     assert [waste["can"] for waste in state["waste"]] == [False, True, False] and state["spare"] == 44 * MB and "install.sh" in state["missing"], "what needs the installer is there, but not promised"
     tidy.do("clean")
     tidy.do("clear", id="arcade")
     assert [asked for asked in tidy.asked if asked[0] != "seen"] == [("clean",), ("clear", "arcade")]
     page.storage.change(line="Only 900 MB free")
     assert json.loads(page.ask("GET", "/api/apps")[1])["room"] == "Only 900 MB free"
+
+
+def test_what_took_a_night_on_a_phone(page, tidy):
+    hoard = Hoard(".cache/arcade/moments", "Pictures of games", "Games show drawn covers.", 60 * MB)
+    page.storage.change(things=(Thing("app", "arcade", "Arcade", 90 * MB, costly=(hoard,)),))
+    assert tidy.do("storage")["value"]["things"][0]["costly"] == [{"path": hoard.path, "title": hoard.title, "loss": hoard.loss, "size": 60 * MB}]
+    for words in {}, {"id": "arcade"}, {"id": "arcade", "path": ".cache/arcade"}, {"id": "none", "path": hoard.path}, {"path": hoard.path}, {"id": "arcade", "path": 5}:
+        assert "error" in tidy.do("drop", **words)
+    assert not [asked for asked in tidy.asked if asked[0] == "drop"]
+    tidy.do("drop", id="arcade", path=hoard.path)
+    assert ("drop", "arcade", hoard.path) in tidy.asked and not [asked for asked in tidy.asked if asked[0] == "open"]
 
 
 def test_a_folder_on_a_phone(tidy):
@@ -503,7 +514,7 @@ def test_what_the_storage_refuses(tidy, what, words):
 
 def test_the_storage_needs_the_code(page, tidy):
     stranger = Phone(page)
-    for what in "storage", "clean", "clear", "erase":
+    for what in "storage", "clean", "clear", "drop", "erase":
         assert stranger.do(what, id="arcade", path="Games", marks="AAAAAAAA") == 403
         assert page.ask("POST", "/api/do", {"do": what, "with": {"id": "arcade"}})[0] == 403
         assert page.ask("POST", f"/api/{what}", {"id": "arcade"})[0] == 400

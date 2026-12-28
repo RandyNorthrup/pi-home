@@ -152,9 +152,10 @@ def test_the_page_about_the_storage_asks_before_it_deletes():
     assert said[:3] == ["Games,The system,Arcade", "Clean up: 1.0 GB can go", False]
     assert said[3:6] == [False, 0, "One moment \N{HORIZONTAL ELLIPSIS}"] and said[6:9] == [2, "14 MB, the largest first", True], "nothing of the folder before is there while it looks"
     assert said[9:11] == [False, "Delete 1 file, frees 5 MB"]
-    assert said[11:] == [False, "big.nes", "This frees 5 MB. It cannot be undone.", False], "nothing has gone before the answer"
-    done = [(one["what"], one["with"]) for one in asked if one.get("what") in ("erase", "clear", "clean")]
-    assert done == [("erase", {"path": "Games", "marks": "BBBBBBBB"}), ("clear", {"id": "arcade"}), ("clean", {})]
+    assert said[11:15] == [False, "big.nes", "This frees 5 MB. It cannot be undone.", False], "nothing has gone before the answer"
+    assert said[15:] == [False, "Delete \u201cPictures of games\u201d?", "Games show drawn covers. This frees 60 MB. Your files, saves and settings stay.", False, False]
+    done = [(one["what"], one["with"]) for one in asked if one.get("what") in ("erase", "clear", "drop", "clean")]
+    assert done == [("erase", {"path": "Games", "marks": "BBBBBBBB"}), ("clear", {"id": "arcade"}), ("drop", {"id": "arcade", "path": ".cache/arcade/moments"}), ("clean", {})]
 
 
 def test_the_search_for_devices_ends_with_the_page():

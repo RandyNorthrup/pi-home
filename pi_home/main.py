@@ -23,6 +23,7 @@ from .bluetooth import Bluetooth
 from .button import HomeButton
 from .controls import HOME, TYPING, Said
 from .files import Files
+from .idle import Idle
 from .keeper import Keeper
 from .presence import FIRST
 from .screen import Screen, run
@@ -95,6 +96,7 @@ class Home:
         self.sound.start()
         self.supply, self.weak, self.told = Supply(), None, False      # weak: (app, seconds without enough power, seconds) of the last app, until somebody has seen it
         self.supply.start()
+        self.idle = Idle(settings, self.supply)     # what apps do while nobody is here
         self.button = HomeButton(volume=self.sound.press, agree=lambda: self.watch.asking.agree())
         self.net, self.door, self.watch = network.Plain(), None, None
         if network.REDIRECT.exists():  # network.sh has been here
@@ -165,11 +167,12 @@ class Home:
             self.storage.start()
         changes, desk, watch = self.store.now.changes, self.desk if self.desk.has_door else None, self.watch if self.watch.there else None
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply)
-        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
+        screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, idle=self.idle, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
         def ask():
             nonlocal changes
             now = self.store.now
+            self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming()), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
             if now.changes != changes and screen.leaving is None:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
@@ -196,6 +199,7 @@ class Home:
         try:
             result = run(screen, ask)
         finally:
+            self.idle.end()
             if result[0] != "start" or not result[1].handover or os.name != "posix":
                 self.leave()
         return None if result[0] == "end" else result

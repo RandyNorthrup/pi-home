@@ -281,7 +281,7 @@ class Page:
         """{"value"} or {"error"}."""
         if what in ("shop", "check", "get", "remove"):
             return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
-        if what in ("storage", "clean", "clear", "erase"):
+        if what in ("storage", "clean", "clear", "drop", "erase"):
             return self._storage(what, words) if self.can_clean else {"error": "That is not possible here."}
         if what == "sound":
             return {"value": self.sound.page(words)} if self.can_hear else {"error": "There is no sound at the moment."}
@@ -331,6 +331,9 @@ class Page:
             self.storage.clean()
         elif what == "clear" and isinstance(number, str) and self.storage.now.thing("app", number):
             self.storage.clear(number)
+        elif what == "drop" and isinstance(number, str) and path is not None and any(one.path == path for one in getattr(self.storage.now.thing("app", number), "costly", ())):
+            self.storage.drop(number, path)
+            path = None
         elif what == "erase" and path is not None and isinstance(marks, str) and MARKS.fullmatch(marks):
             self.storage.erase(path, [marks[at:at + 8] for at in range(0, len(marks), 8)])
         elif what != "storage":
@@ -346,7 +349,7 @@ class Page:
         return {"value": {
             "total": now.total, "free": now.free, "parts": now.parts, "known": now.known, "busy": now.busy, "note": now.note, "good": now.good, "other": now.other,
             "spare": now.spare, "missing": missing(now), "waste": [{"words": about(waste), "size": waste.size, "can": now.helper or not waste.root} for waste in now.waste],
-            "things": [{"kind": thing.kind, "id": thing.id, "name": thing.name, "size": thing.size + thing.cache, "files": thing.files, "code": thing.code, "data": thing.data, "cache": thing.cache} for thing in now.things],
+            "things": [{"kind": thing.kind, "id": thing.id, "name": thing.name, "size": thing.size + thing.cache, "files": thing.files, "code": thing.code, "data": thing.data, "cache": thing.cache, "costly": [{"path": one.path, "title": one.title, "loss": one.loss, "size": one.size} for one in thing.costly]} for thing in now.things],
             "shop": self.can_shop,
             "folder": {"path": path, "looking": listing.looking, "gone": listing.gone, "size": listing.size, "more": listing.count - len(listing.items),
                        "items": [{"name": item.name, "label": item.label, "size": item.size, "files": item.files, "folder": item.folder, "mark": item.mark} for item in listing.items]} if listing is not None else None,
