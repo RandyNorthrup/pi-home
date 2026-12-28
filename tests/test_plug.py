@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from pi_home import apps, share, store
+from pi_home import apps, files as files_module, share, store
 from pi_home.files import Files
 from tests.plug import plug     # noqa: F401  a fixture
 from tests.test_files import piece
@@ -104,3 +104,23 @@ def test_after_a_power_cut_a_sent_file_is_whole(plug, how):       # noqa: F811
         step += 1
     assert not plug.open() and step > 3
     assert {file.read_bytes() for file in folder.iterdir()} == ({new} if how != "both" else {old, new})
+
+
+def test_after_a_power_cut_a_file_has_its_old_name_or_the_new_one(plug, monkeypatch):       # noqa: F811
+    folder, film, step, kept = Path.home() / "Files" / "Movies", b"film" * 1000, 0, []
+    monkeypatch.setattr(files_module, "_sync", lambda path: kept.append((path, sorted(os.listdir(path)))))
+    while True:
+        files = Files()
+        files.prepare([])
+        store._clear(folder)
+        folder.mkdir()
+        (folder / "Film.mkv").write_bytes(film)
+        with plug.out(step):
+            assert files.make("Movies", "Old ones") == "Old ones" and files.rename("Movies", "Film.mkv", "Best film") == "Best film.mkv"
+        assert not plug.forget()
+        assert [file.read_bytes() for file in folder.iterdir() if file.is_file()] == [film]
+        if plug.done:
+            break
+        step += 1
+    assert step == 2 and sorted(os.listdir(folder)) == ["Best film.mkv", "Old ones"]
+    assert kept[-2:] == [(folder, ["Film.mkv", "Old ones"]), (folder, ["Best film.mkv", "Old ones"])], "both names are on the card before it says done"
