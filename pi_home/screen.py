@@ -299,6 +299,11 @@ class Screen:
         self.panel = Panel("Power", [Choice("Turn off", leave("poweroff")), Choice("Restart", leave("reboot")), Choice("Cancel", lambda: False)])
 
     # -- what people do ----------------------------------------------------------------
+    @property
+    def tile(self):
+        """The app that would start now, or None while something else is chosen or in front."""
+        return self.apps[self.at] if self.apps and self.row == TILES and self.panel is self.shop is self.leaving is None else None
+
     def start(self, app):
         """Leave for an app."""
         if self.store is not None and self.store.holds(app.id):
