@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/home.css">
 </head>
 <body class="net">
-  <header><h1>Bluetooth</h1><p>Controllers, keyboards and mice of the Raspberry Pi</p></header>
+  <header><h1>Bluetooth</h1><p>Controllers, headphones, keyboards and mice of the Raspberry Pi</p></header>
   <main>
     <section id="enter" hidden>
       <form id="code-form">
@@ -44,19 +44,25 @@
       <h2>New devices</h2>
       <p id="look-note"></p>
       <div id="found"></div>
-      <button type="button" class="go" id="find">Find devices</button>
+      <details id="more" hidden>
+        <summary id="more-title">Other devices nearby</summary>
+        <p class="hint">These may belong to somebody else. Choose one only if you know that it is yours.</p>
+        <div id="others"></div>
+      </details>
+      <button type="button" class="go" id="find">Look for new devices</button>
 
-      <h2>How to pair a controller</h2>
+      <h2>How to pair something</h2>
       <ol class="steps">
-        <li>Choose <b>Find devices</b>.</li>
+        <li>Choose <b>Look for new devices</b>.</li>
         <li>Hold the button for pairing:
           <ul>
             <li><b>Xbox:</b> the small button at the top, until the logo blinks fast.</li>
             <li><b>PlayStation:</b> Share (or Create) and PS together, until the light blinks.</li>
             <li><b>Switch:</b> the small round button, until the lights run.</li>
+            <li><b>Headphones, speakers:</b> their button for Bluetooth or power, until a light blinks.</li>
           </ul>
         </li>
-        <li>Choose the controller in the list of new devices. When it is done, its light stays on.</li>
+        <li>Choose it in the list of new devices. When it is done, its light stays on. All sound comes out of headphones as soon as they are connected.</li>
       </ol>
     </section>
 
@@ -64,6 +70,8 @@
       <h2 id="name"></h2>
       <p id="facts"></p>
       <p class="hint" id="itself" hidden>It connects by itself as soon as somebody switches it on.</p>
+      <p class="hint" id="late" hidden>In games you hear everything a moment late: that is how Bluetooth works.</p>
+      <button type="button" class="go" id="test" hidden>Play a test sound</button>
       <button type="button" class="go" id="connect"></button>
       <button type="button" class="plain" id="forget">Forget it</button>
       <button type="button" class="plain" id="back">Back</button>

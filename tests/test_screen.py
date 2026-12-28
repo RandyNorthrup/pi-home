@@ -9,7 +9,7 @@ from PIL import Image
 import pygame
 import pytest
 
-from pi_home import apps, bluetooth, network, screen as module, sound
+from pi_home import apps, bluetooth, devices, network, screen as module, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
 from pi_home.draw import Pen, far
@@ -74,7 +74,7 @@ def test_covers_of_apps_that_are_gone_or_changed_are_not_kept(show):
 @pytest.mark.parametrize("size", [(301, 64), (300, 65), (60, 60)])
 def test_the_frame_of_a_choice_is_made_of_mirror_images(size):
     pen, found = object.__new__(Pen), []
-    pen._rings, pen._add = {}, lambda *_: None
+    pen._rings, pen._ringed, pen._used, pen._add = {}, [], 0, lambda *_: None
     pen.image = lambda pixels: found.append(pixels) or SimpleNamespace(width=pixels.shape[1], height=pixels.shape[0])
     wide, high, radius, thick, glow, much = *size, 14, 4.0, 8.0, 14
     pen.ring(0, 0, wide, high, radius, [(255, 255, 255)] * 4, thick=thick, glow=glow)
@@ -626,7 +626,10 @@ class Radio:
     def watch(self):
         pass
 
-    look = cancel = watch
+    cancel = watch
+
+    def look(self, search=True):
+        self.searches = search
 
     def __getattr__(self, name):
         if name.startswith("_"):
@@ -641,7 +644,7 @@ def test_pairing_a_controller(show):
     radio = Radio()
     screen = show(net=Net(), radio=radio)
     press(screen, "UP", "LEFT", "RETURN")
-    assert labels(screen) == ["How to pair a controller", "Connect a phone", "Close"] and "pairing button" in screen.panel.lines[0]
+    assert labels(screen) == ["How to pair something", "Connect a phone", "Close"] and "pairing button" in screen.panel.lines[0]
     radio.change(devices=(KEYS,))
     run(screen, 0.05)
     radio.change(devices=(PAD, KEYS))
@@ -662,7 +665,7 @@ def test_pairing_a_controller(show):
     on = replace(PAD, paired=True, connected=True, battery=80)
     radio.change(busy="", note="Xbox Wireless Controller is connected.", devices=(on, KEYS))
     run(screen, 0.05)
-    assert screen.panel.lines == ("Xbox Wireless Controller is connected.",) and screen.panel.choices[0].value() == "Connected, 80%"
+    assert screen.panel.lines == ("Xbox Wireless Controller is connected.", devices.LOOKS) and screen.panel.choices[0].value() == "Connected, 80%"
     go(screen, PAD.name)
     assert labels(screen) == ["Disconnect", "Forget it", "Back"]
     go(screen, "Forget it")
@@ -673,10 +676,95 @@ def test_pairing_a_controller(show):
     assert "switches it on" in screen.panel.lines[0]
     press(screen, "RETURN")
     assert radio.asked.pop() == ("connect", "AA")
-    go(screen, "How to pair a controller")
-    assert len(screen.panel.lines) == 5 and look(screen).std() > 5
+    go(screen, "How to pair something")
+    assert len(screen.panel.lines) == 6 and look(screen).std() > 5
     press(screen, "RETURN", "ESCAPE")
     assert screen.panel is None and screen.row == -1
+
+
+def test_headphones(show):
+    radio = Radio()
+    screen = show(net=Net(), radio=radio)
+    box = Device("EE", "My Headphones", "sound", paired=True)
+    radio.change(devices=(box,))
+    press(screen, "UP", "LEFT", "RETURN")
+    go(screen, box.name)
+    assert "switches it on" in screen.panel.lines[0]
+    press(screen, "ESCAPE")
+    radio.change(devices=(replace(box, connected=True),))
+    run(screen, 0.05)
+    go(screen, box.name)
+    assert screen.panel.lines == (devices.LATE,) and look(screen).std() > 5, "only here, and not at each start"
+    assert labels(screen) == ["Disconnect", "Forget it", "Back"], "without PipeWire there is nothing to play it"
+
+
+def test_the_test_sound_of_headphones(show):
+    box = Device("EE", "Evening Star", "sound", paired=True, connected=True)
+    radio = Radio(box, quiet=True)
+    screen = show(net=Net(), radio=radio)
+    noise = screen.sound = Loud(screen.settings)
+    press(screen, "UP", "LEFT", "RETURN")
+    assert labels(screen) == [box.name, "Look for new devices", "How to pair something", "Connect a phone", "Close"] and "does not stutter" in screen.panel.lines[0] and radio.searches
+    press(screen, "RETURN")
+    assert labels(screen) == ["Play a test sound", "Disconnect", "Forget it", "Back"] and screen.panel.focus == 0
+    press(screen, "RETURN")
+    assert noise.tested == ["bluez_output.EE.1"] and screen.panel.title == box.name
+    noise.testing = True
+    look(screen)
+    assert "some music" in screen.panel.lines[0] and not radio.searches, "the search would make gaps in it"
+    noise.testing = False
+    look(screen)
+    assert screen.panel.lines == (devices.LATE,)
+    press(screen, "ESCAPE")
+    go(screen, "Look for new devices")
+    assert radio.asked == [("seek",)] and screen.panel.title == "Bluetooth"
+    radio.change(quiet=False)
+    run(screen, 0.05)
+    assert "Look for new devices" not in labels(screen) and screen.panel.lines == (devices.HOLD, devices.GAPS)
+
+
+def test_devices_of_somebody_else_have_an_entry_of_their_own(show):
+    lamp, star = Device("L1", "Lamp", "", other=True), Device("S1", "Evening Star", "")
+    radio = Radio(star, lamp, Device("N1", "Notebook", "computer", other=True))
+    screen = show(net=Net(), radio=radio)
+    press(screen, "UP", "LEFT", "RETURN")
+    assert labels(screen) == [star.name, "Other devices nearby (2)", "How to pair something", "Connect a phone", "Close"] and screen.panel.choices[0].value() == "New"
+    press(screen, "DOWN")
+    radio.change(devices=(star, lamp))
+    run(screen, 0.05)
+    assert screen.panel.choices[screen.panel.focus].label == "Other devices nearby (1)", "it stays chosen while the number changes"
+    radio.change(devices=(star, lamp, Device("N1", "Notebook", "computer", other=True)))
+    run(screen, 0.05)
+    go(screen, "Other devices nearby (2)")
+    assert labels(screen) == ["Lamp", "Notebook", "Back"] and screen.panel.choices[0].value() == "Unknown" and screen.panel.lines == devices.FOREIGN and look(screen).std() > 5
+    press(screen, "ESCAPE")
+    assert screen.panel.title == "Bluetooth" and not radio.asked
+    go(screen, "Other devices nearby (2)")
+    press(screen, "RETURN")
+    assert not radio.asked and screen.panel.title == "Other devices nearby", "somebody has pressed twice"
+    run(screen, 1.2)
+    press(screen, "RETURN")
+    assert radio.asked == [("pair", "L1")] and screen.panel.title == "Bluetooth", "where one sees how it goes"
+
+
+def test_nobody_pairs_what_has_just_slid_under_the_choice(show):
+    star, other = Device("S1", "Evening Star", "sound"), Device("X1", "Speaker of a neighbor", "sound")
+    radio = Radio(star)
+    screen = show(net=Net(), radio=radio)
+    press(screen, "UP", "LEFT", "RETURN")
+    run(screen, 1.2)
+    radio.change(devices=(other, star))
+    run(screen, 0.05)
+    press(screen, "RETURN")
+    assert screen.panel.focus == 0 and not radio.asked
+    run(screen, 1.2)
+    press(screen, "RETURN")
+    assert radio.asked.pop() == ("pair", "X1")
+    run(screen, 0.05)
+    radio.change(devices=(Device("X2", "Another speaker", "sound"), other, star))
+    run(screen, 0.05)
+    press(screen, "DOWN", "RETURN")
+    assert radio.asked == [("pair", "X1")], "what somebody has gone to by hand counts at once"
 
 
 def test_a_phone_and_its_code(show):
@@ -695,7 +783,7 @@ def test_a_phone_and_its_code(show):
     assert radio.asked.pop() == ("answer", True)
     radio.change(question="", visible=0, note="Phone is paired.", devices=(Device("DD", "Phone", "phone", paired=True),))
     run(screen, 0.05)
-    assert screen.panel.title == "Bluetooth" and screen.panel.lines == ("Phone is paired.",)
+    assert screen.panel.title == "Bluetooth" and screen.panel.lines[0] == "Phone is paired."
     radio.change(typing="123456", busy="Pairing Keyboard K380")
     run(screen, 0.05)
     assert "Type 123456" in screen.panel.lines[0]
@@ -803,9 +891,13 @@ class Loud:
     """Obeys at once."""
 
     def __init__(self, settings):
-        self.settings, self.note, self.tested = settings, "", 0
+        self.settings, self.note, self.tested, self.testing, self.news, self.line = settings, "", [], False, None, ""
         self.now = sound.Now((sound.Output("a", 1, "jack", "Audio jack"), sound.Output("b", 2, "hdmi", "TV or monitor (HDMI)"), sound.Output("c", 3, "usb", "USB Speakers")), "b")
         self.state, self.there = (60, False), True
+
+    @property
+    def chosen(self):
+        return next((output for output in self.now.outputs if output.node == self.settings.sound), None)
 
     def put(self, level):
         self.state = min(100, max(0, level)), False
@@ -820,8 +912,11 @@ class Loud:
         self.settings.change(sound=node)
         self.now = replace(self.now, on=node or "b")
 
-    def test(self):
-        self.tested += 1
+    def test(self, node=""):
+        self.tested.append(node)
+
+    def near(self):
+        return {"EE": "bluez_output.EE.1"}
 
 
 def test_the_volume_and_where_the_sound_comes_out(show):
@@ -850,14 +945,17 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     assert loud.state == (30, True), "and beside it"
     press(screen, "DOWN", "DOWN", "RETURN")
     assert screen.panel.title == "Play through" and [(choice.label, choice.value() if choice.value else None) for choice in screen.panel.choices[:4]] == [
-        ("Automatic", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
+        ("Automatic (TV)", "Chosen"), ("Audio jack", ""), ("TV or monitor (HDMI)", ""), ("USB Speakers", "")]
     press(screen, "DOWN", "RETURN")
     assert screen.settings.sound == "a" and screen.panel.choices[1].value() == "Chosen" and screen.panel.lines == ("The sound comes out of: Audio jack",)
     loud.now = replace(loud.now, outputs=loud.now.outputs[1:], on="b")
     run(screen, 0.1)
-    assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
+    assert [choice.label for choice in screen.panel.choices[:3]] == ["Automatic (TV)", "TV or monitor (HDMI)", "USB Speakers"] and screen.panel.choices[0].value() == "Chosen", "somebody has unplugged it"
+    loud.line = "This display takes no sound. It comes out of: Audio jack"
+    run(screen, 0.1)
+    assert screen.panel.lines == (loud.line,)
     press(screen, "DOWN", "DOWN", "RETURN", "ESCAPE")
-    assert loud.tested == 1 and screen.panel.title == "Sound" and screen.panel.focus == 2
+    assert loud.tested == [""] and screen.panel.title == "Sound" and screen.panel.focus == 2
     press(screen, "ESCAPE")
     assert screen.panel is None
     loud.note = "Volume 45%"
@@ -870,3 +968,149 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     loud.there = False
     run(screen, 0.1)
     assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
+
+
+def test_the_display_says_that_it_takes_no_sound(show):
+    screen = show()
+    loud = screen.sound = Loud(screen.settings)
+    loud.news = "This display takes no sound. It comes out of: Audio jack"
+    run(screen, 0.1)
+    assert screen.news[0].startswith("This display") and screen.news[1] > 10 and loud.news is None, "once"
+    loud.news = ""
+    run(screen, 0.1)
+    assert screen.news[1] == 0, "another display"
+
+
+def test_three_presses_lead_to_the_sound(show):
+    """For somebody who has never been here: the name of what each icon is about stands below it."""
+    screen = show(net=Net(), radio=Radio())
+    screen.sound = Loud(screen.settings)
+    press(screen, "UP", "LEFT", "LEFT")
+    assert screen.corner.mark[1] == "Sound: TV or monitor (HDMI), 60%"
+    press(screen, "RETURN")
+    assert "Play through" in [choice.label for choice in screen.panel.choices[:3]]
+
+
+class Hours:
+    """A clock of its own, a display with 60 pictures a second, and events that come when they are due."""
+
+    def __init__(self, screen, monkeypatch):
+        self.now, self.last, self.due, self.drawn, finish = 100.0, 100.0, [], [], screen.pen.finish
+        self.start, self.screen = self.now, screen
+
+        def shown():
+            self.drawn.append(self.now)     # when it has been drawn. After that the program waits for the display
+            finish()
+            self.now = (int(self.now * 60 + 1e-6) + 1) / 60
+
+        monkeypatch.setattr(pygame.display, "flip", lambda: None)       # the real one waits for the real display
+        monkeypatch.setattr(screen.pen, "finish", shown)
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep))
+        monkeypatch.setattr(pygame.time, "Clock", lambda: self)
+        monkeypatch.setattr(pygame.event, "get", self.get)
+
+    def sleep(self, seconds):
+        self.now += max(seconds, 1e-4)
+
+    def tick(self, limit):
+        self.now = max(self.now, self.last + 1 / limit)
+        gone, self.last = self.now - self.last, self.now
+        return gone * 1000
+
+    def get(self):
+        news = [event for when, event in self.due if when <= self.now]
+        self.due = [(when, event) for when, event in self.due if when > self.now]
+        return news
+
+    def run(self, seconds, *events, act=lambda: None):
+        """First nothing happens for two seconds. Then ``act``, and events: (after how many seconds, event)."""
+        self.screen.result, begin, acts = None, self.now + 2, [act]
+        self.due += [(begin + when, event) for when, event in events]
+
+        def until():
+            if self.now >= begin and acts:
+                acts.pop()()
+            if self.now >= begin + seconds:
+                self.screen.result = "end", None
+
+        module.run(self.screen, until)
+        return begin
+
+    def rate(self, begin, end):
+        """Pictures a second between these two moments."""
+        return sum(begin <= when < end for when in self.drawn) / (end - begin)
+
+
+@pytest.fixture()
+def resting(show, monkeypatch):
+    """A home screen that nobody has touched for a while."""
+    hours = Hours(show(), monkeypatch)
+    hours.run(1)
+    return hours
+
+
+def test_half_the_pictures_are_enough_when_nothing_moves(resting):
+    screen, colors = resting.screen, []
+    real = screen.glow
+    assert 57 < resting.rate(resting.start, resting.start + 1)
+    begin = resting.run(2, act=lambda: setattr(screen, "glow", lambda look: colors.append(real(look)) or colors[-1]))
+    assert 28 < resting.rate(begin, begin + 2) < 32 and len(set(map(str, colors))) > 50, "the colors around what is chosen go on"
+    steps = [abs(p - q) for old, new in zip(colors, colors[1:], strict=False) for a, b in zip(old, new, strict=True) for p, q in zip(a, b, strict=True)]
+    assert max(steps) < 5, "and nobody sees steps in them"
+
+
+def test_a_stick_that_trembles_does_not_keep_it_busy(resting):
+    kinds = pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION
+    begin = resting.run(2, *((number / 200, SimpleNamespace(type=kinds[number % 2], value=(900, 0.03)[number % 2])) for number in range(400)))
+    assert 28 < resting.rate(begin, begin + 2) < 32
+
+
+STICK = SimpleNamespace(get_axis=lambda axis: 32767 if axis == pygame.CONTROLLER_AXIS_LEFTX else 0, name="Xbox Wireless Controller", quit=lambda: None)
+
+
+@pytest.mark.parametrize("what", ["key", "button", "stick", "finger"])
+@pytest.mark.parametrize("after", [0.001, 0.009, 0.017, 0.026])
+def test_whoever_does_something_is_not_made_to_wait(resting, what, after):
+    event = {"key": SimpleNamespace(type=pygame.KEYDOWN, key=pygame.K_RIGHT), "button": SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT),
+             "stick": SimpleNamespace(type=pygame.CONTROLLERAXISMOTION, value=32767), "finger": SimpleNamespace(type=pygame.FINGERDOWN, x=0.5, y=0.99)}[what]
+    if what == "stick":
+        real = resting.get
+        pygame.event.get = lambda: [resting.screen.pads.pads.update({1: STICK}) or event for event in real()]      # taken back with the fixture
+    begin = resting.run(1, (after, event))
+    assert 28 <= resting.rate(begin - 0.5, begin) <= 32, "it was at rest"
+    first = next(when for when in resting.drawn if when >= begin + after)
+    assert first - begin - after <= 1 / 60 + module.NAP + 1e-6, "not longer than with 60 pictures a second"
+    assert 57 < resting.rate(first, first + 0.9)
+    assert what == "finger" or resting.screen.at > 0
+
+
+def test_what_a_phone_starts_is_not_made_to_wait(resting):
+    screen, asked = resting.screen, []
+    begin = resting.run(0.5, act=lambda: asked.append(resting.now) or screen.start(screen.apps[2]))
+    assert resting.rate(begin - 0.5, begin) < 32
+    assert next(when for when in resting.drawn if when >= asked[0]) - asked[0] < 0.005, "the very next picture"
+    assert 57 < resting.rate(asked[0], asked[0] + 0.4)
+
+
+@pytest.mark.parametrize("what", ["news", "bar", "row", "saver"])
+def test_all_that_moves_has_all_pictures(resting, what):
+    screen, real = resting.screen, resting.screen._draw_hints
+
+    def act():
+        if what == "news":
+            screen.news = ["Something is new", 0.3, ""]     # it fades
+        elif what == "bar":
+            screen._draw_hints = lambda look: real(look) or screen.pen.rect(100 + 20 * np.sin(screen.time), 700, 50, 4, (255, 255, 255))
+        elif what == "row":
+            screen.at = 5
+        else:
+            screen.settings.change(saver=1)
+            screen.pads.idle = 60.0
+
+    begin = resting.run(1, act=act)
+    assert resting.rate(begin - 0.5, begin) < 32 and 56 < resting.rate(begin + 0.05, begin + 0.55)
+
+
+def test_the_screen_saver_has_the_pictures_it_had(resting):
+    begin = resting.run(2, act=lambda: resting.screen.settings.change(saver=1) or setattr(resting.screen.pads, "idle", 63.0))
+    assert 28 < resting.rate(begin + 0.1, begin + 1.9) < 32

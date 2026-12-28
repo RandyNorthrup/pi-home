@@ -1,19 +1,30 @@
 """Where the sound comes out, and how loud it is.
 
 PipeWire mixes the sound of all programs and gives it to one of the outputs: the audio
-jack, a TV at HDMI, or something at USB. An app only plays to "default" and does not have
+jack, a TV at HDMI, something at USB, or headphones with Bluetooth. An app only plays to "default" and does not have
 to know about any of this. ``pw-dump`` tells what there is, and tells again when something
 changes. It costs nothing in between.
 
-Until somebody chooses an output, this program does. It changes with what is plugged in:
-speakers at USB come first, because somebody has just put them there. Then a display that
-has speakers, and then the jack.
+Until somebody chooses an output, the sound is at the TV, whatever else is plugged in. Only
+if no display takes any sound, it is at the jack, and people are told so.
+
+What somebody has chosen stays, for good. While it is not there, the TV fills in, and as soon
+as it is there again, the sound goes back to it.
+
+Headphones and speakers with Bluetooth go before all of that, also before what somebody
+has chosen: whoever switches them on wants to hear something there. When they go off, the
+sound is where it was before. It stays there while somebody chooses another output, until
+they are switched on again.
 """
 
 from dataclasses import dataclass, replace
+import functools
 import json
 import logging
+import math
+import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -32,9 +43,15 @@ ORDER = "hdmi", "jack", "both", "usb", "bluetooth", "board"
 STEP = 5                # percent for each press
 RETRY = 3.0             # seconds until PipeWire is looked for again
 LOOK = 5.0              # seconds between two looks at the display
+SURE = 0.5              # seconds after a change until PipeWire is asked where the sound is
 TRUST = 1.0             # seconds in which a level counts that has been asked for but not confirmed
-RATE = 48_000
-RAW = "--rate", str(RATE), "--channels", "2", "--format", "s16", "--raw"
+GENTLE = 40             # percent for headphones that have never been here. They are close to an ear
+FIRST = 3.0             # seconds in which they may not be louder. They tell their own level a moment after they have come
+MANY = 20               # so many headphones are remembered
+RATE, HALF = 48_000, 24_000     # the second one is enough for the test sound, and takes half the time to make
+NEAR = re.compile(r"bluez_output\.((?:[0-9A-F]{2}_){5}[0-9A-F]{2})", re.IGNORECASE)
+ALONE = {**os.environ, "DISABLE_RTKIT": "1"}         # or else each short program asks a service whether it may be more important than others, and has to wait for the answer before it can end. If that never comes, nothing happens for 8 seconds
+RAW = "--channels", "2", "--format", "s16", "--raw"
 
 
 @dataclass(frozen=True)
@@ -129,16 +146,9 @@ def _together(both, found):
 
 
 def best(outputs, speakers):
-    """The one that somebody most likely wants to hear, or None. ``speakers``: whether the display has any."""
-    def rank(output):
-        if output.kind == "both":
-            return 5
-        if output.kind == "hdmi":
-            return 1 if speakers else 4
-        if output.kind == "jack":
-            return 2
-        return 3 if output.records else 0       # a recorder or a webcam is there for something else
-    return min(outputs, key=rank, default=None)
+    """Where the sound is until somebody chooses, or None. ``speakers``: whether the display has any."""
+    order = "bluetooth", *(("hdmi",) if speakers else ()), "jack", "board", "usb", "hdmi", "both"
+    return min(outputs, key=lambda output: (order.index(output.kind), output.records), default=None)       # a recorder or a webcam is there for something else
 
 
 def chime():
@@ -149,17 +159,56 @@ def chime():
     return (np.stack([tone(0, 523.25), tone(0.6, 783.99)], 1) * 11_000).astype("<i2").tobytes()
 
 
+def sample():
+    """Something to judge headphones or speakers by, as raw sound: a tone at the left, one at the right, one on both sides, and then some music.
+
+    It begins with a little silence, because headphones with Bluetooth need a moment until they play.
+    """
+    sound = np.zeros((2, int(HALF * 9.6)), np.float32)
+
+    @functools.cache
+    def note(pitch, fades, length):
+        t = np.arange(int(HALF * length), dtype=np.float32) / HALF
+        wave = np.sin(2 * math.pi * pitch * t)
+        wave += 0.35 * np.sin(4 * math.pi * pitch * t)
+        return wave * np.minimum(t * 200, 1) * np.minimum((length - t) * 50, 1) * np.exp(-fades * t)
+
+    def play(start, pitch, loud=1.0, side=0.5, fades=5.0, length=1.4):
+        wave, begin = note(pitch, fades, length), int(HALF * start)
+        for ear, share in enumerate((math.cos(side * math.pi / 2), math.sin(side * math.pi / 2) if side else 0.0)):
+            if share > 0.001:
+                sound[ear, begin:begin + len(wave)] += loud * share * wave
+
+    play(0.4, 523.25, side=0.0)
+    play(1.4, 523.25, side=1.0)
+    play(2.4, 783.99)
+    for bar, (bass, *chord) in enumerate(((130.81, 261.63, 329.63, 392.0), (98.0, 246.94, 293.66, 392.0), (110.0, 261.63, 329.63, 440.0), (87.31, 261.63, 349.23, 440.0))):
+        start = 3.6 + bar * 1.2
+        play(start, bass, 0.8, fades=2.0)
+        for number in range(8):     # up and down again, from the left to the right
+            step = (0, 1, 2, 3, 2, 1, 2, 3)[number]
+            play(start + number * 0.15, 2 * (chord[step] if step < 3 else 2 * chord[0]), 0.35, 0.15 + 0.7 * number / 7, 6.0, 0.8)
+    for pitch in 65.41, 261.63, 329.63, 392.0:
+        play(8.4, pitch, 0.45, fades=3.0, length=1.2)
+    return (sound * (11_000 / float(np.abs(sound).max()))).astype("<i2").T.tobytes()
+
+
 class Sound(threading.Thread):
     """``now`` says how things are. What people ask for is done by a second thread, so nobody has to wait."""
 
     def __init__(self, settings, speakers=presence.speakers):
         super().__init__(daemon=True, name="sound")
         self.settings, self.now, self.note = settings, Now(), ""        # note: what a button has done, for the display
-        self._speakers, self._heard = speakers, speakers()
+        self.news, self._told = None, ""        # news: a new ``line`` that the display has not shown yet
+        self._speakers, self._heard, self._deaf = speakers, speakers(), 0       # heard: what the display says about its speakers. deaf: how often in a row it has not said that it has any
         self._things, self._jobs, self._over, self._listener = {}, queue.SimpleQueue(), threading.Event(), None
         self._aim = None        # (node, level, muted, since when) that has been asked for
         self._asked = 0.0       # when PipeWire was last told which output to use
+        self._check, self._lock = math.inf, threading.Lock()    # when to ask that, and only one thread at a time changes what is known
+        self._near, self._guests = (), []       # the outputs with Bluetooth, and those of them that the sound goes to, the last one first
+        self._new = {}          # {output with Bluetooth that has never been here: until when it may not be loud}
         self._worker = threading.Thread(target=self._work, daemon=True, name="sound work")
+        self._test = None       # the thread that plays the test sound
 
     @property
     def there(self):
@@ -193,6 +242,10 @@ class Sound(threading.Thread):
                 parts = []
 
     def _take(self, changes):
+        with self._lock:
+            self._understand(changes)
+
+    def _understand(self, changes):
         for thing in changes:
             if thing.get("info", True) is None:     # it is gone
                 self._things.pop(thing["id"], None)
@@ -204,25 +257,102 @@ class Sound(threading.Thread):
         if [output.node for output in before.outputs] != [output.node for output in self.now.outputs]:
             log.info("sound can come out of: %s", ", ".join(output.name for output in self.now.outputs) or "nothing")
             self._asked = 0.0
+            self._check = time.monotonic() + SURE
+        self._greet()
         self._settle()
+
+    def _ask(self):
+        """Where the sound comes out, right now.
+
+        While any program connects to PipeWire's settings, PipeWire tells their changes to that one alone, and pw-dump
+        never hears of them (seen with 1.4.2). When headphones go off, all of that happens at once.
+        """
+        try:
+            told = subprocess.run(["pw-metadata", "-n", "default", "0", "default.audio.sink"], env=ALONE, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=8, check=False).stdout  # noqa: S607
+            return json.loads(re.search(r"key:'default\.audio\.sink' value:'(\{.*?\})'", told)[1])["name"]
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
+            log.debug("PipeWire does not tell where the sound is: %r", error)
+            return ""
+
+    def _make_sure(self):
+        node = self._ask()
+        with self._lock:
+            place = next((thing for thing in self._things.values() if (thing.get("props") or {}).get("metadata.name") == "default"), None)
+            if node and node != self.now.on and place is not None:
+                log.info("nobody has told that the sound is somewhere else")
+                old = next((entry for entry in place.get("metadata", ()) if entry.get("key") == "default.audio.sink"), {"subject": 0, "key": "default.audio.sink"})
+                self._understand([{**place, "metadata": [{**old, "value": {"name": node}}]}])
+
+    def _greet(self):
+        """Headphones come and go."""
+        there, now = {output.node: output for output in self.now.outputs if output.kind == "bluetooth"}, time.monotonic()
+        came, self._near = [node for node in there if node not in self._near], tuple(there)
+        self._guests = came + [node for node in self._guests if node in there]
+        for node in came:
+            if node not in self.settings.met:
+                self.settings.change(met=[*self.settings.met, node][-MANY:])
+                self._new[node] = now + FIRST
+                self._soften(there[node])
+                self._jobs.put(lambda node=node: self._play(chime, node))       # so that people hear that it has worked
+        for node, until in list(self._new.items()):
+            if now > until or node not in there or self._aim is not None and self._aim[0] == node:      # or somebody has changed it
+                del self._new[node]
+            elif there[node].level > GENTLE and node not in came:
+                self._soften(there[node])
+
+    def _soften(self, output):
+        self._jobs.put(("wpctl", "set-volume", str(output.number), f"{GENTLE / 100:.2f}"))
 
     # -- which output -------------------------------------------------------------------------
     @property
+    def chosen(self):
+        """The one that somebody has chosen, as long as it is there. Headphones are chosen by switching them on. None: this program chooses."""
+        there = {output.node: output for output in self.now.outputs}
+        return next((there[node] for node in (*self._guests, self.settings.sound) if node in there), None)
+
+    @property
     def wanted(self):
-        """The one that somebody has chosen, as long as it is there."""
-        now = self.now
-        return next((output for output in now.outputs if output.node == self.settings.sound), None) or best(now.outputs, self._heard)
+        return self.chosen or best(self.now.outputs, self._heard)
+
+    @property
+    def line(self):
+        """What people have to know if the display takes no sound, or nothing."""
+        wanted = self.wanted
+        if self._heard or wanted is None or wanted.kind == "bluetooth" or wanted.kind != "hdmi" and self.chosen is not None:
+            return ""
+        why = "This display takes no sound." if self._heard is False else "The display does not say that it takes sound."
+        return f"{why} {'Choose another output' if wanted.kind == 'hdmi' else f'It comes out of: {wanted.name}'}"
+
+    def _look(self):
+        """A display may have come or gone. While it changes its picture, it says nothing for a moment. So that only counts the second time."""
+        heard = self._speakers()
+        self._deaf = 0 if heard else self._deaf + 1
+        if heard != self._heard and (heard or self._deaf > 1):
+            self._heard, self._asked = heard, 0.0
+        self._settle()
 
     def _settle(self):
-        wanted, now = self.wanted, time.monotonic()
+        wanted, now, line = self.wanted, time.monotonic(), self.line
+        if line != self._told:
+            self.news = self._told = line
         if wanted is not None and wanted.node != self.now.on and now - self._asked > RETRY:
-            self._asked = now
+            self._asked, self._check = now, now + SURE
             log.info("the sound comes out of: %s", wanted.name)
-            self._jobs.put(("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node})))
+            self._jobs.put(self._point)
+
+    def _point(self):
+        """Tell PipeWire which output it is. Somebody may have chosen another one while other things were done, so only the newest counts."""
+        wanted = self.wanted
+        if wanted is not None:
+            self._tell("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node}))
 
     def use(self, node):
-        """``node`` is the name of an output, or empty: then this program chooses."""
-        self.settings.change(sound=node)
+        """``node`` is the name of an output, or empty: then this program chooses. With headphones, what was chosen before comes back when they go off."""
+        if node in self._near:
+            self._guests = [node, *(other for other in self._guests if other != node)]
+        else:
+            self._guests = []
+            self.settings.change(sound=node)
         self._asked = 0.0
         self._settle()
 
@@ -266,19 +396,51 @@ class Sound(threading.Thread):
         level, muted = self.state
         self.note = "Sound is off" if muted else f"Volume {level}%"
 
-    def test(self):
-        """It takes a moment, and meanwhile somebody may change the volume."""
-        threading.Thread(target=lambda: self._tell("pw-cat", "--playback", *RAW, "-", data=chime()), daemon=True, name="chime").start()
+    @property
+    def testing(self):
+        return self._test is not None and self._test.is_alive()
+
+    def test(self, node=""):
+        """The test sound, once at a time."""
+        if not self.testing:
+            self._test = self._play(sample, node, HALF)
+
+    def _play(self, what, node, rate=RATE):
+        """It takes a moment, and meanwhile somebody may change the volume. ``node``: at this output, and not where all sound is."""
+        there = ("--target", node) if node else ()
+        thread = threading.Thread(target=lambda: self._tell("pw-cat", "--playback", *there, "--rate", str(rate), *RAW, "-", data=what()), daemon=True, name="test sound")
+        thread.start()
+        return thread
+
+    def page(self, words):
+        """For the pages: how things are, after a change if somebody wants one."""
+        node, level = words.get("output"), words.get("level")
+        if node == "" or node in [output.node for output in self.now.outputs]:
+            self.use(node)
+        if type(level) is int and 0 <= level <= 100:
+            self.put(level)
+        if words.get("test") is True:
+            self.test()
+        (level, muted), chosen, on = self.state, self.chosen, self.now.current
+        return {"there": self.there, "level": 0 if muted else level, "line": self.line, "on": on.name if on else "", "chosen": chosen.node if chosen else "",
+                "outputs": [{"node": output.node, "name": output.name} for output in self.now.outputs]}
+
+    def near(self):
+        """{address: output} of the headphones and speakers with Bluetooth that are here."""
+        return {found[1].replace("_", ":").upper(): output.node for output in self.now.outputs if (found := NEAR.match(output.node))}
 
     # -- the second thread ------------------------------------------------------------------------
     def _work(self):
         done = None
         while not self._over.is_set():
             try:
-                job = self._jobs.get(timeout=LOOK)
+                job = self._jobs.get(timeout=max(0.0, min(LOOK, self._check - time.monotonic())))
             except queue.Empty:
-                self._heard = self._speakers()      # a display may have come or gone
-                self._settle()
+                if time.monotonic() >= self._check:
+                    self._check = math.inf
+                    self._make_sure()
+                    continue
+                self._look()
                 continue
             if job is None:     # only the newest level counts
                 aim, output = self._aim, self.now.current
@@ -288,13 +450,16 @@ class Sound(threading.Thread):
                         self._tell("wpctl", "set-volume", str(number), f"{aim[1] / 100:.2f}")
                         if aim[2] != output.muted:
                             self._tell("wpctl", "set-mute", str(number), str(int(aim[2])))
+            elif callable(job):
+                job()
             else:
                 self._tell(*job)
 
     @staticmethod
     def _tell(*command, data=None):
+        lasts = len(data) / HALF / 4 if data else 0
         try:
-            subprocess.run(command, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=True)
+            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=True)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("the sound does not obey: %s", error)
 
@@ -311,7 +476,7 @@ class Copy:
         self._line, theirs = socket.socketpair()
         with theirs:
             try:
-                self._recorder = subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", *RAW, "-"], stdout=theirs, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
+                self._recorder = subprocess.Popen(["pw-cat", "--record", "-P", "{ stream.capture.sink = true }", "--latency", "20ms", "--rate", str(RATE), *RAW, "-"], stdout=theirs, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)  # noqa: S607
             except OSError:
                 self._line.close()
                 raise

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import functools
 import logging
 import math
+import time
 import zlib
 
 import numpy as np
@@ -19,7 +20,7 @@ from .devices import Devices
 from .draw import ASSETS, H, W, Pen, far, rounded
 from .hearing import Hearing
 from .looking import ROW as LOOKING, Looking
-from .pads import Pads
+from .pads import FULL, Pads
 from .saver import Saver
 from .settings import OPTIONS
 from .shop import ORANGE, WHITE, Care, Shop
@@ -34,6 +35,8 @@ ROUND, ROUND_Y, APART = 80, 548, 124        # the round buttons
 COVER = 384                                 # pixels of a cover
 GROW, FADE = 0.5, 0.25                      # seconds until an app has the whole display, and until the home screen is there
 REST = 1800                                 # seconds of the screen saver until the display stays black
+RESTING, SETTLED = 30, 1.0                  # pictures a second when nothing moves, and for how many seconds that has to be so
+NAP = 0.004                                 # seconds between two looks at the controllers meanwhile
 NEWS = 15.0                                 # seconds that a line about the network or the store stays
 ICONS = ("phone", "gear", "power", "pad", "bag", "back", "dot", "arc1", "arc2", "arc3", "cut", "slash", "bluetooth", "link", "cable",
          "keyboard", "mouse", "sound", "computer", "eye", "speaker", "wave1", "wave2", "card", "check", "folder", "up", "down", "bolt")
@@ -735,6 +738,11 @@ class Screen:
         """A phone may have changed the network, and perhaps lost its page through that. So the display tells how it went. The store has news as well."""
         now, note = self.net.now, self.store.now.note if self.store is not None else ""
         text, loud = now.busy or now.note, self.sound.note if self.sound is not None else ""
+        news = self.sound.news if self.sound is not None else None
+        if news is not None:
+            self.sound.news = None
+            if news or self.news[2] == "display":
+                self._tell(news, "display")
         if loud:
             self.sound.note = ""
             if self.panel is None or self.panel.title != "Sound":      # it shows that itself
@@ -781,13 +789,37 @@ class Screen:
         self.pen.close()
 
 
+def wakes(event):
+    """Whether somebody does something. A stick that nobody touches trembles."""
+    if event.type == pygame.CONTROLLERAXISMOTION:
+        return abs(event.value) > 0.3 * FULL
+    return event.type != pygame.JOYAXISMOTION or abs(event.value) > 0.3
+
+
+def rest(seconds):
+    """Wait, but not any longer than until somebody does something. Returns what has happened meanwhile."""
+    until, events = time.monotonic() + seconds, pygame.event.get()
+    while not any(map(wakes, events)) and (left := until - time.monotonic()) > 0:
+        time.sleep(min(left, NAP))
+        events += pygame.event.get()
+    return events
+
+
 def run(screen, ask=lambda: None, limit=90):
-    """Show it until somebody has chosen something. ``ask`` is called for each frame and may choose as well."""
-    clock = pygame.time.Clock()
+    """Show it until somebody has chosen something. ``ask`` is called for each frame and may choose as well.
+
+    When nobody does anything and nothing moves, only the colors around what is chosen still wander. Half as many
+    pictures are enough for that, and leave the Raspberry Pi cooler for the next app.
+    """
+    clock, began, calm = pygame.time.Clock(), time.monotonic(), 0.0
     while screen.result is None:
-        saving = screen.saving
+        saving, events = screen.saving, []
+        if saving < 2 and calm > SETTLED and screen.pads.idle > SETTLED:
+            events = rest(began + 1 / RESTING - time.monotonic())
         dt = min(0.2, clock.tick(limit if saving < 2 else 30 if saving < REST + 5 else 8) / 1000)
-        screen.frame(dt, pygame.event.get())
+        began = time.monotonic()
+        screen.frame(dt, events + pygame.event.get())
         screen.pen.finish()
+        calm = calm + dt if screen.pen.same else 0.0
         ask()
     return screen.result

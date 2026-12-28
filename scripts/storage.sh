@@ -31,7 +31,7 @@ JOURNAL=/etc/systemd/journald.conf.d/60-pi-home.conf
 STAYS=20M               # of the journal. clean.py has the same number
 DAYS=14                 # after which a log that has been put aside goes. clean.py has the same number
 OWN="git ca-certificates python3-numpy python3-pil python3-pygame python3-qrcode python3-nacl iw nftables dnsmasq-base polkitd wireless-regdb
-pipewire pipewire-bin pipewire-alsa wireplumber rtkit samba wsdd2"      # those of Pi Home itself. packages.py has the same ones
+pipewire pipewire-bin pipewire-alsa wireplumber rtkit libspa-0.2-bluetooth samba wsdd2"      # those of Pi Home itself. packages.py has the same ones
 BROKEN=3 MORE=4
 
 # One name in each line, and nothing that is no name.

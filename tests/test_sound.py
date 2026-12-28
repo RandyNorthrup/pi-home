@@ -2,6 +2,9 @@
 
 import io
 import json
+import math
+import subprocess
+import threading
 import time
 
 import numpy as np
@@ -12,6 +15,7 @@ from pi_home.settings import Settings
 from pi_home.sound import Now, Output, Sound, best, read
 
 JACK, HDMI, RECORDER = "alsa_output.platform-3f00b840.mailbox.stereo-fallback", "alsa_output.platform-3f902000.hdmi.hdmi-stereo", "alsa_output.usb-TEAC_Corporation_TASCAM_DR_Series-00.analog-stereo"
+USB = "alsa_output.usb-Some_Speakers-00.analog-stereo"
 
 
 def device(number, bus):
@@ -38,7 +42,8 @@ def ear(monkeypatch):
     def ear(changes=ALL, speakers=True):
         one = Sound(Settings(), speakers=lambda: one.tv if made else speakers)
         made.append(one)
-        one.tv, one.told = speakers, []
+        one.tv, one.told, one.really = speakers, [], ""
+        monkeypatch.setattr(one, "_ask", lambda: one.really)
         monkeypatch.setattr(one, "_tell", lambda *command, data=None: one.told.append(command if data is None else (command[0], len(data))))
         one._worker.start()
         one._listen(io.StringIO("".join(json.dumps(part, indent=2) + "\n" for part in (changes[:3], changes[3:]))))
@@ -47,6 +52,9 @@ def ear(monkeypatch):
     yield ear
     for one in made:
         one.close()
+        one._jobs.put(lambda: None)     # wakes its thread, which would otherwise ask on into the next tests
+        one._worker.join(5)
+        assert not one._worker.is_alive()
 
 
 def chooses(node):
@@ -103,12 +111,91 @@ def test_only_what_changes_is_told(ear):
     assert one.now.current is None, "taken back"
 
 
-def test_which_one_somebody_wants_to_hear():
-    jack, hdmi, recorder, speakers = (Output(kind, 1, kind, kind, records=records) for kind, records in (("jack", False), ("hdmi", False), ("usb", True), ("usb", False)))
-    assert best((jack, hdmi, recorder), True) == hdmi, "a TV"
-    assert best((jack, hdmi, recorder), False) == jack, "a monitor without speakers, or no display at all"
-    assert best((jack, hdmi, recorder, speakers), True) == speakers, "somebody has just plugged them in"
-    assert best((hdmi, recorder), False) == recorder and best((), True) is None
+def test_until_somebody_chooses_it_is_the_tv():
+    jack, hdmi, recorder, speakers, card, both = (Output(f"{kind}{records}", 1, kind, kind, records=records) for kind, records in (("jack", False), ("hdmi", False), ("usb", True), ("usb", False), ("board", False), ("both", False)))
+    everything = recorder, both, card, speakers, jack, hdmi
+    assert best(everything, True) == hdmi, "whatever else is plugged in"
+    for heard in False, None:
+        assert best(everything, heard) == jack, "a monitor without speakers, or no display at all"
+        assert best((recorder, both, hdmi, speakers), heard) == speakers and best((both, hdmi, recorder), heard) == recorder and best((both, hdmi), heard) == hdmi
+    assert best((), True) is None
+
+
+def test_speakers_at_usb_do_not_take_the_sound_from_the_tv(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    one._take([device(95, "usb"), output(96, 95, USB, "Speakers")])
+    assert one.wanted.node == HDMI and not one.told and not one.line
+
+
+@pytest.mark.parametrize("chosen", [JACK, USB, sound.BOTH])
+def test_what_somebody_has_chosen_stays(ear, chosen):
+    """HDMI is the default unless another output has already been chosen."""
+    Settings().change(sound=chosen)     # by any version of Pi Home before this one
+    everything = [*ALL[:-1], device(95, "usb"), output(96, 95, USB, "Speakers"), {**output(37, None, sound.BOTH, None, 1.0), "id": 37}]
+    one = ear([*everything, uses(HDMI)])
+    assert soon(lambda: one.told) == [chooses(chosen)], "after a restart"
+    one._take([uses(chosen)])
+    for tv in None, True, False, True:      # it is switched off and on, or another one is plugged in
+        one.tv = tv
+        for _ in range(3):
+            one._look()
+        assert one.wanted.node == chosen and len(one.told) == 1 and not one.line
+    assert Settings().sound == chosen
+
+
+def test_while_the_chosen_one_is_missing_the_tv_fills_in(ear):
+    Settings().change(sound=USB)
+    one = ear([*ALL[:-1], uses(HDMI)])
+    assert one.wanted.node == HDMI and not one.told and Settings().sound == USB, "it is not plugged in yet"
+    for number in 96, 97:       # each time that it comes
+        one._take([device(95, "usb"), output(number, 95, USB, "Speakers")])
+        assert soon(lambda: one.told[-1:] == [chooses(USB)])
+        one._take([uses(USB)])
+        one._take([{"id": number, "info": None}])
+        assert soon(lambda: one.told[-1] == chooses(HDMI)) and Settings().sound == USB
+        one._take([uses(HDMI)])
+
+
+def test_a_display_that_takes_no_sound(ear):
+    """Then nobody has to guess why it is quiet."""
+    one = ear([*ALL[:-1], uses(JACK)], speakers=False)
+    assert one.wanted.node == JACK and one.news == one.line == "This display takes no sound. It comes out of: Audio jack"
+    one.news = None
+    one.use(HDMI)
+    assert one.news == "This display takes no sound. Choose another output"
+    one.use(JACK)
+    assert one.line == one.news == "", "somebody knows what they want"
+    one.use("")
+    one.tv = None
+    one._look()
+    one._look()
+    assert one.line == "The display does not say that it takes sound. It comes out of: Audio jack"
+    one.tv = True
+    one._look()
+    assert one.wanted.node == HDMI and one.line == one.news == ""
+
+
+def test_a_display_that_changes_its_picture_says_nothing_for_a_moment(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    for tv, node in (None, HDMI), (True, HDMI), (None, HDMI), (None, JACK), (True, HDMI):
+        one.tv = tv
+        one._look()
+        assert one.wanted.node == node
+
+
+def test_what_the_pages_show_and_change(ear):
+    one = ear([*ALL[:-1], uses(HDMI)])
+    assert one.page({}) == {"there": True, "level": 50, "line": "", "on": "TV or monitor (HDMI)", "chosen": "", "outputs": [
+        {"node": HDMI, "name": "TV or monitor (HDMI)"}, {"node": JACK, "name": "Audio jack"}, {"node": RECORDER, "name": "TASCAM DR Series"}]}
+    assert one.page({"output": JACK})["chosen"] == JACK == Settings().sound and soon(lambda: one.told) == [chooses(JACK)]
+    for nonsense in {"output": "alsa_output.other"}, {"output": 5}, {"output": None}, {"output": ["a"]}, {"level": 900}, {"level": True}, {"test": "yes"}:
+        assert one.page(nonsense)["chosen"] == JACK and one.state == (50, False) and not one.testing
+    assert one.page({"output": ""})["chosen"] == "" == Settings().sound
+    assert one.page({"level": 30})["level"] == 30
+    one._aim = None
+    one._take([output(65, 43, HDMI, "MAI PCM i2s-hifi-0", 0.125, True)])
+    assert one.page({"test": True})["level"] == 0, "nobody hears anything of it"
+    assert soon(lambda: ("pw-cat", len(sound.sample())) in one.told)
 
 
 def test_it_chooses_by_itself_and_somebody_else_may_do_that(ear):
@@ -129,12 +216,127 @@ def test_it_chooses_by_itself_and_somebody_else_may_do_that(ear):
     assert soon(lambda: len(one.told) == 5) and one.told[4] == chooses(HDMI)
 
 
+HEADPHONES, BOX = "bluez_output.AA_00_00_00_00_11.1", "bluez_output.AA_00_00_00_00_12.1"
+
+
+def with_bluetooth(number, node, name, loud=0.512):
+    return {**output(number, 90, node, name, loud), "id": number}
+
+
+@pytest.mark.parametrize("before", ["", JACK, sound.BOTH])
+def test_headphones_take_over_and_what_was_chosen_comes_back(ear, before):
+    """Whether somebody has chosen something else, both the TV and the jack, or nothing at all."""
+    one = ear([*ALL, {**output(37, None, sound.BOTH, None, 1.0), "id": 37}])
+    one.use(before)
+    usual = chooses(before or HDMI)
+    assert soon(lambda: one.told[-1:] == [usual])
+    one.settings.change(met=[HEADPHONES])
+    one._take([uses(before or HDMI)])
+    for number in 90, 91:       # each time they are switched on
+        one._take([with_bluetooth(number, HEADPHONES, "My Headphones")])
+        assert soon(lambda: one.told[-1] == chooses(HEADPHONES)) and one.chosen.node == HEADPHONES
+        one._take([uses(HEADPHONES)])
+        one._take([{"id": number, "info": None}])
+        assert soon(lambda: one.told[-1] == usual) and one.settings.sound == before and (one.chosen.node if one.chosen else "") == before
+        one._take([uses(before or HDMI)])
+    assert not [words for words in one.told if words[0] in ("wpctl", "pw-cat")], "they have been here before, so their level is theirs and nothing chimes"
+
+
+def test_somebody_may_choose_another_output_while_headphones_are_on(ear):
+    one = ear()
+    one.settings.change(met=[HEADPHONES, BOX], sound=JACK)
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones"), uses(JACK)])
+    assert soon(lambda: one.told[-1:] == [chooses(HEADPHONES)])
+    one._take([uses(HEADPHONES)])
+    one.use(HDMI)
+    assert soon(lambda: one.told[-1] == chooses(HDMI)) and one.chosen.node == HDMI
+    one._take([uses(HDMI)])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.3)])
+    assert one.wanted.node == HDMI, "somebody turns them up, which does not bring the sound back"
+    one.use(HEADPHONES)
+    assert soon(lambda: one.told[-1] == chooses(HEADPHONES)) and one.settings.sound == HDMI, "and what comes back afterwards stays the same"
+    one._take([with_bluetooth(92, BOX, "Box"), uses(HEADPHONES)])
+    assert one.wanted.node == BOX, "whoever came last"
+    one._take([{"id": 92, "info": None}])
+    assert one.wanted.node == HEADPHONES
+    one.use("")
+    assert one.chosen is None and one.wanted.node == HEADPHONES, "this program chooses them as well"
+
+
+def test_a_change_that_pipewire_has_told_to_somebody_else(ear, monkeypatch):
+    """Or else the home screen shows the headphones that are off, and does nothing when they come back."""
+    monkeypatch.setattr(sound, "SURE", 0.05)
+    one = ear()
+    one.settings.change(met=[HEADPHONES])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones"), uses(HEADPHONES)])
+    one.really = HDMI
+    one._take([{"id": 90, "info": None}])
+    assert soon(lambda: one.now.on == HDMI) and one.now.current.name == "TV or monitor (HDMI)" and one._check == math.inf, "asked once, and then no more"
+    one._take([with_bluetooth(91, HEADPHONES, "My Headphones")])
+    assert soon(lambda: one.told[-1] == chooses(HEADPHONES))
+    one.really = HEADPHONES
+    assert soon(lambda: one.now.on == HEADPHONES)
+
+
+@pytest.mark.parametrize(("says", "node"), [
+    ("Found \"default\" metadata 45\nupdate: id:0 key:'default.audio.sink' value:'{\"name\":\"bluez_output.AA.1\"}' type:'Spa:String:JSON'\n", "bluez_output.AA.1"),
+    ("", ""), ("update: id:0 key:'default.audio.sink' value:'{x}' type:'Spa'\n", ""), (None, ""),
+])
+def test_asking_where_the_sound_is(monkeypatch, says, node):
+    def run(*_, **__):
+        if says is None:
+            raise FileNotFoundError("pw-metadata")
+        return subprocess.CompletedProcess((), 0, says)
+
+    monkeypatch.setattr(sound.subprocess, "run", run)
+    assert Sound(Settings(), speakers=lambda: True)._ask() == node
+
+
+def test_only_the_newest_choice_is_told(ear):
+    """Things can take long on a busy Raspberry Pi. Whoever has switched on headphones meanwhile does not want to hear the choice from before."""
+    one, wait = ear([*ALL[:-1], uses(HDMI)]), threading.Event()
+    one._jobs.put(wait.wait)
+    one.use(JACK)
+    one.use(RECORDER)
+    wait.set()
+    assert soon(lambda: chooses(RECORDER) in one.told) and chooses(JACK) not in one.told
+
+
+def test_no_short_program_waits_for_another_service(monkeypatch):
+    """Seen in the lab: each of them asked for a higher priority, got no answer, and was only over when the time was up."""
+    seen = []
+    monkeypatch.setattr(sound.subprocess, "run", lambda command, *, env, **_: seen.append((command[0], env["DISABLE_RTKIT"], "PATH" in env)) or subprocess.CompletedProcess((), 0, ""))
+    one = Sound(Settings(), speakers=lambda: True)
+    one._ask()
+    one._tell("wpctl", "set-volume", "1", "0.40")
+    assert seen == [("pw-metadata", "1", True), ("wpctl", "1", True)]
+
+
+def test_new_headphones_are_not_loud(ear):
+    """They are close to an ear, and tell their own level a moment after they have come."""
+    one = ear([*ALL[:-1], uses(HDMI)])
+    softer = "wpctl", "set-volume", "90", "0.40"
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 1.0)])
+    assert soon(lambda: ("pw-cat", len(sound.chime())) in one.told)
+    assert [words for words in one.told if words[0] != "pw-cat"][-2:] == [softer, chooses(HEADPHONES)], "first softer, and then the sound goes there"
+    one._take([uses(HEADPHONES)])
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.8)])
+    assert soon(lambda: one.told[-1] == softer), "what they say themselves"
+    count = len(one.told)
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.064)])
+    one.press(5)
+    assert soon(lambda: len(one.told) == count + 1) and one.told[-1] == ("wpctl", "set-volume", "90", "0.45")
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones", 0.8)])
+    time.sleep(0.05)
+    assert len(one.told) == count + 1 and Settings().met == [HEADPHONES], "whoever wants it louder gets that"
+
+
 def test_a_display_comes_and_goes(ear, monkeypatch):
     monkeypatch.setattr(sound, "LOOK", 0.05)
     one = ear(speakers=False)
     assert soon(lambda: one.told) == [chooses(JACK)]
     one._take([uses(JACK)])
-    one.tv, one._asked = True, 0.0
+    one.tv = True
     assert soon(lambda: len(one.told) == 2) and one.told[1] == chooses(HDMI)
 
 
@@ -157,7 +359,7 @@ def test_how_loud(ear):
         one.step(by)
         assert one.state[0] == then
     one.test()
-    assert soon(lambda: ("pw-cat", len(sound.chime())) in one.told)
+    assert soon(lambda: ("pw-cat", len(sound.sample())) in one.told)
 
 
 def test_the_tv_and_the_jack_together(ear):
@@ -184,11 +386,50 @@ def test_the_test_sound_is_left_and_then_right():
     assert abs(left[0]).max() > 5000 and not left[1].any() and abs(right[1]).max() > 5000 and abs(right[0]).max() < 1000
 
 
+def test_the_sound_to_judge_headphones_by():
+    parts = np.frombuffer(sound.sample(), "<i2").reshape(-1, 2) / 32768
+
+    def loud(start, end):
+        return [round(float(np.sqrt((parts[int(start * sound.HALF):int(end * sound.HALF), ear] ** 2).mean())), 3) for ear in (0, 1)]
+
+    assert len(parts) == 9.6 * sound.HALF and loud(0, 0.4) == [0, 0], "headphones need a moment"
+    assert loud(0.4, 1.3) == [loud(1.4, 2.3)[1], 0] and loud(0.4, 1.3)[0] > 0.05 and loud(1.4, 2.3)[0] < 0.001, "at the left, and then as loud at the right"
+    both, music = loud(2.4, 3.5), loud(3.6, 9.5)
+    assert both[0] == both[1] > 0.03 and min(music) > 0.05 and abs(parts).max() < 0.35 and not parts[-1].any()
+
+
+def test_the_test_sound_plays_once_at_a_time_and_to_its_end(ear, monkeypatch):
+    one, wait, calls = ear([*ALL[:-1], uses(HDMI)]), threading.Event(), []
+    one.settings.change(met=[HEADPHONES])       # or else a chime greets them, now or a moment later
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones")])
+    monkeypatch.setattr(one, "_tell", lambda *command, data=None: calls.append(command) or wait.wait(5))
+    one.test(one.near()["AA:00:00:00:00:11"])
+    assert soon(lambda: calls) and one.testing
+    one.test()
+    wait.set()
+    assert soon(lambda: not one.testing) and [call for call in calls if call[0] == "pw-cat"] == [("pw-cat", "--playback", "--target", HEADPHONES, "--rate", "24000", *sound.RAW, "-")]
+    given, here = [], threading.get_ident()
+
+    def run(command, timeout, **_):             # the thread of the sound looks after its output meanwhile, and asks too
+        if threading.get_ident() == here:
+            given.append((command[0], timeout))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(sound.subprocess, "run", run)
+    Sound._tell("pw-cat", data=sound.sample())
+    Sound._tell("wpctl")
+    assert given == [("pw-cat", 17.6), ("wpctl", 8)]
+
+
 def test_a_display_with_speakers(tmp_path, monkeypatch):
     monkeypatch.setattr(presence, "SCREENS", tmp_path)
-    assert not presence.speakers()
+    assert presence.speakers() is None
     place = tmp_path / "card0-HDMI-A-1"
     place.mkdir()
-    for words, there in ((b"", False), (bytes(128), False), (bytes(128) + b"\2\3\0\xf1" + bytes(124), True), (bytes(128) + b"\2\3\0\xb1" + bytes(124), False), (bytes(128) + b"\2\3", False)):
+    more, list_with_sound = bytes(126) + b"\1\0", b"\2\3\x0b\0" + b"\x42\1\2" + b"\x23\x09\x07\x07"
+    for words, there in (
+        (b"", None), (bytes(128), False), (more + b"\2\3\0\xf1" + bytes(124), True), (more + b"\2\3\0\xb1" + bytes(124), False), (more + list_with_sound + bytes(117), True),
+        (more + list_with_sound[:7] + bytes(121), False), (more + b"\2\3", True), (more, True), (b"\0\xff", True),
+    ):
         (place / "edid").write_bytes(words)
-        assert presence.speakers() == there
+        assert presence.speakers() is there, words

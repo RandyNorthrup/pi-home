@@ -38,6 +38,7 @@ FILES = {     # apps have the same address later, and phones keep files: so the 
     "/bluetooth": (WEB / "bluetooth.html", "text/html; charset=utf-8"), "/bluetooth.js": (WEB / "bluetooth.js", "text/javascript; charset=utf-8"),
     "/store": (WEB / "store.html", "text/html; charset=utf-8"), "/store.js": (WEB / "store.js", "text/javascript; charset=utf-8"),
     "/storage": (WEB / "storage.html", "text/html; charset=utf-8"), "/storage.js": (WEB / "storage.js", "text/javascript; charset=utf-8"),
+    "/sound": (WEB / "sound.html", "text/html; charset=utf-8"), "/sound.js": (WEB / "sound.js", "text/javascript; charset=utf-8"),
     "/weak.js": (WEB / "weak.js", "text/javascript; charset=utf-8"), "/door.js": (WEB / "door.js", "text/javascript; charset=utf-8"), "/nacl.js": (WEB / "nacl.js", "text/javascript; charset=utf-8"),
     "/home-medium.ttf": (ASSETS / "MPLUS1p-Medium.ttf", "font/ttf"), "/home-bold.ttf": (ASSETS / "MPLUS1p-Bold.ttf", "font/ttf"),
 }
@@ -52,7 +53,7 @@ SUCCESS = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>
 NEARBY = tuple(map(ipaddress.IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16", "172.16.0.0/12")))      # addresses that only exist in networks of people
 LARGEST = 3000          # bytes of a question. The marks of all files that the page about the storage shows have to go into one
 MARKS = re.compile(r"([\w-]{8}){1,200}", re.ASCII)
-NEAR = "devices", "pair", "connect", "disconnect", "unpair", "answer", "cancel"     # what the page about Bluetooth asks for
+NEAR = "devices", "pair", "connect", "disconnect", "unpair", "answer", "cancel", "test"     # what the page about Bluetooth asks for
 MOST = 40               # Wi-Fis or devices in a list
 RETRY = 3.0             # seconds until the port is tried again
 
@@ -109,7 +110,7 @@ class Handler(guard.Patient, BaseHTTPRequestHandler):
             file, kind = FILES[path]
             self.send(file.read_bytes(), kind)
         elif path == "/api/apps":
-            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "room": page.storage.now.line if page.storage is not None else "", "supply": page.short_of_power})
+            self.json({"apps": [{"id": app.id, "name": app.name, "about": app.about} for app in page.apps], "starting": page.starting, "network": page.can_change, "bluetooth": page.can_pair, "store": page.can_shop, "files": page.desk is not None, "watch": page.watch is not None and page.watch.on, "display": presence.display(), "storage": page.can_clean, "sound": page.can_hear, "room": page.storage.now.line if page.storage is not None else "", "supply": page.short_of_power})
         elif path == "/files" and page.desk is not None:
             self.send(b"", "text/plain", 302, [("Location", f"http://{host}:{page.desk.port}/")])   # it has a server of its own, which stays while an app is on
         elif path == "/watch" and page.watch is not None:
@@ -202,10 +203,10 @@ class Page:
 
     seen = set()        # addresses that have opened the page
 
-    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None, storage=None, supply=None):
+    def __init__(self, apps, want, port, host="", *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None):
         self.apps, self.want, self.starting = apps, want, ""
         self.net, self.radio, self.door, self.store = net or network.Plain(), radio or Plain(), door, store     # radio: Bluetooth
-        self.desk, self.watch, self.storage, self.supply = desk, watch, storage, supply      # the pages for files and for the display have servers of their own
+        self.desk, self.watch, self.sound, self.storage, self.supply = desk, watch, sound, storage, supply      # the pages for files and for the display have servers of their own
         self.address, self._server, self._covers = (host, port), None, {}
         self._over, self._lock = threading.Event(), threading.Lock()
         self._thread = threading.Thread(target=self._serve, daemon=True, name="page")
@@ -266,8 +267,12 @@ class Page:
         return self.door is not None and self.storage is not None
 
     @property
+    def can_hear(self):
+        return self.door is not None and self.sound is not None and self.sound.there
+
+    @property
     def has_door(self):
-        return self.can_change or self.can_pair or self.can_shop or self.can_clean
+        return self.can_change or self.can_pair or self.can_shop or self.can_clean or self.can_hear
 
     def do(self, what, words, client):
         """{"value"} or {"error"}."""
@@ -275,6 +280,8 @@ class Page:
             return self._shop(what, words) if self.can_shop else {"error": "That is not possible here."}
         if what in ("storage", "clean", "clear", "erase"):
             return self._storage(what, words) if self.can_clean else {"error": "That is not possible here."}
+        if what == "sound":
+            return {"value": self.sound.page(words)} if self.can_hear else {"error": "There is no sound at the moment."}
         if what in NEAR:
             return self._near(what, words) if self.can_pair else {"error": "There is no Bluetooth at the moment."}
         return self._network(what, words, client) if self.can_change else {"error": "That is not possible here."}
@@ -366,12 +373,19 @@ class Page:
             radio.answer(words.get("yes") is True)
         elif what == "cancel":
             radio.cancel()
+        elif what == "test":
+            device = next((device for device in now.devices if device.address == words.get("id") and device.connected and device.kind == "sound"), None)
+            if device is None or self.sound is None:
+                return {"error": "That is not possible any more."}
+            self.sound.test(self.sound.near().get(device.address, ""))
+        if words.get("seek") is True:       # although sound goes to headphones
+            radio.seek()
         if words.get("find") is True or self.radio.now.busy.startswith("Pairing"):  # BlueZ may want to know something, and somebody has to be there for that
             radio.look()
         now = self.radio.now
         return {"value": {
-            "busy": now.busy, "note": now.note, "good": now.good, "question": now.question, "typing": now.typing,
-            "devices": [{"id": device.address, "name": device.name, "kind": WHAT[device.kind], "paired": device.paired, "connected": device.connected, "battery": device.battery}
+            "busy": now.busy, "note": now.note, "good": now.good, "question": now.question, "typing": now.typing, "quiet": now.quiet,
+            "devices": [{"id": device.address, "name": device.name, "kind": WHAT[device.kind], "paired": device.paired, "connected": device.connected, "battery": device.battery, "other": device.other}
                         for device in now.devices[:MOST]],
         }}
 

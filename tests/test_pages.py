@@ -25,7 +25,7 @@ def between(asked, start, end):
     return [one for one in asked if start < one["at"] <= end]
 
 
-@pytest.mark.parametrize("page", ["index", "network", "store", "storage", "files"])
+@pytest.mark.parametrize("page", ["index", "network", "store", "storage", "files", "sound"])
 def test_a_page_that_nobody_sees_asks_for_nothing(page):
     asked, _ = visit(page)
     assert len(between(asked, 0.1, 10)) >= 2, "it looks again and again while somebody sees it"
@@ -109,7 +109,18 @@ def test_the_search_for_devices_ends_with_the_page():
 
 def test_what_the_page_about_bluetooth_shows():
     asked, said = visit("bluetooth")
-    assert said[:4] == ["Pad is connected.", "Find devices", 1, 0], "the search ends once the controller is there"
+    assert said[:4] == ["Pad is connected.", "Look for new devices", 1, 0], "the search ends once the controller is there"
     assert said[4:6] == [0, False], "it asks first whether to forget it"
     assert said[6] == "Forgetting Pad \N{HORIZONTAL ELLIPSIS}" and said[7] is False and said[8] == "", "nobody waits forever for news"
     assert [(one["what"], one["with"]["id"]) for one in asked if one["what"] in ("pair", "unpair")] == [("pair", "AA"), ("unpair", "AA")]
+    assert said[9:13] == [1, "Other devices nearby (1)", False, True], "what most likely belongs to somebody else has a place of its own"
+    assert said[13:] == ["Look for new devices", False], "headphones end the search, and can be tried"
+    assert [one["with"]["id"] for one in asked if one["what"] == "test"] == ["EE"] and sum(one["with"].get("seek") is True for one in asked) == 3
+
+
+def test_where_the_sound_comes_out_on_a_phone():
+    asked, said = visit("sound")
+    assert said == [
+        "Automatic (TV):Chosen,TV or monitor (HDMI):,Audio jack:", "The sound comes out of: TV or monitor (HDMI)", "40%", False, "Automatic (TV):,TV or monitor (HDMI):,Audio jack:Chosen", "The sound comes out of: Audio jack",
+        "30%", "This display takes no sound. Choose another output", "Off"]
+    assert [one["with"] for one in asked if one.get("with")] == [{"output": "j"}, {"level": 30}, {"test": True}]

@@ -129,6 +129,112 @@ def test_the_rights_are_exactly_these(tmp_path):
     subprocess.run(["visudo", "-cqf", str(tmp_path / "rule")], check=True)
 
 
+# -- the sound, and who has Bluetooth ----------------------------------------------------------
+SYSTEM = """#!/bin/bash
+# Only knows the service of BlueALSA, as Debian has it, and writes down what gets started again.
+cd "${0%/*}"
+name="${0##*/}"
+[[ "$name" != sudo ]] || while [[ $# -gt 0 && "$1" != systemctl ]]; do shift; done
+echo "$name $*" >>said
+case "$name $*" in
+  "systemctl cat bluealsa.service") cat unit etc/systemd/system/bluealsa.service.d/*.conf 2>/dev/null; [[ -e unit ]] ;;
+  "systemctl try-restart bluealsa.service") [[ -e unit ]] ;;
+  "id -un"*) echo pi ;;
+  "id -u"*) echo 1000 ;;
+  dpkg-query*) echo "install ok installed" ;;
+  "loginctl show-user"*) echo yes ;;
+  "systemctl show"*) echo 0 ;;
+esac
+"""
+UNIT = "[Service]\nType=dbus\nExecStart=/usr/bin/bluealsa -S -p a2dp-source -p a2dp-sink\nRestart=on-failure\n"
+
+
+class Mixed:
+    """A system on which Pi Home and Motion Studio get installed."""
+
+    def __init__(self, folder):
+        self.folder, self.root = folder, re.sub(r"^(\w):", lambda drive: f"/{drive[1].lower()}", folder.as_posix())      # as bash sees it
+        for name in "systemctl", "sudo", "id", "dpkg-query", "loginctl", "prlimit", "sleep":
+            (folder / name).write_text(SYSTEM, encoding="utf-8", newline="\n")
+            (folder / name).chmod(0o755)
+        text = (SCRIPTS / "sound.sh").read_text(encoding="utf-8").replace("[[ $EUID == 0 ]]", "true").replace("set -euo pipefail", f"set -euo pipefail\nexport PATH={self.root}:/usr/bin:/bin", 1)
+        assert text.count("{1..50}") == 1
+        text = text.replace("{1..50}", "1")     # nobody logs in here, so there is nothing to wait for
+        self.text = re.sub(r"^(\w+)=/(etc|usr)/", rf"\1={self.root}/\2/", text, flags=re.M)
+
+    def home(self, *words):
+        """The installer of Pi Home, also after an update. Returns what has been started again."""
+        (self.folder / "said").write_text("")
+        script = self.folder / "sound.sh"
+        script.write_text(self.text, encoding="utf-8", newline="\n")
+        answer = subprocess.run([TOOL, script.as_posix(), *words], capture_output=True, text=True, check=False, env={**os.environ, "HOME_USER": "pi"})
+        assert answer.returncode == 0, answer.stderr
+        return re.findall(r"restart (.+)", (self.folder / "said").read_text())
+
+    def studio(self):
+        """Debian's package comes with Motion Studio, also after an update."""
+        (self.folder / "unit").write_text(UNIT, encoding="utf-8", newline="\n")
+
+    @property
+    def runs(self):
+        """What systemd would start: an empty line takes back all lines before it."""
+        found = []
+        for file in (self.folder / "unit", *sorted(self.folder.glob("etc/systemd/system/bluealsa.service.d/*.conf"))):
+            for line in file.read_text().splitlines():
+                if line.startswith("ExecStart="):
+                    found = [*found, line[10:]] if line[10:] else []
+        assert len(found) == 1
+        return found[0]
+
+
+TOOL = BASH if os.name == "posix" else "C:/Program Files/Git/bin/bash.exe"
+tool = pytest.mark.skipif(not Path(TOOL).exists(), reason="needs bash")
+ONLY_RECEIVES, MIXER = "bluealsa -S -p a2dp-sink", "pipewire.service wireplumber.service"
+
+
+@tool
+def test_only_pi_home(tmp_path):
+    system = Mixed(tmp_path)
+    assert MIXER in system.home() and system.home() == [], "and nothing starts again without a reason"
+    rules = (tmp_path / "etc/wireplumber/wireplumber.conf.d/50-pi-home.conf").read_text()
+    assert "a2dp_source" in rules and "a2dp_sink" not in rules and "monitor.bluez = disabled" not in rules
+    assert re.search(r"name = (\S+),", rules)[1] == next(tmp_path.glob("usr/local/share/wireplumber/scripts/*")).name
+
+
+@tool
+def test_only_motion_studio(tmp_path):
+    system = Mixed(tmp_path)
+    system.studio()
+    assert system.runs == "/usr/bin/bluealsa -S -p a2dp-source -p a2dp-sink", "as Debian has it: nobody else wants to send"
+
+
+@tool
+@pytest.mark.parametrize("order", ["home studio", "studio home", "home studio home", "studio home studio", "studio home home", "home studio studio home"])
+def test_headphones_belong_to_pipewire_in_every_order(tmp_path, order):
+    """Installed first or last, and after an update of one of them."""
+    system, there = Mixed(tmp_path), set()
+    for step in order.split():
+        if step == "studio":
+            system.studio()
+        else:
+            again = system.home()
+            assert ("bluealsa.service" in again) == ("home" not in there and "studio" in there), "music of a phone stops only if it has to"
+            assert (MIXER in again) == ("home" not in there)
+        there.add(step)
+    assert system.runs == ONLY_RECEIVES
+    assert system.home("--remove") == ["bluealsa.service"]
+    assert system.runs.endswith("-p a2dp-source -p a2dp-sink") and not [file for part in ("etc", "usr") for file in (tmp_path / part).rglob("*") if file.is_file()]
+
+
+@tool
+def test_a_change_of_somebody_else_counts_more(tmp_path):
+    system = Mixed(tmp_path)
+    system.studio()
+    system.home()
+    (tmp_path / "etc/systemd/system/bluealsa.service.d/override.conf").write_text("[Service]\nExecStart=\nExecStart=/opt/mine\n")
+    assert system.runs == "/opt/mine"
+
+
 # -- a tidy card ------------------------------------------------------------------------------
 def _own(text):
     return set(re.search(r'^OWN="(.+?)"', text, re.M | re.S)[1].split())

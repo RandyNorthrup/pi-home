@@ -97,7 +97,13 @@ A controller at a USB cable works at once. To use one without a cable, pair it. 
 
 From then on it connects by itself when you switch it on. Keyboards and mice are paired in the same way. If a keyboard needs a code, the display shows it. In the same list you can disconnect a device or forget it.
 
-**With a phone:** the page has a link *Bluetooth*, for when there is no controller yet. As with the network, it asks for the code that the TV shows. Choose *Find devices* there. The Raspberry Pi only searches while somebody looks at the list, because Bluetooth and the built-in Wi-Fi share an antenna.
+**Headphones and speakers** are paired in the same way. Hold their button for Bluetooth until they blink or say so, and choose them in the list. The sound of all apps comes out there, see [Sound](#sound). To hear whether all is well, choose them once more and then *Play a test sound*: left, right, both, and some music.
+
+**What is in the list:** first what you have paired, then controllers, headphones, speakers, keyboards, mice and phones, and whatever is close or has just been switched on. Everything else, such as the lamp or the computer of a neighbor, is behind *Other devices nearby*, with the number of them, so that nobody chooses it by accident. If something of yours only says *New*, that is fine: some headphones tell what they are once they are connected.
+
+**While headphones are connected,** the Raspberry Pi does not go on searching, because the sound could stutter. To pair something else then, choose *Look for new devices*. That search ends after a minute.
+
+**With a phone:** the page has a link *Bluetooth*, for when there is no controller yet. As with the network, it asks for the code that the TV shows. Choose *Look for new devices* there. The Raspberry Pi only searches while somebody looks at the list, because Bluetooth and the built-in Wi-Fi share an antenna.
 
 ![Pairing with a phone](docs/screenshots/bluetooth-phone.jpg)
 
@@ -112,11 +118,24 @@ Controllers that were paired before this change have to be paired once more.
 
 ## Sound
 
-All sound of all apps comes out of one place, and Pi Home finds it by itself: speakers at USB first, then a TV or monitor that has speakers, then the round audio jack. To choose another one, open *Settings → Sound → Play through*. *TV and audio jack together* plays through both at the same moment. *Play a test sound* tells whether it works.
+All sound of all apps comes out of the TV or monitor at HDMI, whatever else is plugged in. To choose another output, open the speaker at the top of the home screen and then *Play through*: the round audio jack, something at USB, or *TV and audio jack together*, which plays through both at the same moment. *Play a test sound* tells whether it works: a tone at the left, one at the right, one on both sides, and some music.
+
+**What you choose stays,** also after a restart, an update, or when the TV was off. While it is not plugged in, the TV fills in, and as soon as it is there again, the sound goes back to it. *Automatic (TV)* takes your choice back.
+
+**A display that takes no sound** says so to the Raspberry Pi. Then the sound comes out of the audio jack, and Pi Home tells you once. The same happens with a display that says nothing at all about itself, because the Raspberry Pi cannot send any sound to it.
+
+**With a phone:** the page has a link *Sound* with the same choices and the volume. It asks for the code that the TV shows.
+
+**Headphones and speakers with Bluetooth** go before all of that. Switch them on, and all sound is there. Switch them off, and it goes on where it was before, a moment later. The first time, they start at 40 percent, because they are close to your ears. Their own buttons and the volume of Pi Home are the same thing.
+
+- In games you hear everything a moment late, about a fifth of a second. That is how Bluetooth works, and no setting changes it. For a game that needs quick reactions, use the TV or headphones with a cable.
+- Of several headphones, those that came last play.
+- To hear something from the TV while they are on, choose the TV under *Play through*. That counts until you switch them on again.
+- Their microphone is not used. With it, all music would sound like a telephone.
 
 The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down.
 
-`scripts/sound.sh` sets up PipeWire for this. The installer runs it.
+`scripts/sound.sh` sets up PipeWire for this. The installer runs it. Phones that play music to [Pi Motion Studio](https://github.com/RandyNorthrup/pi-motion-studio) go on doing so: that way belongs to BlueALSA, and this script tells BlueALSA to leave the headphones alone.
 
 ## Power
 
