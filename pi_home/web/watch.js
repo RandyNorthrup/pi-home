@@ -6,7 +6,7 @@
 
 const NEAR = 0.07, FAR = 0.4, LOST = 1.5, OLD = 20;      // seconds behind the newest picture: the least, the most that is wanted, jump, and throw away
 const SPARE = 0.06;         // seconds that are still there when the next picture comes. More than that only makes everything late
-const HICCUP = 0.1;         // seconds without a picture from which on the network has stopped, and is not only a little uneven
+const STOP = 0.25;          // seconds without a picture from which on the network has stopped, and is not only uneven
 const SILENT = "The Raspberry Pi does not answer. Is this device in the same network?";
 let stop = null, ending = 0;
 let now = null;                               // how things are at the Raspberry Pi (see Watch.news in watch.py)
@@ -278,18 +278,17 @@ function done(buffer, work) {
 class Distance {
   constructor() { this.least = NEAR; this.begin(0.1, 0); }
 
-  begin(aim, now) { Object.assign(this, { aim, spare: Infinity, newest: 0, begun: now, judged: now, calm: now, close: now, nearer: 0, dry: 0 }); }
+  begin(aim, now) { Object.assign(this, { aim, spare: Infinity, newest: 0, begun: now, judged: now, last: now, calm: now, close: 0, lower: 0, dry: 0, row: 0 }); }
 
   /** A picture has come. ``behind``: how much there is to play, ``end``: when the newest picture is due. */
   came(behind, end, now) {
     if (this.dry) this.waited(now);
     this.spare = Math.min(this.spare, behind - Math.max(0, end - this.newest));
-    this.newest = end;
+    Object.assign(this, { newest: end, last: now });
     if (now - this.judged < 3000) return;
-    if (now - this.close > 60000) { this.close = now - 40000; this.least = Math.max(NEAR, this.least - 0.02); }
+    if (now - Math.max(this.close + 20000, this.lower) > 10000) { this.lower = now; this.least = Math.max(NEAR, this.least - 0.02); }
     if (now - this.calm > 10000 && behind < this.aim + 0.08 && this.spare > SPARE && this.aim > this.least) {
       this.aim = Math.max(this.least, this.aim - this.spare + SPARE);
-      this.nearer = now;
     }
     this.judged = now;
     this.spare = Infinity;
@@ -298,14 +297,15 @@ class Distance {
   /** The player has nothing left, because the network was slower. */
   ranDry(now) { if (now - this.begun > 2000) this.dry ||= now; }          // in the beginning, that says nothing
 
-  /** The next picture is there. If only a little was missing, the player was too near. If it was a lot, the network has stopped for a moment.
-      No distance that somebody wants to play with would have been enough for that, so it stays, unless that happens again and again. */
+  /** The next picture is there. The player was too near, unless the network has stopped for a moment: no distance that somebody
+      wants to play with would have been enough for that. So it stays where it is then, unless that happens again and again. */
   waited(now) {
-    const lack = (now - this.dry) / 1000, small = lack < HICCUP;
-    if (small || now - this.calm < 10000) {
-      this.aim = Math.min(FAR, this.aim + Math.min(lack, HICCUP * 2) + 0.02);
-      this.close = now;
-      if (now - this.nearer < 30000) this.least = this.aim;          // so not that near again for a while
+    const uneven = now - this.last < STOP * 1000;
+    this.row = now - this.calm < 10000 ? this.row + 1 : 1;
+    if (uneven || this.row > 2) {
+      this.aim = Math.min(FAR, this.aim + Math.min((now - this.dry) / 1000, STOP) + 0.02);
+      if (uneven && now - this.close < 60000) this.least = this.aim;            // the second time in a minute, so not that near again for a while
+      if (uneven) this.close = now;
     }
     Object.assign(this, { calm: now, dry: 0, spare: Infinity, judged: now });
   }

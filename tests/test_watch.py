@@ -6,6 +6,7 @@ import http.client
 import json
 from pathlib import Path
 import socket
+import sys
 import time
 from types import SimpleNamespace
 
@@ -388,6 +389,8 @@ def test_while_an_app_without_a_page_is_on_its_address_leads_here(watch):
     port = sign.port
     sign.close()
     with socket.socket() as free:
+        if sys.platform == "linux":
+            free.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)      # as every server does it. It still fails while somebody listens
         free.bind(("127.0.0.1", port))      # the app that comes next may want it
 
 

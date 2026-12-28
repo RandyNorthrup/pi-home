@@ -155,8 +155,8 @@ def test_the_player_stays_as_near_as_the_network_allows():
     assert len(seen) == 1800 and len(stops) > 25 and len(dry) <= len(stops), "half an hour, and no hiccup costs more than itself"
     for begin in range(0, 1800, 300):
         assert statistics.median(seen[begin:begin + 300]) <= 0.12, "it does not go away little by little"
-    late = [second for second, behind in enumerate(seen) if behind > 0.2 and not any(at <= second + 1 <= at + long + 6 for at, long in stops)]
-    assert not late, "a few seconds after each hiccup all is as before"
+    late = [second for second, behind in enumerate(seen) if behind > 0.25 and not any(at <= second + 1 <= at + long + 6 for at, long in stops)]
+    assert not late and sorted(seen)[1620] <= 0.2, "a few seconds after each hiccup all is as before"
 
 
 def test_words_beside_a_menu_stand_one_below_the_other():
