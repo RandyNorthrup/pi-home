@@ -1,5 +1,6 @@
 """The home screen: a row of apps, a few round buttons, and panels for the rest."""
 
+from collections import deque
 from dataclasses import dataclass, field
 import functools
 import logging
@@ -19,6 +20,7 @@ from .corner import Corner, arcs
 from .devices import Devices
 from .draw import ASSETS, H, W, Pen, far, rounded
 from .hearing import Hearing
+from .idling import TITLE as IDLING, Idling
 from .looking import ROW as LOOKING, Looking
 from .pads import FULL, Pads
 from .saver import Saver
@@ -175,13 +177,14 @@ def signs():
 class Screen:
     """``result`` says what somebody has chosen: ("start", app), ("power", "poweroff" or "reboot") or None."""
 
-    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, pictures=None, focus="", message="", hidden=False):
+    def __init__(self, apps, settings, *, net=None, radio=None, door=None, store=None, desk=None, watch=None, sound=None, storage=None, supply=None, idle=None, pictures=None, focus="", message="", hidden=False):
         """``pictures`` are the covers as the graphics chip takes them. Whoever shows a screen again and again keeps them for the next one. Covers that are missing there come one by one while the screen is seen."""
         self.apps, self.settings, self.pen, self.pads = apps, settings, Pen(hidden=hidden), Pads()
         self.net, self.radio, self.door = net or network.Plain(), radio or Plain(), door      # radio: Bluetooth. door: shows a code to whoever changes the network with a phone
         self.keys = None        # the keyboard on the display, while somebody types
+        self.typed = deque()    # letters from the keyboard of a phone. "\b" deletes one, and "\n" means that this was all
         self.store, self.desk, self.watch = store, desk, watch      # the Pi Store, the page for files, and the one that shows the display, if there are any
-        self.sound, self.storage, self.supply = sound, storage, supply
+        self.sound, self.storage, self.supply, self.idle = sound, storage, supply, idle
         self.heard = self.net.now.busy or self.net.now.note         # the last thing about the network
         self.news = [self.heard, 0.0, "net"]                        # the text, for how many seconds it is still shown, and what it is about
         self.result, self.panel, self.leaving = None, None, None        # leaving: (app, seconds)
@@ -200,7 +203,7 @@ class Screen:
             self.buttons = (("Pi Store", "bag", ORANGE, self._shop), *self.buttons)
         self.connect, self.devices, self.care, self.corner = Connect(self, Panel, Choice), Devices(self, Panel, Choice), Care(self, Panel, Choice), Corner(self)
         self.adding, self.looking, self.hearing = Adding(self, Panel, Choice), Looking(self, Panel, Choice), Hearing(self, Panel, Choice)
-        self.storing, self.supplying = Storing(self, Panel, Choice), Supplying(self, Panel, Choice)
+        self.storing, self.supplying, self.idling = Storing(self, Panel, Choice), Supplying(self, Panel, Choice), Idling(self, Panel, Choice)
         if message:
             self.say("That did not work", message)
 
@@ -246,14 +249,19 @@ class Screen:
         self.shop = Shop(self)
 
     def _phone(self):
+        def shows():
+            return self.watch is not None and self.watch.on
+
         def update(panel):
             codes, line = network.codes(self.net.now)
+            if shows():         # they lead to the picture with its buttons, and let the phone in
+                codes = self.looking.codes(self.net.now) or codes
             panel.lines = (line,) if line else ()
             if codes != panel.codes:  # the hotspot has come or gone
                 panel.codes, panel.images = codes, [self._code(text) for _, text, _ in codes]
 
         self.panel = Panel("Choose with a phone", [*([Choice("Add files", self.adding.from_phone)] if self.desk is not None else []),
-                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None else []), Choice("Close", lambda: False)], update=update)
+                                                  *([Choice("See this display on the phone", self.looking.from_phone)] if self.watch is not None and not shows() else []), Choice("Close", lambda: False)], update=update)
         self.panel.focus = len(self.panel.choices) - 1
         update(self.panel)
 
@@ -283,6 +291,7 @@ class Screen:
             *([Choice(LOOKING, self.looking.from_settings, self.looking.short)] if self.watch is not None else []),
             *([Choice("Apps", self.care.show, self.care.short)] if self.store is not None else []),
             *([Choice(STORING, self.storing.from_settings, self.storing.short)] if self.storage is not None else []),
+            *([Choice(IDLING, self.idling.from_settings, self.idling.short)] if self.idling.there else []),
             *([Choice(SUPPLYING, self.supplying.from_settings, self.supplying.short)] if self.supplying.there else []),
             Choice("Close", lambda: False),
         ]
@@ -297,6 +306,11 @@ class Screen:
         self.panel = Panel("Power", [Choice("Turn off", leave("poweroff")), Choice("Restart", leave("reboot")), Choice("Cancel", lambda: False)])
 
     # -- what people do ----------------------------------------------------------------
+    @property
+    def tile(self):
+        """The app that would start now, or None while something else is chosen or in front."""
+        return self.apps[self.at] if self.apps and self.row == TILES and self.panel is self.shop is self.leaving is None else None
+
     def start(self, app):
         """Leave for an app."""
         if self.store is not None and self.store.holds(app.id):
@@ -462,6 +476,12 @@ class Screen:
         if self.leaving is None and not asleep:  # what wakes the display does nothing else
             if letters and self.keys is not None:
                 self.keys.type(letters)
+            while self.typed and self.keys is not None:
+                letter = self.typed.popleft()
+                if letter in "\b\n":
+                    self._obey("erase" if letter == "\b" else "done")
+                else:
+                    self.keys.type(letter)
             for word in words:
                 self._obey(word)
             if click or self.pads.moved:

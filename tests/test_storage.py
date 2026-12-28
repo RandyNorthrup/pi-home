@@ -1,5 +1,6 @@
 """What takes the room on the card, and cleaning it up. The card is made up, the files are real."""
 
+import json
 import os
 from pathlib import Path
 import threading
@@ -429,6 +430,81 @@ def test_it_makes_room_by_itself_when_the_card_is_full(pi, helper, card, monkeyp
     pi.clock[0] += storage.CHECK
     pi.step()
     assert not pi.now.line and not pi.now.short
+
+
+# -- what an app needs hours to make again ---------------------------------------------------------
+PICTURES = {"path": ".cache/arcade/moments", "title": "Pictures of games", "loss": "Games show drawn covers until they have been tried again."}
+
+
+@pytest.fixture()
+def night(pi):
+    """The same with the pictures of a long night. Returns one of them."""
+    file = next(app.folder for app in apps.find() if app.name == "Arcade") / apps.MANIFEST
+    facts = json.loads(file.read_text(encoding="utf-8"))
+    file.write_text(json.dumps({**facts, "data": [*facts["data"], ".cache/arcade"], "cache": [*facts["cache"], PICTURES]}), encoding="utf-8")
+    return put(pi.home / ".cache" / "arcade" / "moments" / "one.jpg", 3_000_000)
+
+
+def test_what_took_a_night_has_a_line_of_its_own_and_is_no_cache(pi, night):
+    now = look(pi)
+    arcade, (hoard,) = now.thing("app", "arcade"), now.thing("app", "arcade").costly
+    assert (hoard.title, hoard.loss) == (PICTURES["title"], PICTURES["loss"]) and 3_000_000 <= hoard.size < 3_050_000
+    assert arcade.cache < 2_100_000 and arcade.data < 100_000 and arcade.size == arcade.code + arcade.data + hoard.size
+    assert sum(waste.size for waste in now.waste if waste.kind == "caches") < 2_100_000 and sum(now.parts) == now.total
+
+
+def test_cleaning_up_and_clearing_the_cache_keep_the_pictures_of_the_night(pi, helper, night):
+    cover = pi.home / ".cache" / "arcade" / "covers" / "a.png"
+    look(pi)
+    now = do(pi, ("clean",))
+    assert now.good and not cover.exists() and night.exists() and now.thing("app", "arcade").costly[0].size >= 3_000_000
+    put(cover, 2_000_000)
+    assert do(pi, ("clear", "arcade")).good and not cover.exists() and night.exists()
+
+
+def test_the_pictures_of_the_night_go_if_somebody_says_so(pi, night):
+    look(pi)
+    now = do(pi, ("drop", "arcade", PICTURES["path"]))
+    assert now.good and now.note == "Deleted: Pictures of games. 3 MB have been freed." and not now.busy and not night.exists()
+    assert (pi.home / ".cache" / "arcade" / "covers" / "a.png").exists() and (pi.home / ".config" / "arcade" / "save").exists()
+    assert now.thing("app", "arcade").costly[0].size < 10_000
+
+
+@pytest.mark.parametrize("number, path", [("arcade", ".cache/arcade/covers"), ("arcade", ".config/arcade"), ("arcade", "../.."), ("arcade", "Files"), ("none", ".cache/arcade/moments")])
+def test_nothing_else_goes_that_way(pi, night, number, path):
+    now = do(pi, ("drop", number, path))
+    assert not now.good and night.exists() and (pi.home / ".cache" / "arcade" / "covers" / "a.png").exists() and (pi.home / ".config" / "arcade" / "save").exists()
+
+
+def test_the_pictures_of_the_night_stay_while_the_app_is_on(pi, night):
+    look(pi)
+    pi.play("arcade")
+    now = do(pi, ("drop", "arcade", PICTURES["path"]))
+    assert not now.good and "is on" in now.note and night.exists()
+
+
+def test_when_the_card_is_full_they_are_the_last_thing_before_the_files_of_people(pi, helper, card, monkeypatch, night):
+    cover = pi.home / ".cache" / "arcade" / "covers" / "a.png"
+    empty, needed = clean.empty, [cover]
+    card[1] = limit(card[0]) - 1_000_000
+
+    def emptied(path, *rest):
+        good = empty(path, *rest)
+        if all(not file.exists() for file in needed):
+            card[1] = limit(card[0]) + 5_000_000
+        return good
+    monkeypatch.setattr(clean, "empty", emptied)
+    pi.clock[0] += storage.CHECK
+    pi.step()
+    pi.step()
+    assert not cover.exists() and night.exists() and not pi.now.short and pi.now.line == "2 MB cleaned up", "the caches were enough"
+    needed.append(night)
+    put(cover, 2_000_000)
+    card[1] = limit(card[0]) - 1_000_000
+    pi.clock[0] += storage.AGAIN + 1
+    pi.step(), pi.step()
+    assert not cover.exists() and not night.exists() and not pi.now.short and pi.now.line == "5 MB cleaned up, with Pictures of games of Arcade"
+    assert (pi.home / "Files" / "Games" / "big.nes").exists() and (pi.home / ".config" / "arcade" / "save").exists()
 
 
 @pytest.mark.parametrize(("total", "least"), [(8 * GB, 2 * GB), (32 * GB, 2 * GB), (64 * GB, 3.2 * GB), (117 * GB, 5 * GB), (2000 * GB, 5 * GB)])

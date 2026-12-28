@@ -8,7 +8,7 @@ import pytest
 
 from pi_home import storing
 from pi_home.clean import Waste
-from pi_home.storage import Item, Listing, Now, Thing
+from pi_home.storage import Hoard, Item, Listing, Now, Thing
 from test_screen import look, press, run, show as home  # noqa: F401
 
 GB, MB = 1_000_000_000, 1_000_000
@@ -153,6 +153,26 @@ def test_what_an_app_takes(show, card):
     card.change(things=())
     look(screen)
     assert screen.panel.title.startswith("Storage"), "it has gone meanwhile"
+
+
+def test_what_took_a_night_only_goes_after_a_question(show, card):
+    loss = "Games show drawn covers until the Raspberry Pi has tried them again. That takes several nights."
+    screen, hoard = show(), Hoard(".cache/app-0/moments", "Pictures of games", loss, 60 * MB)
+    card.change(things=(Thing("app", "app-0", "App 0", 1300 * MB, code=77 * MB, cache=40 * MB, costly=(hoard,)),))
+    screen.storing.from_settings()
+    go(screen, "App 0")
+    assert value(screen, "Pictures of games") == "60 MB" and screen.panel.choices[screen.panel.focus].label == "Clear the cache"
+    go(screen, "Pictures of games")
+    assert screen.panel.title == "Delete \u201cPictures of games\u201d?" and " ".join(screen.panel.lines) == f"{loss} Your files, saves and settings stay."
+    assert labels(screen) == ["Cancel", "Delete"] and value(screen, "Delete") == "Frees 60 MB"
+    press(screen, "RETURN")
+    assert screen.panel.title == "App 0" and "drop" not in [what for what, *_ in card.asked], "canceled"
+    go(screen, "Pictures of games")
+    go(screen, "Delete")
+    assert card.asked[-1] == ("drop", "app-0", ".cache/app-0/moments") and screen.panel.title == "App 0"
+    card.change(things=(Thing("app", "app-0", "App 0", 1240 * MB, code=77 * MB, costly=(replace(hoard, size=0),)),))
+    look(screen)
+    assert value(screen, "Pictures of games") == "Nothing" and next(choice for choice in screen.panel.choices if choice.label == "Pictures of games").act is None
 
 
 def test_uninstalling_leads_back_here(show, card, tmp_path):

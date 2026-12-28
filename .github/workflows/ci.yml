@@ -37,6 +37,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends xvfb xauth libgles2 libegl1 libgl1-mesa-dri
+      - name: Let ordinary users have a view of the system of their own, as on Raspberry Pi OS    # what apps do while nobody is here needs that, see pi_home/idle.py
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pip install -r requirements-dev.txt
       - name: Run the tests with the real home screen
         env:

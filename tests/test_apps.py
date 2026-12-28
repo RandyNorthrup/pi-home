@@ -1,6 +1,8 @@
 """Finding apps, and remembering settings."""
 
+import errno
 import json
+from pathlib import Path
 
 import pytest
 
@@ -49,6 +51,57 @@ def test_a_picture_comes_from_the_folder_of_the_app(install, tmp_path):
     install("sly", cover="../../secret.jpg")
     install("gone", cover="nothing.jpg")
     assert [app.cover for app in apps.find()] == [None, None]
+
+
+class PowerCut(BaseException):
+    """Nothing after this happens any more."""
+
+
+@pytest.mark.parametrize("moment", ["write", "fsync", "replace"])
+def test_a_loss_of_power_leaves_the_settings_whole(tmp_path, monkeypatch, moment):
+    path, steps = tmp_path / "s.json", []
+    Settings(path).change(theme="dark", sound="hdmi")
+    old = path.read_bytes()
+
+    def step(name, do):
+        def work(*things):
+            assert path.read_bytes() == old, "what counts is not touched before all is on the card"
+            steps.append(name)
+            if name == moment:
+                raise PowerCut
+            return do(*things)
+        return work
+
+    def half(data, file):
+        text = json.dumps(data)
+        file.write(text[: len(text) // 2])
+        file.flush()
+        step("write", lambda: None)()
+        file.write(text[len(text) // 2:])
+    with monkeypatch.context() as now:
+        now.setattr("pi_home.settings.json.dump", half)
+        now.setattr("pi_home.settings.os.fsync", step("fsync", lambda number: None))
+        now.setattr(Path, "replace", step("replace", lambda *_: None))
+        with pytest.raises(PowerCut):
+            Settings(path).change(running="games")
+    assert steps == ["write", "fsync", "replace"][: len(steps)] and steps[-1] == moment
+    after = Settings(path)
+    assert (after.theme, after.sound, after.running) == ("dark", "hdmi", "")
+    after.change(running="games")
+    assert Settings(path).running == "games" and [file.name for file in tmp_path.glob("s.*")] == ["s.json"]
+
+
+def test_a_full_card_leaves_the_settings_as_they_were(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    one = Settings(path)
+    one.change(theme="dark")
+
+    def full(data, file):
+        file.write("{")
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr("pi_home.settings.json.dump", full)
+    one.change(running="games")
+    assert one.running == "games" and Settings(path).theme == "dark" and [file.name for file in tmp_path.glob("s.*")] == ["s.json"]
 
 
 def test_settings_last_and_nonsense_is_ignored(tmp_path):
