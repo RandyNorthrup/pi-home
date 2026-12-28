@@ -235,6 +235,8 @@ class Home:
         environment, line, theirs = {**letters.environment(), **os.environ, **app.environment, "PI_HOME": "1", "PI_HOME_FILES": str(self.files.place)}, None, None
         if self.said.path is not None:
             environment["PI_HOME_CONTROLS"] = str(self.said.path)
+        if self.watch.on:
+            environment["PI_HOME_WATCH_PAGE"] = f":{self.watch.port}/"
         if self.desk.has_door:
             environment["PI_HOME_FILES_PAGE"] = self.desk.ending()
         if isinstance(self.net, Keeper):

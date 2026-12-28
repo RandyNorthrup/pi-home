@@ -325,7 +325,7 @@ def take_display():
 - `colors`: the page is dark and takes these two. `ground` lies around the picture, and `accent` is for what is pressed.
 - `page`: `false` says that your app has no page of its own at port 8080. The address of the Raspberry Pi then leads to the picture.
 
-If this changes while your app runs, write the new `controls` as JSON into the file that `PI_HOME_CONTROLS` names. Write another file beside it first and rename that, so that nobody reads half of it. `"typing": true` in there brings up the keyboard of the phone, and `"page": true` tells that your app needs port 8080 from now on.
+If this changes while your app runs, write the new `controls` as JSON into the file that `PI_HOME_CONTROLS` names. Write another file beside it first and rename that, so that nobody reads half of it. `"typing": true` in there brings up the keyboard of the phone, and `"page": true` tells that your app needs port 8080 from now on. If your app has a page of its own, put a link to the picture on it: `PI_HOME_WATCH_PAGE` is what comes behind the address of the Raspberry Pi, such as `:8082/`. It is missing while somebody has turned that off.
 
 **Where phones find the app.** `PI_HOME_NETWORK` is the path of a JSON file that Pi Home keeps up to date while the app runs. Only the user of Pi Home can read it, because the password of the hotspot is in it. Read it again whenever you show how to connect, since the hotspot comes and goes:
 
