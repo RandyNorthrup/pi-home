@@ -33,6 +33,19 @@ def test_a_page_that_nobody_sees_asks_for_nothing(page):
     assert between(asked, 609.9, 610), "and at once when somebody looks at it again"
 
 
+def test_the_back_button_of_a_phone_leads_through_the_folders():
+    """And not away from the page, which would stop what is on its way."""
+    asked, said = visit("files")
+    looked = [one["with"]["folder"] for one in asked if one.get("what") == "look"]
+    assert looked[0] == "Music" != looked[2] == looked[1], "without a connection the folder stays that is on the page"
+    assert not [one for one in asked if one.get("what") == "delete"], "going back is never a yes"
+    assert said[:5] == [
+        ["Music", 2, "folder", "All folders"], ["Album", 3, "folder", "All folders > Music"], ["a question", 3, "sure", "All folders > Music"], ["the answer is no", 3, "folder", "All folders > Music"],
+        ["no connection", 3, "folder", "All folders > Music"],
+    ]
+    assert [one[:3] for one in said[5:]] == [["all of them at once", 1, "folders"], ["one back", 2, "folder"], ["and one more", 1, "folders"]] and said[6][3] == "All folders"
+
+
 def test_the_video_runs_only_while_somebody_sees_it():
     asked, said = visit("watch")
     assert said[:3] == [False, False, ""] and 0 < 5 - said[3] <= 1.5, "the picture and the buttons are there, and the player stays close to the newest picture"

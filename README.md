@@ -221,6 +221,7 @@ Everything goes into the folder `Files` in the home folder, with *Movies*, *Musi
 - A film may be as large as you want. If the connection is lost, it goes on by itself where it stopped. If you close the page, choose the same file again within three days, and only the rest is sent.
 - You can start an app meanwhile. The files go on arriving. Only keep the page open and the phone awake.
 - Nothing is overwritten or deleted without a question.
+- The back button of a phone leads through the folders, as in any app.
 - 1 GB always stays free, because a Raspberry Pi with a full SD card does not work well.
 - The speed depends on the network. 1 GB takes about a minute with a cable, two to five minutes with Wi-Fi and well over an hour over Bluetooth. That one is good for songs, and not for films.
 

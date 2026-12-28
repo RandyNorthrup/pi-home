@@ -35,24 +35,49 @@ function showFolders() {
     const row = make("button", "", "row folder"), words = make("div");
     words.append(make("b", folder.title), make("small", folder.about || kinds(folder)));
     row.append(words, make("span", folder.count ? String(folder.count) : ""));
-    row.onclick = () => enterFolder(folder.path).catch(lost);
+    row.onclick = () => walk(folder.path).catch(lost);
     return row;
   }));
 }
 
+/* The button of a phone for "back" leads through the folders, and not away from this page.
+   So each step deeper is a step for the browser as well, and every way back is one of its steps. */
+let place = "";                 // "" for all folders, "share", or the folder that is open
+let answer = () => {};          // to the question that is open, by the number of the choice
+
+async function visit(to) {
+  read();
+  if (to && to !== "share") await enterFolder(to);
+  else { here = ""; open(to || "folders"); refresh().catch(lost); }
+  place = to;
+}
+
+async function walk(to) {
+  await visit(to);
+  history.pushState({ place: to }, "");
+}
+
+addEventListener("popstate", (event) => {
+  const stay = () => history.pushState({ place }, "");
+  if ($("sure").hidden) { visit(event.state?.place ?? "").catch((reason) => { stay(); lost(reason); }); return; }
+  stay();                                       // nobody answers a question with it: that is the choice which changes nothing
+  answer(-1);
+});
+
 async function enterFolder(path) {
   put("folder-error", "");
+  const fresh = await ask("look", { folder: path });      // without an answer everything stays where it is
   here = path;
-  listing = await ask("look", { folder: path });
+  listing = fresh;
   showFolder();
   open("folder");
 }
 
 function showFolder() {
   const folder = known(here), inside = here.slice(folder.path.length + 1).split("/").filter(Boolean);
-  const steps = [folder.title, ...inside].slice(0, -1).map((name, number) => {
+  const steps = ["All folders", folder.title, ...inside].slice(0, -1).map((name, number) => {
     const step = make("button", name);
-    step.onclick = () => enterFolder([folder.path, ...inside.slice(0, number)].join("/")).catch(lost);
+    step.onclick = () => history.go(number - inside.length - 1);
     return step;
   });
   $("path").replaceChildren(...steps);
@@ -79,7 +104,7 @@ function row(name, about, id, kind) {
   if (kind === "inside") {
     const into = make("button", "Open");
     into.className = "into";
-    into.onclick = () => enterFolder(`${here}/${name}`).catch(lost);
+    into.onclick = () => walk(`${here}/${name}`).catch(lost);
     line.append(into);
   }
   go.setAttribute("aria-label", `Delete ${name}`);
@@ -99,6 +124,7 @@ async function remove(name, id, kind) {
 
 /** Resolves with the number of the choice. */
 function question(title, text, names, choices, bad = false) {
+  read();
   const before = [...document.querySelectorAll("main > section")].find((part) => !part.hidden).id;
   put("sure-title", title);
   put("sure-text", text);
@@ -106,9 +132,10 @@ function question(title, text, names, choices, bad = false) {
   $("sure-list").hidden = !names.length;
   open("sure");
   return new Promise((done) => {
+    answer = (number) => { open(before); done((number + choices.length) % choices.length); };
     $("sure-choices").replaceChildren(...choices.map((label, number) => {
       const button = make("button", label, number ? "plain" : bad ? "go bad" : "go");
-      button.onclick = () => { open(before); done(number); };
+      button.onclick = () => answer(number);
       return button;
     }));
   });
@@ -307,10 +334,15 @@ function finish() {
   if (stopped) words.push(stopped.have ? `${stopped.name} is not complete. What is here of it waits for three days: choose it again, and it goes on.` : "Stopped.");
   if (failed.length) words.push(failed.length === 1 ? "This file did not make it:" : "These files did not make it:");
   tell(words.filter(Boolean).join(" "), failed.map((job) => `${job.name}: ${job.why}`));
+  fine = !failed.length && !stopped;
   refresh().catch(lost);
 }
 
+let fine = false;               // whether there is nothing but good news. That goes by itself as soon as somebody does the next thing
+function read() { if (fine) $("result").hidden = true; }
+
 function tell(text, names = []) {
+  fine = false;
   $("result-text").textContent = text;
   $("result-list").replaceChildren(...names.map((name) => make("li", name)));
   $("result-list").hidden = !names.length;
@@ -339,18 +371,15 @@ function showShare() {
 }
 
 const change = (data) => ask("share", data).then((answer) => { now = answer; showShare(); }).catch(lost);
-$("share-open").onclick = () => open("share");
-$("share-back").onclick = () => open("folders");
+$("share-open").onclick = () => walk("share").catch(lost);
+$("share-back").onclick = () => history.back();
 $("share-on").onchange = () => change({ on: $("share-on").checked });
 $("share-renew").onclick = async () => {
   if (await question("Make a new password?", "Every computer that uses the folder now has to type the new one.", [], ["Make a new one", "Keep this one"]) === 0) change({ on: true, renew: true });
 };
 
 /* ---------- all together ---------- */
-$("folder-back").onclick = () => {
-  const folder = known(here);
-  if (here === folder.path) { here = ""; open("folders"); refresh().catch(lost); } else enterFolder(here.slice(0, here.lastIndexOf("/"))).catch(lost);
-};
+$("folder-back").onclick = () => history.back();
 
 async function refresh() {
   now = await ask("files");
