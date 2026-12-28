@@ -89,6 +89,7 @@ class Pen:
         gl.glBlendFunc(G.ONE, G.ONE_MINUS_SRC_ALPHA)
         pygame.font.init()
         self._fonts, self._words, self._rings, self._broken = {}, OrderedDict(), {}, {}
+        self._ringed, self._before, self.same = [], None, False      # same: whether the last picture was the one before it, apart from the colors that wander around what is chosen
         self._white = self.image(np.full((4, 4), 255, np.uint8))
         self._disc = self.image((np.clip(0.5 - far(128, 128, 126, 126, 63), 0, 1) * 255).astype(np.uint8))
 
@@ -120,7 +121,7 @@ class Pen:
 
     # -- a frame ---------------------------------------------------------------------
     def begin(self, color):
-        self._used, self._runs = 0, []
+        self._used, self._runs, self._ringed, self._ground = 0, [], [], color
         self.gl.glClearColor(*(c / 255 for c in color), 1.0)
         self.gl.glClear(G.COLOR_BUFFER_BIT)
 
@@ -149,8 +150,17 @@ class Pen:
         self._used, self._runs = 0, []
 
     def finish(self):
+        self._compare()
         self._flush()
         pygame.display.flip()
+
+    def _compare(self):
+        """See ``same``. It looks at the finished picture, so whoever adds something that moves need not think of this."""
+        size, seen = _QUAD.size, bytearray(memoryview(self._quads)[:self._used * _QUAD.size])
+        for number, _ in self._ringed:
+            seen[number * size:(number + 1) * size] = bytes(size)
+        now = seen, self._runs, self._ringed, self._ground
+        self.same, self._before = now == self._before, now
 
     def screenshot(self):
         """The frame so far, as RGB, before ``finish``."""
@@ -196,6 +206,7 @@ class Pen:
             part = (np.maximum(line, shine) * 255).astype(np.uint8)
             part = np.vstack((part, part[:high // 2][::-1]))
             image = self._rings[key] = self.image(np.hstack((part, part[:, :wide // 2][:, ::-1])))
+        self._ringed.append((self._used, (key, x, y, alpha)))
         self._add(image, x - image.width / 2, y - image.height / 2, x + image.width / 2, y + image.height / 2, [self._tint(color, alpha) for color in colors])
 
     # -- text ----------------------------------------------------------------------------

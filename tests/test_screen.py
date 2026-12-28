@@ -74,7 +74,7 @@ def test_covers_of_apps_that_are_gone_or_changed_are_not_kept(show):
 @pytest.mark.parametrize("size", [(301, 64), (300, 65), (60, 60)])
 def test_the_frame_of_a_choice_is_made_of_mirror_images(size):
     pen, found = object.__new__(Pen), []
-    pen._rings, pen._add = {}, lambda *_: None
+    pen._rings, pen._ringed, pen._used, pen._add = {}, [], 0, lambda *_: None
     pen.image = lambda pixels: found.append(pixels) or SimpleNamespace(width=pixels.shape[1], height=pixels.shape[0])
     wide, high, radius, thick, glow, much = *size, 14, 4.0, 8.0, 14
     pen.ring(0, 0, wide, high, radius, [(255, 255, 255)] * 4, thick=thick, glow=glow)
@@ -965,3 +965,128 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     loud.there = False
     run(screen, 0.1)
     assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
+
+
+class Hours:
+    """A clock of its own, a display with 60 pictures a second, and events that come when they are due."""
+
+    def __init__(self, screen, monkeypatch):
+        self.now, self.last, self.due, self.drawn, finish = 100.0, 100.0, [], [], screen.pen.finish
+        self.start, self.screen = self.now, screen
+
+        def shown():
+            self.drawn.append(self.now)     # when it has been drawn. After that the program waits for the display
+            finish()
+            self.now = (int(self.now * 60 + 1e-6) + 1) / 60
+
+        monkeypatch.setattr(pygame.display, "flip", lambda: None)       # the real one waits for the real display
+        monkeypatch.setattr(screen.pen, "finish", shown)
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep))
+        monkeypatch.setattr(pygame.time, "Clock", lambda: self)
+        monkeypatch.setattr(pygame.event, "get", self.get)
+
+    def sleep(self, seconds):
+        self.now += max(seconds, 1e-4)
+
+    def tick(self, limit):
+        self.now = max(self.now, self.last + 1 / limit)
+        gone, self.last = self.now - self.last, self.now
+        return gone * 1000
+
+    def get(self):
+        news = [event for when, event in self.due if when <= self.now]
+        self.due = [(when, event) for when, event in self.due if when > self.now]
+        return news
+
+    def run(self, seconds, *events, act=lambda: None):
+        """First nothing happens for two seconds. Then ``act``, and events: (after how many seconds, event)."""
+        self.screen.result, begin, acts = None, self.now + 2, [act]
+        self.due += [(begin + when, event) for when, event in events]
+
+        def until():
+            if self.now >= begin and acts:
+                acts.pop()()
+            if self.now >= begin + seconds:
+                self.screen.result = "end", None
+
+        module.run(self.screen, until)
+        return begin
+
+    def rate(self, begin, end):
+        """Pictures a second between these two moments."""
+        return sum(begin <= when < end for when in self.drawn) / (end - begin)
+
+
+@pytest.fixture()
+def resting(show, monkeypatch):
+    """A home screen that nobody has touched for a while."""
+    hours = Hours(show(), monkeypatch)
+    hours.run(1)
+    return hours
+
+
+def test_half_the_pictures_are_enough_when_nothing_moves(resting):
+    screen, colors = resting.screen, []
+    real = screen.glow
+    assert 57 < resting.rate(resting.start, resting.start + 1)
+    begin = resting.run(2, act=lambda: setattr(screen, "glow", lambda look: colors.append(real(look)) or colors[-1]))
+    assert 28 < resting.rate(begin, begin + 2) < 32 and len(set(map(str, colors))) > 50, "the colors around what is chosen go on"
+    steps = [abs(p - q) for old, new in zip(colors, colors[1:], strict=False) for a, b in zip(old, new, strict=True) for p, q in zip(a, b, strict=True)]
+    assert max(steps) < 5, "and nobody sees steps in them"
+
+
+def test_a_stick_that_trembles_does_not_keep_it_busy(resting):
+    kinds = pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION
+    begin = resting.run(2, *((number / 200, SimpleNamespace(type=kinds[number % 2], value=(900, 0.03)[number % 2])) for number in range(400)))
+    assert 28 < resting.rate(begin, begin + 2) < 32
+
+
+STICK = SimpleNamespace(get_axis=lambda axis: 32767 if axis == pygame.CONTROLLER_AXIS_LEFTX else 0, name="Xbox Wireless Controller", quit=lambda: None)
+
+
+@pytest.mark.parametrize("what", ["key", "button", "stick", "finger"])
+@pytest.mark.parametrize("after", [0.001, 0.009, 0.017, 0.026])
+def test_whoever_does_something_is_not_made_to_wait(resting, what, after):
+    event = {"key": SimpleNamespace(type=pygame.KEYDOWN, key=pygame.K_RIGHT), "button": SimpleNamespace(type=pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT),
+             "stick": SimpleNamespace(type=pygame.CONTROLLERAXISMOTION, value=32767), "finger": SimpleNamespace(type=pygame.FINGERDOWN, x=0.5, y=0.99)}[what]
+    if what == "stick":
+        real = resting.get
+        pygame.event.get = lambda: [resting.screen.pads.pads.update({1: STICK}) or event for event in real()]      # taken back with the fixture
+    begin = resting.run(1, (after, event))
+    assert 28 <= resting.rate(begin - 0.5, begin) <= 32, "it was at rest"
+    first = next(when for when in resting.drawn if when >= begin + after)
+    assert first - begin - after <= 1 / 60 + module.NAP + 1e-6, "not longer than with 60 pictures a second"
+    assert 57 < resting.rate(first, first + 0.9)
+    assert what == "finger" or resting.screen.at > 0
+
+
+def test_what_a_phone_starts_is_not_made_to_wait(resting):
+    screen, asked = resting.screen, []
+    begin = resting.run(0.5, act=lambda: asked.append(resting.now) or screen.start(screen.apps[2]))
+    assert resting.rate(begin - 0.5, begin) < 32
+    assert next(when for when in resting.drawn if when >= asked[0]) - asked[0] < 0.005, "the very next picture"
+    assert 57 < resting.rate(asked[0], asked[0] + 0.4)
+
+
+@pytest.mark.parametrize("what", ["news", "bar", "row", "saver"])
+def test_all_that_moves_has_all_pictures(resting, what):
+    screen, real = resting.screen, resting.screen._draw_hints
+
+    def act():
+        if what == "news":
+            screen.news = ["Something is new", 0.3, ""]     # it fades
+        elif what == "bar":
+            screen._draw_hints = lambda look: real(look) or screen.pen.rect(100 + 20 * np.sin(screen.time), 700, 50, 4, (255, 255, 255))
+        elif what == "row":
+            screen.at = 5
+        else:
+            screen.settings.change(saver=1)
+            screen.pads.idle = 60.0
+
+    begin = resting.run(1, act=act)
+    assert resting.rate(begin - 0.5, begin) < 32 and 56 < resting.rate(begin + 0.05, begin + 0.55)
+
+
+def test_the_screen_saver_has_the_pictures_it_had(resting):
+    begin = resting.run(2, act=lambda: resting.screen.settings.change(saver=1) or setattr(resting.screen.pads, "idle", 63.0))
+    assert 28 < resting.rate(begin + 0.1, begin + 1.9) < 32

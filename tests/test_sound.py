@@ -316,7 +316,9 @@ def test_the_sound_to_judge_headphones_by():
 
 
 def test_the_test_sound_plays_once_at_a_time_and_to_its_end(ear, monkeypatch):
-    one, wait, calls = ear([*ALL[:-1], uses(HDMI), with_bluetooth(90, HEADPHONES, "My Headphones")]), threading.Event(), []
+    one, wait, calls = ear([*ALL[:-1], uses(HDMI)]), threading.Event(), []
+    one.settings.change(met=[HEADPHONES])       # or else a chime greets them, now or a moment later
+    one._take([with_bluetooth(90, HEADPHONES, "My Headphones")])
     monkeypatch.setattr(one, "_tell", lambda *command, data=None: calls.append(command) or wait.wait(5))
     one.test(one.near()["AA:00:00:00:00:11"])
     assert soon(lambda: calls) and one.testing
