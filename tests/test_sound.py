@@ -52,6 +52,9 @@ def ear(monkeypatch):
     yield ear
     for one in made:
         one.close()
+        one._jobs.put(lambda: None)     # wakes its thread, which would otherwise ask on into the next tests
+        one._worker.join(5)
+        assert not one._worker.is_alive()
 
 
 def chooses(node):
@@ -405,11 +408,17 @@ def test_the_test_sound_plays_once_at_a_time_and_to_its_end(ear, monkeypatch):
     one.test()
     wait.set()
     assert soon(lambda: not one.testing) and [call for call in calls if call[0] == "pw-cat"] == [("pw-cat", "--playback", "--target", HEADPHONES, "--rate", "24000", *sound.RAW, "-")]
-    given = []
-    monkeypatch.setattr(sound.subprocess, "run", lambda *_, timeout, **__: given.append(timeout))
+    given, here = [], threading.get_ident()
+
+    def run(command, timeout, **_):             # the thread of the sound looks after its output meanwhile, and asks too
+        if threading.get_ident() == here:
+            given.append((command[0], timeout))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(sound.subprocess, "run", run)
     Sound._tell("pw-cat", data=sound.sample())
     Sound._tell("wpctl")
-    assert given == [17.6, 8]
+    assert given == [("pw-cat", 17.6), ("wpctl", 8)]
 
 
 def test_a_display_with_speakers(tmp_path, monkeypatch):
