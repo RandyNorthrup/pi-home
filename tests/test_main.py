@@ -325,6 +325,9 @@ open(os.path.join(os.environ["PI_HOME_FILES"], "Games", "seen"), "w").write(page
 
 def test_apps_with_a_page_of_their_own_can_lead_to_the_picture(home, install, monkeypatch):
     test = app(install, "import os; open('said', 'w').write(os.environ.get('PI_HOME_WATCH_PAGE', 'nowhere'))")
+    end = time.monotonic() + 10
+    while not home.watch.port and time.monotonic() < end:       # here any free port, and the thread has to find it first. The real one is always the same
+        time.sleep(0.01)
     monkeypatch.setattr(type(home.watch), "on", True)
     assert not home.play(test) and (test.folder / "said").read_text() == f":{home.watch.port}/"
     monkeypatch.setattr(type(home.watch), "on", False)
