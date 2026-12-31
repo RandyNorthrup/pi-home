@@ -12,11 +12,12 @@ from pi_home.settings import Settings
 
 def test_every_folder_with_a_description_is_an_app(install, tmp_path):
     (install("Motion Studio", about="Visuals", cover="cover.jpg") / "cover.jpg").write_bytes(b"x")
-    install("arcade", environment={"A": "b"}, handover=True, packages=["python3-av", "libc++1"])
+    install("arcade", environment={"A": "b"}, handover=True, tells=True, packages=["python3-av", "libc++1"])
     (tmp_path / "apps" / "something else").mkdir()
     arcade, studio = apps.find()
     assert (arcade.id, arcade.name, arcade.environment, arcade.cover) == ("arcade", "arcade", {"A": "b"}, None)
     assert arcade.handover and arcade.packages == ("python3-av", "libc++1") and not studio.handover and not studio.packages
+    assert arcade.tells and not studio.tells
     assert (studio.id, studio.about, studio.cover) == ("motion-studio", "Visuals", (studio.folder / "cover.jpg").resolve())
 
 

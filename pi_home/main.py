@@ -42,7 +42,7 @@ log = logging.getLogger("pi_home")
 
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
-LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it, and counts as open even if it has promised to say so and has not
 OPENS = 2.5             # seconds until an app that says nothing about its buttons counts as open, from when it has got the display
 SHELF = 5.0             # seconds until the next look whether somebody has put an app into its folder, or taken it away
 
@@ -63,7 +63,7 @@ class Nearby(Around):
     def is_loading(self):
         """Whether the app that is on cannot hear a press yet. An app that says what its buttons do is ready when it says so."""
         home = self.home
-        return home.app is not None and (home.stage is not None or not home.said.data and time.monotonic() - home.given < OPENS)
+        return home.app is not None and (home.stage is not None or not home.said.data and time.monotonic() - home.given < (LOADING if home.app.tells else OPENS))
 
     def has_page(self):
         app = self.home.app

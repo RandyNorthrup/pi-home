@@ -44,7 +44,7 @@ def test_an_app_that_still_loads_hears_nobody(tmp_path, monkeypatch):
     home = SimpleNamespace(app=None, stage=(1, 2), said=Said(tmp_path), given=0.0)
     near = main.Nearby(home)
     assert not near.is_loading(), "the home screen hears everybody"
-    home.app, home.given = "Browser", 100.0
+    home.app, home.given = SimpleNamespace(tells=False), 100.0
     now[0] += 9
     assert near.is_loading(), "its picture is still there, however long that takes"
     home.stage, home.given = None, now[0]
@@ -55,6 +55,10 @@ def test_an_app_that_still_loads_hears_nobody(tmp_path, monkeypatch):
     assert near.is_loading()
     now[0] += main.OPENS
     assert not near.is_loading(), "many apps never say anything about it"
+    home.app = SimpleNamespace(tells=True)
+    assert near.is_loading(), "this one has promised to: Browser needs 4 seconds on a Raspberry Pi 3, and a press before that is lost"
+    now[0] += main.LOADING
+    assert not near.is_loading(), "but not for ever"
 
 
 @pytest.mark.parametrize("value", [None, [], "a", {"buttons": []}, {"way": "sideways"}, {"way": 3}])

@@ -30,7 +30,8 @@ is full. ``idle`` is a command like the first one, for work that takes hours. It
 uses the Raspberry Pi, and may be ended at any moment. See idle.py. ``folders`` are those that
 people fill with films, games and so on. See files.py. ``controls`` are the buttons that a phone
 shows for this app, see controls.py. ``"page": false`` says that it has no page of its own at port
-8080. Pi Home then keeps that address, and leads to the picture.
+8080. Pi Home then keeps that address, and leads to the picture. ``"tells": true`` says that the
+app writes what its buttons do (controls.py) as soon as it hears them, so a phone waits for that.
 ``"colors": {"ground": "#140d21", "accent": "#ff4fa0"}`` are those of the app, for the page of
 a phone that shows it: what is around the picture, and what somebody presses. The ground has
 to be a dark one.
@@ -85,6 +86,7 @@ class App:
     page: bool = True           # whether it has one of its own, for phones
     controls: dict | None = field(default=None, hash=False)
     colors: dict | None = field(default=None, hash=False)
+    tells: bool = False         # whether it says by itself when it hears a press
 
 
 def text(value, most):
@@ -177,7 +179,7 @@ def read(file):
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
     return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), *_read_cache(data.get("cache", []), name, kept), _read_idle(data.get("idle", []), name),
-               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")))
+               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")), data.get("tells") is True)
 
 
 def _named():

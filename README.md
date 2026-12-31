@@ -339,6 +339,7 @@ Such an app is started as soon as somebody chooses it, while its tile still grow
 - `film`: people only look at it. The buttons on the picture go after five seconds, and a tap brings them back.
 - `colors`: the page is dark and takes these two. `ground` lies around the picture, and `accent` is for what is pressed.
 - `page`: `false` says that your app has no page of its own at port 8080. The address of the Raspberry Pi then leads to the picture.
+- `tells`: `true` promises that your app writes its `controls` as soon as it hears a press, in the way that comes next. Until then the buttons on the phone stay pale. Without it, they are ready 2.5 seconds after your app has got the display.
 
 If this changes while your app runs, write the new `controls` as JSON into the file that `PI_HOME_CONTROLS` names. Write another file beside it first and rename that, so that nobody reads half of it. `"typing": true` in there brings up the keyboard of the phone. Add `"secret": true` while the text is a password: the phone then hides what somebody types, and its keyboard does not learn it. Say only yes or no there, never anything about the text, because every device in the network can read these buttons. And `"page": true` tells that your app needs port 8080 from now on. If your app has a page of its own, put a link to the picture on it: `PI_HOME_WATCH_PAGE` is what comes behind the address of the Raspberry Pi, such as `:8082/`. It is missing while somebody has turned that off.
 
