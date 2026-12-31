@@ -156,6 +156,18 @@ def test_while_the_chosen_one_is_missing_the_tv_fills_in(ear):
         one._take([uses(HDMI)])
 
 
+def test_a_chosen_tv_that_is_not_there_gets_no_sound(ear):
+    """Linux refuses to play there. A display that says that it takes no sound is another matter: then people may know better."""
+    Settings().change(sound=HDMI)
+    one = ear([*ALL[:-1], uses(HDMI)], speakers=False)
+    assert one.wanted.node == HDMI, "somebody knows better than the display"
+    for tv, node in (None, HDMI), (None, JACK), (False, JACK), (False, HDMI), (None, HDMI), (None, JACK), (True, HDMI):      # only what it says twice counts
+        one.tv = tv
+        one._look()
+        assert one.wanted.node == node
+    assert Settings().sound == HDMI
+
+
 def test_a_display_that_takes_no_sound(ear):
     """Then nobody has to guess why it is quiet."""
     one = ear([*ALL[:-1], uses(JACK)], speakers=False)

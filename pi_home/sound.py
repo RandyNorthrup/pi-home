@@ -200,7 +200,7 @@ class Sound(threading.Thread):
         super().__init__(daemon=True, name="sound")
         self.settings, self.now, self.note = settings, Now(), ""        # note: what a button has done, for the display
         self.news, self._told = None, ""        # news: a new ``line`` that the display has not shown yet
-        self._speakers, self._heard, self._deaf = speakers, speakers(), 0       # heard: what the display says about its speakers. deaf: how often in a row it has not said that it has any
+        self._speakers, self._heard, self._last = speakers, speakers(), True    # heard: what the display says about its speakers. last: what it said at the last look
         self._things, self._jobs, self._over, self._listener = {}, queue.SimpleQueue(), threading.Event(), None
         self._aim = None        # (node, level, muted, since when) that has been asked for
         self._asked = 0.0       # when PipeWire was last told which output to use
@@ -306,8 +306,11 @@ class Sound(threading.Thread):
     # -- which output -------------------------------------------------------------------------
     @property
     def chosen(self):
-        """The one that somebody has chosen, as long as it is there. Headphones are chosen by switching them on. None: this program chooses."""
-        there = {output.node: output for output in self.now.outputs}
+        """The one that somebody has chosen, as long as it is there. Headphones are chosen by switching them on. None: this program chooses.
+
+        Without any display, the output of HDMI is only there by name: Linux refuses to play there, so nobody would hear anything.
+        """
+        there = {output.node: output for output in self.now.outputs if output.kind != "hdmi" or self._heard is not None}
         return next((there[node] for node in (*self._guests, self.settings.sound) if node in there), None)
 
     @property
@@ -326,8 +329,8 @@ class Sound(threading.Thread):
     def _look(self):
         """A display may have come or gone. While it changes its picture, it says nothing for a moment. So that only counts the second time."""
         heard = self._speakers()
-        self._deaf = 0 if heard else self._deaf + 1
-        if heard != self._heard and (heard or self._deaf > 1):
+        sure, self._last = heard or heard == self._last, heard
+        if heard != self._heard and sure:
             self._heard, self._asked = heard, 0.0
         self._settle()
 
