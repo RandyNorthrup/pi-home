@@ -74,7 +74,6 @@ class Pen:
 
     def __init__(self, *, hidden=False):
         self.gl = gl = G.open_context(W, H, hidden=hidden)
-        pygame.mouse.set_visible(False)     # the arrow of the system would lie in a corner all the time. Whoever uses a mouse sees the pointer of the home screen
         log.info("renderer: %s", gl.glGetString(G.RENDERER).decode(errors="replace"))
         self._main = self.program(_VERTEX, _FRAGMENT, (b"a_pos", b"a_uv", b"a_rgba"))
         self.resume()
