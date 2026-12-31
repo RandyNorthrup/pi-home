@@ -509,6 +509,15 @@ const scenes = {
     said.push(pi.asked.filter((one) => one.what === "loud" && Object.keys(one.with || {}).length).length);
   },
   /* A phone on its side: the bar lies on the picture of a game, so it goes away. */
+  async loads() {
+    await pass(1);
+    const note = (when) => said.push([when, document.body.classList.contains("loading"), parts.what.textContent]);
+    note("loading");
+    await tell({ loading: false });
+    note("ready");
+    await tell({ app: "", loading: true });
+    note("home, whatever it says");
+  },
   async bar() {
     await pass(1);
     Object.assign(parts.look, { clientWidth: 844, clientHeight: 390 });

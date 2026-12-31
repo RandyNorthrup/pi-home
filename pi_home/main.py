@@ -43,6 +43,7 @@ log = logging.getLogger("pi_home")
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
 LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+OPENS = 2.5             # seconds until an app that says nothing about its buttons counts as open, from when it has got the display
 SHELF = 5.0             # seconds until the next look whether somebody has put an app into its folder, or taken it away
 
 
@@ -58,6 +59,11 @@ class Nearby(Around):
             return self.home.said.controls(app.controls)
         keys = stage[0].keys if stage is not None else None
         return HOME if keys is None else {**TYPING, "secret": keys.private}
+
+    def is_loading(self):
+        """Whether the app that is on cannot hear a press yet. An app that says what its buttons do is ready when it says so."""
+        home = self.home
+        return home.app is not None and (home.stage is not None or not home.said.data and time.monotonic() - home.given < OPENS)
 
     def has_page(self):
         app = self.home.app
@@ -93,6 +99,7 @@ class Home:
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
         self.app, self.said = None, Said()      # the app that is on, and what it says about its buttons
+        self.given = 0.0        # when that app has got the display
         self.early = None       # (app, line, when it began) of an app that loads already while its tile still grows
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.pictures = {}      # of the apps, see Screen. They stay in memory while an app is on, about 0.6 MB each
@@ -290,8 +297,8 @@ class Home:
         log.info("starting %s", app.name)
         self.button.pressed.clear()
         self.said.forget()
-        self.app = app
-        began, self.child = time.monotonic(), None
+        self.given = began = time.monotonic()
+        self.app, self.child = app, None
         try:
             self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
             self.ahead.play(app, self.child.pid)
@@ -368,6 +375,7 @@ class Home:
                 pygame.event.get()
                 screen.wait(dt)
                 screen.pen.finish()
+        self.given = time.monotonic()
         self.leave()
         with contextlib.suppress(OSError):
             line.send(b".")

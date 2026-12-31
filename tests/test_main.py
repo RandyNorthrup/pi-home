@@ -94,6 +94,7 @@ def test_the_picture_of_an_app_stays_until_the_app_is_ready(home, install):
 
         def wait(self, _dt):
             seen.append("wait")
+            assert near.is_loading()
 
         def finish(self):
             answer = test.folder / "answer"
@@ -103,8 +104,9 @@ def test_the_picture_of_an_app_stays_until_the_app_is_ready(home, install):
             seen.append("close")
 
     pygame.display.init()
-    home.stage = Screen(), Screen()
-    assert home.play(test) == "" and home.stage is None
+    home.stage, near, before = (Screen(), Screen()), main.Nearby(home), time.monotonic()
+    assert home.play(test) == "" and home.stage is None and not near.is_loading()
+    assert home.given >= before + 0.4, "it counts from when the app has got the display, and not from its start"
     assert (test.folder / "answer").read_bytes() == b"." and len(seen) > 5 and seen[-2:] == ["close", "close"] and set(seen[:-2]) == {"wait"}
 
 

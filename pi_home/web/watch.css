@@ -112,6 +112,7 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .over #tools [aria-pressed=true] { color: var(--over); }
 #extra .pills { display: flex; gap: 6px; }
 #pad, #extra { transition: opacity .25s; }
+.loading :is(#pad, #extra) { opacity: .35; }     /* the app does not hear anybody yet */
 .over.still :is(#pad, #extra) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
 .over.away #tools { translate: 0 -120%; opacity: 0; visibility: hidden; transition: translate .25s, opacity .25s, visibility 0s .25s; }
 .over #edge { position: absolute; z-index: 2; top: 0; left: 50%; width: 150px; height: calc(22px + env(safe-area-inset-top)); translate: -50%; touch-action: manipulation; }

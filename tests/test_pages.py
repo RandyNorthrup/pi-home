@@ -15,7 +15,7 @@ NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="there is no Node.js")
 
 
-NEWS = {"on": True, "app": "", "page": False, "hands": True, "display": True, "real": [], "controls": HOME, "colors": None, "asking": False, "came": 0, "hotspot": "", "supply": []}
+NEWS = {"on": True, "app": "", "page": False, "hands": True, "display": True, "real": [], "controls": HOME, "loading": False, "colors": None, "asking": False, "came": 0, "hotspot": "", "supply": []}
 NINTENDO = read({"name": "Super Nintendo", "buttons": {"a": "B", "b": "A", "x": "Y", "y": "X", "lb": "L", "rb": "R", "select": "Select", "start": "Start"}})
 
 
@@ -224,6 +224,11 @@ def test_nothing_covers_the_points_of_a_game():
     assert seen == {
         "a menu says nothing about it": True, "a game begins": False, "four seconds": False, "six seconds": True, "the line, upright": "", "turned": False, "a second after a press": True,
         "a touch on the line": False, "it can be read": False, "and goes again": True, "it also goes while somebody plays all the time": True}
+
+
+def test_the_buttons_are_pale_while_an_app_is_loading():
+    _, said = visit("watch", "loads", app="Browser", loading=True, controls=NINTENDO)
+    assert said == [["loading", True, "Browser is starting"], ["ready", False, "Browser: Super Nintendo"], ["home, whatever it says", False, "Pi Home"]]
 
 
 def test_in_a_film_the_buttons_go_and_a_tap_brings_them_back():
