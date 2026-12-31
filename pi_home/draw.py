@@ -32,6 +32,14 @@ void main() { gl_FragColor = texture2D(t0, uv) * rgba; }
 """
 
 
+def covers(word):
+    """How much of each pixel the letters cover, from 0 to 255. array_alpha of pygame takes ten times as long, and a new page has many words at once."""
+    try:
+        return pygame.surfarray.pixels_alpha(word).T.copy()
+    except ValueError:      # without an alpha of its own
+        return pygame.surfarray.array_alpha(word).T
+
+
 class Image:
     """A picture on the graphics chip."""
 
@@ -241,7 +249,7 @@ class Pen:
         if image is None:
             word = self._font(size, bold).render(text, True, (255, 255, 255))
             alpha = np.zeros((word.get_height() + 2, word.get_width() + 2), np.uint8)
-            alpha[1:-1, 1:-1] = pygame.surfarray.array_alpha(word).T
+            alpha[1:-1, 1:-1] = covers(word)
             image = self._words[key] = self.image(alpha)
             if len(self._words) > 80:
                 _, old = self._words.popitem(last=False)
