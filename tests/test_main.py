@@ -12,21 +12,14 @@ import pygame
 import pytest
 
 from pi_home import apps, main, network
-from pi_home.main import Home
 from pi_home.settings import Settings
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="groups of processes")
 
 
 @pytest.fixture()
-def home():
-    home = Home(Settings(), port=0, hidden=True)
-    yield home
-    home.over.set()
-    home.button.close()
-    home.store.close()
-    home.desk.close()
-    home.watch.close()
+def home(whole):
+    return whole()
 
 
 def app(install, code, **facts):
@@ -305,15 +298,14 @@ def test_ending_is_a_signal(home):
         assert home.over.wait(1)
 
 
-def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
+def test_apps_are_told_where_the_network_is(install, whole, monkeypatch, tmp_path):
     monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(main.Keeper, "start", lambda self: None)
     network.REDIRECT.write_text("")
-    home = Home(Settings(), port=0, hidden=True)
+    home = whole()
     test = app(install, "import os; open('said', 'w').write(os.environ['PI_HOME_NETWORK'])")
     assert not home.play(test) and (test.folder / "said").read_text() == str(tmp_path / "pi_home_network.json")
     assert home.door is not None
-    home.button.close()
 
 
 def test_apps_are_told_where_the_files_are_and_how_a_phone_brings_more(home, install):

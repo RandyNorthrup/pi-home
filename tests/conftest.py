@@ -42,6 +42,27 @@ def own_world(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
+def whole():
+    """``whole()`` makes all of Pi Home without a display. Its threads end with the test: one that went on would clean up, for example, in the middle of another test."""
+    from pi_home.main import Home
+    homes = []
+
+    def begin(file=None):
+        homes.append(Home(settings.Settings(file) if file else settings.Settings(), port=0, hidden=True))
+        return homes[-1]
+    yield begin
+    for home in homes:
+        home.over.set()
+        home.button.close()
+        parts = home.store, home.storage, home.desk, home.watch, home.ahead
+        for part in parts:
+            part.close()
+        for thread in parts[:2]:
+            if thread.ident:
+                thread.join(10)
+
+
+@pytest.fixture()
 def link():
     """Makes a link to a folder. Windows lets everybody make only its second kind."""
     def link(path, target):

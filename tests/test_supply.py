@@ -10,9 +10,7 @@ import pytest
 from test_screen import look, press, run, show  # noqa: F401  a fixture
 
 from pi_home import apps, supply
-from pi_home.main import Home
 from pi_home.server import Page
-from pi_home.settings import Settings
 from pi_home.supply import Draw, Supply, draws
 
 
@@ -205,9 +203,9 @@ def test_in_the_settings(show, alarm, plug):  # noqa: F811
     assert "Power supply" not in [choice.label for choice in screen.panel.choices]
 
 
-def test_an_app_that_has_suffered_is_told_once(alarm, monkeypatch, tmp_path):
-    monkeypatch.setattr("pi_home.main.Supply", lambda: SimpleNamespace(start=lambda: None, suffered=lambda since: 30.0))
-    home = Home(Settings(tmp_path / "s.json"), port=0, hidden=True)
+def test_an_app_that_has_suffered_is_told_once(alarm, whole, monkeypatch, tmp_path):
+    monkeypatch.setattr("pi_home.main.Supply", lambda: SimpleNamespace(start=lambda: None, suffered=lambda since: 30.0, low=False))
+    home = whole(tmp_path / "s.json")
     app = SimpleNamespace(id="x", name="Racing", command=["python", "-c", "pass"], environment={}, folder=tmp_path, handover=False)
     assert not home.play(app)
     assert home.weak[:2] == ("Racing", 30.0)
