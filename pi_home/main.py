@@ -119,6 +119,7 @@ class Home:
         self.button.start()
         if self.door is not None:
             self.door.free = self._is_free
+        self.plug = presence.Plug()
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
         if system.is_old():
             system.renew(self._renewed)
@@ -179,6 +180,7 @@ class Home:
         def ask():
             nonlocal changes
             now = self.store.now
+            self.plug.look()
             self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming() or self.ahead.reading), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
             if screen.leaving is not None and self.early is None:
                 self.early = self._begin(screen.leaving[0], early=True)
@@ -218,6 +220,7 @@ class Home:
         """Give the display and the port of the page away. The app needs both."""
         if self.stage is not None:
             (screen, page), self.stage = self.stage, None
+            self.plug.rest()
             screen.close()
             page.close()
 

@@ -1,10 +1,16 @@
 """What is plugged in at the moment: a display, and controllers."""
 
+import contextlib
 import functools
+import logging
+import os
 from pathlib import Path
 import re
 import struct
+import threading
 import time
+
+log = logging.getLogger(__name__)
 
 SCREENS = Path("/sys/class/drm")
 INPUTS = Path("/proc/bus/input/devices")
@@ -12,6 +18,11 @@ WORD = struct.calcsize("l") * 8         # bits in each number of that list
 TV = 0x1E                               # the bus of the line to a TV. It is always there, with or without a remote control
 LETTERS, TOUCHED, DIRECT = frozenset({16, 28, 30, 57}), 0x14A, 1        # Q, Enter, A and space. A finger is down. It lies on the picture
 PARTS = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con|motion sensors", re.IGNORECASE)
+
+CARDS, OPEN = "/dev/dri/card", Path("/proc/self/fd")
+CONNECTOR = struct.Struct("4Q12I")       # drm_mode_get_connector in drm_mode.h of Linux: four addresses, how many modes, properties and encoders, the encoder, the connector ...
+GET_CONNECTOR = 0xC0000000 | CONNECTOR.size << 16 | 0x64 << 8 | 0xA7
+AGAIN = 10.0                            # seconds until the next look at what is plugged in
 
 FIRST = 900.0                           # seconds after the power came in which somebody without a display may still be looking for the way in
 
@@ -34,6 +45,58 @@ def display():
         if there and (maker or "HDMI" not in place.name):
             return True
     return not known
+
+
+def look_again():
+    """Let Linux read anew what is plugged in at HDMI. Only the program that has the display at the moment can ask for that.
+
+    Linux does so by itself only when a program begins to draw. A TV that comes later is not known then: phones need
+    no code as if nobody could see one, and no sound goes there, because Linux thinks that it has no speakers.
+    """
+    numbers = []
+    for place in SCREENS.glob("card*-HDMI*"):
+        with contextlib.suppress(OSError, ValueError):
+            numbers.append(int((place / "connector_id").read_text()))
+    if not numbers:
+        return
+    import fcntl
+    for line in OPEN.iterdir():
+        with contextlib.suppress(OSError):      # one that is not open any more, or a card without a display
+            if os.readlink(line).startswith(CARDS):
+                for number in numbers:          # "0 modes" means: look for yourself. Who does not have the display gets the old answer
+                    fcntl.ioctl(int(line.name), GET_CONNECTOR, bytearray(CONNECTOR.pack(*[0] * 8, number, *[0] * 7)))
+
+
+class Plug:
+    """As long as nothing is known about a display at HDMI, look again every few seconds.
+
+    That happens beside the pictures, because it takes a while. Once a display has told who it is, nobody asks any
+    more: an answer that gets lost on the way would only take its sound away.
+    """
+
+    def __init__(self, look=look_again, *, clock=time.monotonic):
+        self._look, self._clock, self._next, self._work = look, clock, 0.0, None
+
+    def look(self):
+        """Call this often, but only while the display is ours."""
+        if self._clock() >= self._next and (self._work is None or not self._work.is_alive()):
+            self._next = self._clock() + AGAIN
+            if speakers() is None:
+                self._work = threading.Thread(target=self._again, name="plug", daemon=True)
+                self._work.start()
+
+    def _again(self):
+        try:
+            self._look()
+        except OSError as error:
+            log.info("cannot look what is plugged in: %s", error)
+        if speakers() is not None:
+            log.info("a display has been plugged in")
+
+    def rest(self):
+        """Wait until nobody looks any more. The next program gets the display only after that."""
+        if self._work is not None:
+            self._work.join(3)
 
 
 def speakers():

@@ -1,5 +1,9 @@
 """What is plugged in, as Linux tells it."""
 
+import struct
+import sys
+from types import SimpleNamespace
+
 import pytest
 
 from pi_home import presence
@@ -100,3 +104,51 @@ def test_what_somebody_has_in_the_hands(tmp_path, monkeypatch, device, kind):
     monkeypatch.setattr(presence, "WORD", 64)
     (tmp_path / "devices").write_text(device, encoding="utf-8")
     assert presence.inputs() == ((kind,) if kind else ())
+
+
+@pytest.fixture
+def cable(tmp_path, monkeypatch):
+    """A line to a TV. What is written to ``edid`` is what the TV says about itself."""
+    (tmp_path / "card0-HDMI-A-1").mkdir()
+    for name, words in ("status", b"connected"), ("edid", b""), ("connector_id", b"35"):
+        (tmp_path / "card0-HDMI-A-1" / name).write_bytes(words)
+    monkeypatch.setattr(presence, "SCREENS", tmp_path)
+    return tmp_path / "card0-HDMI-A-1" / "edid"
+
+
+def test_a_tv_that_comes_later_is_noticed_and_then_left_alone(cable):
+    now, looks = SimpleNamespace(time=0.0), []
+
+    def look():
+        looks.append(now.time)
+        if now.time >= 20:
+            cable.write_bytes(b"\0\xff")
+    plug = presence.Plug(look, clock=lambda: now.time)
+    while now.time < 60:
+        plug.look()
+        plug.rest()
+        now.time += 0.5
+    assert looks == [0, 10, 20], "not in every picture, and not any more as soon as the TV has said something"
+    assert presence.display()
+
+
+def test_no_right_to_look_is_no_reason_to_stop(cable):
+    def look():
+        raise PermissionError("not yours")
+    plug = presence.Plug(look, clock=lambda: 0.0)
+    plug.look()
+    plug.rest()
+    assert cable.read_bytes() == b""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs the numbers of Linux")
+def test_linux_is_asked_for_a_fresh_look_at_the_right_line(cable, tmp_path, monkeypatch):
+    import fcntl
+    asked, lines = [], tmp_path / "fd"
+    lines.mkdir()
+    for number, place in (3, "/dev/dri/card0"), (4, "/dev/dri/renderD128"), (5, "/dev/null"):
+        (lines / str(number)).symlink_to(place)
+    monkeypatch.setattr(presence, "OPEN", lines)
+    monkeypatch.setattr(fcntl, "ioctl", lambda line, what, words: asked.append((line, what, struct.unpack("4Q12I", words))))
+    presence.look_again()
+    assert asked == [(3, 0xC05064A7, (0, 0, 0, 0, 0, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0))]
