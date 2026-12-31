@@ -112,6 +112,7 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .over #tools [aria-pressed=true] { color: var(--over); }
 #extra .pills { display: flex; gap: 6px; }
 #pad, #extra { transition: opacity .25s; }
+.loading :is(#pad, #extra) { opacity: .35; }     /* the app does not hear anybody yet */
 .over.still :is(#pad, #extra) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
 .over.away #tools { translate: 0 -120%; opacity: 0; visibility: hidden; transition: translate .25s, opacity .25s, visibility 0s .25s; }
 .over #edge { position: absolute; z-index: 2; top: 0; left: 50%; width: 150px; height: calc(22px + env(safe-area-inset-top)); translate: -50%; touch-action: manipulation; }
@@ -130,7 +131,7 @@ body:not(.writing) #strip:not(.asked) #strip-off { display: none; }
 .over #pad .left { grid-area: 1 / 1; align-items: start; }
 .over #pad .right { grid-area: 1 / 3; align-items: end; }
 .over #pad .top { width: max(var(--s), 128px); }
-.over:not(.away) #pad.tight .pills { visibility: hidden; }      /* the bar has this place while it is there */
+.over:not(.away) #pad .pills.under { visibility: hidden; }      /* the bar has this place while it is there */
 .over #pad button, .over #pad .stick { background: var(--glass); color: #fff; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .28); }
 .over #pad .cross path { fill: var(--glass); stroke: rgb(255 255 255 / .28); stroke-width: 1; }
 .over #pad .cross .arrow, .over #pad .stick b { fill: #fff; stroke: none; background: #fff; }

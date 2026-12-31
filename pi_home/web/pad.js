@@ -269,6 +269,8 @@ function arrange() {
   const size = Math.max(84, Math.floor(is("low") ? most : Math.min(most, room(tight))));
   pad.style.setProperty("--s", `${size}px`);
   $("look").style.setProperty("--column", `${Math.max(size * Math.max(1, wide), tops === 1 ? 128 : 0) + 2 * GAP}px`);
+  const under = pad.getBoundingClientRect().top + TOOLS;       // the bar lies on the picture, and on whatever reaches as far up
+  for (const one of pad.querySelectorAll(".pills")) one.classList.toggle("under", over && one.getBoundingClientRect().top < under);
   const stack = pad.querySelector(".stack");
   if (!stack?.children) return;
   const others = [...stack.parentElement?.children || []].reduce((sum, one) => sum + (one === stack ? 0 : one.offsetHeight + GAP), 0);

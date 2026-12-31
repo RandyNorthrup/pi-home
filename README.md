@@ -54,9 +54,9 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows codes for the camera of the phone, and they follow the network. Without a hotspot, there is one code, for the page. With a hotspot beside your Wi-Fi, the first code is for phones that are in your Wi-Fi already, and the two on the right are for all others: join the hotspot, then open the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day. Should the system itself ever fail, the Raspberry Pi starts again by itself after ten seconds. Nobody has to pull the plug.
 
-**The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, YouTube then shows its first row after 8 seconds instead of 19, and after 16 if you press at once. Cinema is there after 6 seconds instead of 12. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
+**The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, two large apps were there after 8 seconds instead of 19 and after 6 instead of 12. If you press at once, the first of them takes 16. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
 
 **Screen saver:** after three minutes without a touch the picture turns black, and light wanders through it: northern lights, a ribbon of fine threads, drops of color that melt into each other. The scenes take turns. Nothing stays in its place, which spares projectors, above all those with a laser, and displays that burn in.
 
@@ -151,7 +151,7 @@ With too little power a Raspberry Pi slows down to less than half. Shows and gam
 
 Nothing appears in front of an app that is running.
 
-1. **Begin with the power supply.** Use one that is made for your Raspberry Pi. With the good charger of a tablet, a 3 B+ came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. A long or thin cable takes voltage away as well, so try *Test the power* after each change.
+1. **Begin with the cable and the power supply.** Use a supply that is made for your Raspberry Pi, and a short cable. A 3 B+ at the 20 W charger of a tablet came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. It was the cable: with another one at the same charger, the voltage held. Many chargers for phones are too weak by themselves, though. So change one thing, try *Test the power*, and then change the next.
 2. **Then give webcams, audio interfaces and disks a USB hub with its own power supply.** Each of them may draw 500 mA or more.
 
 | Model | Power supply | For all USB devices together |
@@ -215,7 +215,7 @@ If a new version of Pi Home needs a change in the system, it runs its installer 
 
 *Settings → Storage* shows what takes the room on the card, the largest first: every app, every folder with your files, and the system. The first time it counts for a while. After that it only looks at what has changed.
 
-- **An app** has three parts: the app itself, what it remembers, and its cache, which comes back by itself. *Clear the cache* only takes the last one. An app may have something that it needs hours to make again, such as *Pictures of games* in Arcade. That has a line of its own, a question tells what you lose before it goes, and *Clean up* never takes it.
+- **An app** has three parts: the app itself, what it remembers, and its cache, which comes back by itself. *Clear the cache* only takes the last one. An app may have something that it needs hours to make again, such as the pictures of a large collection. That has a line of its own, a question tells what you lose before it goes, and *Clean up* never takes it.
 - **A folder** shows its files, the largest first. Mark what should go, and choose *Delete*. It cannot be undone, so a question names what goes. With a controller, right leads from the files to the buttons below, and left leads back.
 - **Clean up** says what it frees before it begins: packages that are installed already, leftovers of interrupted downloads, programs that no app needs any more, old logs, and caches. Your files, what apps remember, Wi-Fis and paired devices always stay.
 
@@ -339,6 +339,7 @@ Such an app is started as soon as somebody chooses it, while its tile still grow
 - `film`: people only look at it. The buttons on the picture go after five seconds, and a tap brings them back.
 - `colors`: the page is dark and takes these two. `ground` lies around the picture, and `accent` is for what is pressed.
 - `page`: `false` says that your app has no page of its own at port 8080. The address of the Raspberry Pi then leads to the picture.
+- `tells`: `true` promises that your app writes its `controls` as soon as it hears a press, in the way that comes next. Until then the buttons on the phone stay pale. Without it, they are ready 2.5 seconds after your app has got the display.
 
 If this changes while your app runs, write the new `controls` as JSON into the file that `PI_HOME_CONTROLS` names. Write another file beside it first and rename that, so that nobody reads half of it. `"typing": true` in there brings up the keyboard of the phone. Add `"secret": true` while the text is a password: the phone then hides what somebody types, and its keyboard does not learn it. Say only yes or no there, never anything about the text, because every device in the network can read these buttons. And `"page": true` tells that your app needs port 8080 from now on. If your app has a page of its own, put a link to the picture on it: `PI_HOME_WATCH_PAGE` is what comes behind the address of the Raspberry Pi, such as `:8082/`. It is missing while somebody has turned that off.
 

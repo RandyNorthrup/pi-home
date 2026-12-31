@@ -42,7 +42,9 @@ log = logging.getLogger("pi_home")
 
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
-LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it, and counts as open even if it has promised to say so and has not
+OPENS = 2.5             # seconds until an app that says nothing about its buttons counts as open, from when it has got the display
+SHELF = 5.0             # seconds until the next look whether somebody has put an app into its folder, or taken it away
 
 
 class Nearby(Around):
@@ -57,6 +59,11 @@ class Nearby(Around):
             return self.home.said.controls(app.controls)
         keys = stage[0].keys if stage is not None else None
         return HOME if keys is None else {**TYPING, "secret": keys.private}
+
+    def is_loading(self):
+        """Whether the app that is on cannot hear a press yet. An app that says what its buttons do is ready when it says so."""
+        home = self.home
+        return home.app is not None and (home.stage is not None or not home.said.data and time.monotonic() - home.given < (LOADING if home.app.tells else OPENS))
 
     def has_page(self):
         app = self.home.app
@@ -92,6 +99,7 @@ class Home:
         self.settings, self.port, self.hidden = settings, port, hidden
         self.over, self.wanted, self.child = threading.Event(), None, None      # wanted: the app that a phone has asked for
         self.app, self.said = None, Said()      # the app that is on, and what it says about its buttons
+        self.given = 0.0        # when that app has got the display
         self.early = None       # (app, line, when it began) of an app that loads already while its tile still grows
         self.stage = None       # the home screen and its page, while they show the picture of an app that is loading
         self.pictures = {}      # of the apps, see Screen. They stay in memory while an app is on, about 0.6 MB each
@@ -119,6 +127,7 @@ class Home:
         self.button.start()
         if self.door is not None:
             self.door.free = self._is_free
+        self.plug = presence.Plug()
         self.notice, self.stale = "", False         # what somebody has to do, for the home screen, and whether it has to start again
         if system.is_old():
             system.renew(self._renewed)
@@ -176,14 +185,20 @@ class Home:
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply)
         screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, idle=self.idle, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
+        shelved, look = shelf.stamp(), time.monotonic() + SHELF
+
         def ask():
-            nonlocal changes
-            now = self.store.now
+            nonlocal changes, shelved, look
+            now, by_hand = self.store.now, False
+            if time.monotonic() > look and not now.waiting and screen.leaving is None:
+                before, shelved, look = shelved, shelf.stamp(), time.monotonic() + SHELF
+                by_hand = shelved != before
+            self.plug.look()
             self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming() or self.ahead.reading), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
             if screen.leaving is not None and self.early is None:
                 self.early = self._begin(screen.leaving[0], early=True)
             self.ahead.choose(screen.tile, busy=bool(now.waiting) or self.files.coming() or self.idle.works)
-            if now.changes != changes and screen.leaving is None:
+            if (now.changes != changes or by_hand) and screen.leaving is None:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
                 page.renew(found)
@@ -218,6 +233,7 @@ class Home:
         """Give the display and the port of the page away. The app needs both."""
         if self.stage is not None:
             (screen, page), self.stage = self.stage, None
+            self.plug.rest()
             screen.close()
             page.close()
 
@@ -281,8 +297,8 @@ class Home:
         log.info("starting %s", app.name)
         self.button.pressed.clear()
         self.said.forget()
-        self.app = app
-        began, self.child = time.monotonic(), None
+        self.given = began = time.monotonic()
+        self.app, self.child = app, None
         try:
             self.child = subprocess.Popen(app.command, cwd=app.folder, stdin=subprocess.DEVNULL, env=environment, **group)
             self.ahead.play(app, self.child.pid)
@@ -359,6 +375,7 @@ class Home:
                 pygame.event.get()
                 screen.wait(dt)
                 screen.pen.finish()
+        self.given = time.monotonic()
         self.leave()
         with contextlib.suppress(OSError):
             line.send(b".")

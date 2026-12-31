@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 from pi_home import apps, idle, main
-from pi_home.main import Home
 from pi_home.settings import Settings
 
 SLOW = """import json, os, pathlib, time
@@ -402,11 +401,11 @@ def test_heat_and_memory_are_read_from_the_system(tmp_path, monkeypatch):
     assert idle.heat() == 58.534 and idle.memory() == 512000 << 10
 
 
-def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install, monkeypatch, tmp_path):
+def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install, whole, monkeypatch):
     folder = work(install)
     monkeypatch.setattr(idle, "heat", lambda: 50.0)
     monkeypatch.setattr(idle, "memory", lambda: 1 << 40)
-    home, children = Home(Settings(), port=0, hidden=True), []
+    home, children = whole(), []
 
     class Stage:
         leaving = panel = shop = result = tile = None
@@ -440,13 +439,6 @@ def test_the_home_screen_lets_them_work_until_somebody_chooses_something(install
 
     monkeypatch.setattr(main, "Screen", Stage)
     monkeypatch.setattr(main, "run", frames)
-    try:
-        assert home.show(apps.find(), "", "")[0] == "start"
-        assert home.idle.child is None and children[0].poll() is not None, "the app that comes has the Raspberry Pi for itself"
-        assert not home.ahead._done, "the work may have pushed it out of the memory"
-    finally:
-        home.over.set()
-        home.button.close()
-        home.store.close()
-        home.desk.close()
-        home.watch.close()
+    assert home.show(apps.find(), "", "")[0] == "start"
+    assert home.idle.child is None and children[0].poll() is not None, "the app that comes has the Raspberry Pi for itself"
+    assert not home.ahead._done, "the work may have pushed it out of the memory"

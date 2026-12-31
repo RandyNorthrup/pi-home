@@ -344,8 +344,9 @@ function learn(fresh) {
   layout = now.controls;
   dress(now.colors);
   document.body.dataset.app = playing;
+  document.body.classList.toggle("loading", Boolean(playing && now.loading));        // a press would do nothing yet
   $("home").hidden = !playing || !hands;
-  $("what").textContent = playing ? layout.name && layout.name !== playing ? `${playing}: ${layout.name}` : playing : "Pi Home";
+  $("what").textContent = playing && now.loading ? `${playing} is starting` : playing ? layout.name && layout.name !== playing ? `${playing}: ${layout.name}` : playing : "Pi Home";
   document.title = playing || "Pi Home";
   $("own").hidden = !playing || !now.page;
   $("own").textContent = `The page of ${playing} for this device`;

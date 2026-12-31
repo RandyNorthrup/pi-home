@@ -292,6 +292,10 @@ def pressed(words):
 class Around:
     """What the page needs from the rest of the program. This one stands for a Raspberry Pi where nothing is on."""
 
+    def is_loading(self):
+        """Whether the app that is on cannot hear a press yet."""
+        return False
+
     def controls(self):
         """The buttons for what is on the display (see controls.py)."""
         return HOME
@@ -398,7 +402,7 @@ class Watch:
             real.add("remote")
         return {
             "on": self.on, "app": self.playing, "page": self.around.has_page(), "hands": self.hands.there, "display": self.display, "real": sorted(real),
-            "controls": self.around.controls(), "colors": self.around.colors(), "asking": self.door is not None and self.door.visible, "came": self.asking.came, "hotspot": self.around.hotspot(),
+            "controls": self.around.controls(), "loading": self.around.is_loading(), "colors": self.around.colors(), "asking": self.door is not None and self.door.visible, "came": self.asking.came, "hotspot": self.around.hotspot(),
             "supply": self.supply.help() if self.supply is not None and self.supply.is_news else [],
         }
 

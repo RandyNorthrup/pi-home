@@ -19,6 +19,7 @@ THEIRS="$(getent passwd "$WHO" | cut -d: -f6)"
 UNIT=/etc/systemd/system/pi-home.service
 RIGHTS=/etc/sudoers.d/pi-home
 STATE=/etc/pi-home
+RESCUE=/etc/sysctl.d/90-pi-home.conf
 HELPER=/usr/local/lib/pi-home/get-packages
 BOOT=/boot/firmware
 [[ -f "$BOOT/cmdline.txt" ]] || BOOT=/boot
@@ -26,11 +27,12 @@ as_user() { sudo -u "$WHO" -H "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home 2>/dev/null || true
-  rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
+  rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network" "$RESCUE"
   if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
   "$FOLDER/scripts/bluetooth.sh" --remove
   "$FOLDER/scripts/share.sh" --remove
   "$FOLDER/scripts/eye.sh" --remove
+  "$FOLDER/scripts/pads.sh" --remove
   "$FOLDER/scripts/sound.sh" --remove
   "$FOLDER/scripts/storage.sh" --remove
   rmdir "$(dirname "$HELPER")" 2>/dev/null || true
@@ -109,6 +111,7 @@ fi
 "$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/share.sh" || echo "  Files cannot be shared in the network. To try it again: sudo $FOLDER/scripts/share.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/eye.sh" || echo "  The display can only be seen in front of it. To try it again: sudo $FOLDER/scripts/eye.sh"
+"$FOLDER/scripts/pads.sh" || echo "  A controller that nobody has touched may press a direction. To try it again: sudo $FOLDER/scripts/pads.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/sound.sh" || echo "  The sound stays as it was. To try it again: sudo $FOLDER/scripts/sound.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/storage.sh" || echo "  Packages and logs stay on the card. To try it again: sudo $FOLDER/scripts/storage.sh"
 
@@ -143,6 +146,11 @@ if [[ -f "$BOOT/config.txt" ]] && ! grep -q '^disable_splash=' "$BOOT/config.txt
   [[ -f "$BOOT/config.txt.before-pi-home" ]] || cp "$BOOT/config.txt" "$BOOT/config.txt.before-pi-home"
   printf '\n[all]\ndisable_splash=1\n' >>"$BOOT/config.txt"
 fi
+
+# After a fault in the kernel itself the display stays black, and a restart hangs as well. Nobody should have to pull
+# the plug then: the Pi starts again by itself after ten seconds.
+printf 'kernel.panic_on_oops = 1\nkernel.panic = 10\n' >"$RESCUE"
+sysctl -q -p "$RESCUE" || echo "  After a fault in the kernel somebody has to pull the plug."
 
 echo "[7/7] Starting..."
 # Pi Home compares this with its own number after an update of itself (see system.py).

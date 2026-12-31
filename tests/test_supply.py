@@ -10,9 +10,7 @@ import pytest
 from test_screen import look, press, run, show  # noqa: F401  a fixture
 
 from pi_home import apps, supply
-from pi_home.main import Home
 from pi_home.server import Page
-from pi_home.settings import Settings
 from pi_home.supply import Draw, Supply, draws
 
 
@@ -112,10 +110,10 @@ def test_a_hub_with_its_own_power_supply_feeds_what_hangs_on_it(plug, way, count
 
 def test_the_advice_fits_what_is_plugged_in(plug, tmp_path, monkeypatch):
     monkeypatch.setattr(supply, "MODEL", tmp_path / "model")
-    assert Supply.tips(draws()) == ["Use a power supply made for it: 5.1 V, 2.5 A or more"]
+    assert Supply.tips(draws()) == ["Try another cable, then a supply with 5.1 V, 2.5 A or more"]
     (tmp_path / "model").write_text("Raspberry Pi 4 Model B Rev 1.4\0")
     plug("1-1.2", "Webcam", 500)
-    assert Supply.tips(draws()) == ["Use a power supply made for it: 5.1 V, 3 A or more", "Still too little? Put it on a USB hub with its own supply"]
+    assert Supply.tips(draws()) == ["Try another cable, then a supply with 5.1 V, 3 A or more", "Still too little? Put it on a USB hub with its own supply"]
     plug("1-1.3", "Recorder", 400)
     assert "Put them on" in Supply.tips(draws())[1]
     said = " ".join(Supply().help())
@@ -205,9 +203,9 @@ def test_in_the_settings(show, alarm, plug):  # noqa: F811
     assert "Power supply" not in [choice.label for choice in screen.panel.choices]
 
 
-def test_an_app_that_has_suffered_is_told_once(alarm, monkeypatch, tmp_path):
-    monkeypatch.setattr("pi_home.main.Supply", lambda: SimpleNamespace(start=lambda: None, suffered=lambda since: 30.0))
-    home = Home(Settings(tmp_path / "s.json"), port=0, hidden=True)
+def test_an_app_that_has_suffered_is_told_once(alarm, whole, monkeypatch, tmp_path):
+    monkeypatch.setattr("pi_home.main.Supply", lambda: SimpleNamespace(start=lambda: None, suffered=lambda since: 30.0, low=False))
+    home = whole(tmp_path / "s.json")
     app = SimpleNamespace(id="x", name="Racing", command=["python", "-c", "pass"], environment={}, folder=tmp_path, handover=False)
     assert not home.play(app)
     assert home.weak[:2] == ("Racing", 30.0)

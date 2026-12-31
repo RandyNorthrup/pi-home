@@ -537,6 +537,21 @@ def test_a_wifi_that_networkmanager_has_given_up_comes_back_beside_the_hotspot(s
     assert now.wifi and now.hotspot and air.hotspot == "ap0" and air.cons["hot-1"]["channel"] == "11"
 
 
+def test_a_wifi_that_the_chip_cannot_join_again_beside_the_hotspot_is_back_soon(start):
+    """Seen on 2026-12-31: the router had ended the link, and every try failed for as long as the hotspot was on."""
+    air, keep, run = start(lambda air: air.net("Home", "12345678", channel=36), how="always", **ONE)
+    run(6)
+    keep.join("Home", "12345678")
+    assert run(10).wifi
+    next(con for con in air.cons.values() if con["ssid"] == "Home")["auto"] = False
+    air.radios["wlan0"].state, air.radios["wlan0"].con = 30, ""
+    now = run(60)
+    assert now.wifi and now.hotspot and air.hotspot == "ap0"
+    air.radios["wlan0"].state, air.radios["wlan0"].con, air.guests = 30, "", 1
+    now = run(300)
+    assert now.hotspot and not now.wifi, "somebody is in the hotspot, and stays in it"
+
+
 def test_a_wifi_that_does_not_come_back_leaves_the_hotspot_on(start):
     air, keep, run = start(lambda air: air.net("Home", "12345678", channel=1), how="always", **ONE)
     run(6)

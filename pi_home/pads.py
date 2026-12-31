@@ -28,6 +28,7 @@ WAYS = {"left", "right", "up", "down"}
 FIRST, AGAIN = 0.38, 0.13               # seconds until a held direction counts again
 STUCK = 6.0                             # seconds after which nobody holds it any more: a wireless controller may be gone before it says that it has been let go
 FULL = 32767
+STICK = {pygame.CONTROLLER_AXIS_LEFTX: ("left", "right"), pygame.CONTROLLER_AXIS_LEFTY: ("up", "down")}
 INPUTS = Path("/proc/bus/input/devices")
 NOT_MICE = re.compile(r"controller|gamepad|joystick|dualsense|dualshock|playstation|xbox|valve|steam|nintendo|joy-?con", re.IGNORECASE)
 REST = 3.0                              # seconds until a mouse that does not move is not shown any more
@@ -51,6 +52,7 @@ def has_mouse():
 class Pads:
     def __init__(self):
         self.pads, self.words, self._held, self._since = {}, [], {}, {}      # held: seconds until each direction counts again. since: for how long it has been held
+        self._silent = {}                       # (controller, axis): where a stick was when its controller came, until it moves
         self.pointer, self.click, self.idle = None, False, 0.0
         self.moved = self._moved = False        # whether the mouse has moved in this frame, and since the last ``take``
         self._still = REST                      # seconds since it has moved
@@ -96,6 +98,7 @@ class Pads:
             self._plug(event.device_index)
         elif kind == pygame.CONTROLLERDEVICEREMOVED:
             pad = self.pads.pop(event.instance_id, None)
+            self._silent = {(number, axis): place for (number, axis), place in self._silent.items() if number != event.instance_id}
             if pad is not None:
                 pad.quit()      # pygame keeps its file open otherwise
             self._held.clear()
@@ -126,12 +129,28 @@ class Pads:
     def _plug(self, index):
         try:
             pad = controller.Controller(index)
-            if self.pads.setdefault(pad.as_joystick().get_instance_id(), pad) is not pad:
+            number = pad.as_joystick().get_instance_id()
+            if self.pads.setdefault(number, pad) is not pad:
                 pad.quit()      # SDL tells about those that were there at the start twice
                 return
+            self._silent.update({(number, axis): pad.get_axis(axis) for axis in STICK})
             log.info("controller: %s", pad.name)
         except pygame.error as error:
             log.warning("cannot use a controller: %s", error)
+
+    def _lean(self, axis):
+        """How far the left stick leans that leans most, from -1 to 1.
+
+        A controller that lies on the table says nothing until somebody touches it. Until then Linux has a 0 for its
+        sticks, and for an Xbox controller at Bluetooth that is not the middle, but all the way to the left and up.
+        """
+        most = 0.0
+        for number, pad in self.pads.items():
+            place = pad.get_axis(axis)
+            if self._silent.get((number, axis)) != place:
+                self._silent.pop((number, axis), None)
+                most = max(most, place / FULL, key=abs)
+        return most
 
     def update(self, dt):
         """Repeat what is held, and let the left stick press directions."""
@@ -140,8 +159,8 @@ class Pads:
         if self._calls():
             self._held.clear()
             return
-        for axis, less, more in (pygame.CONTROLLER_AXIS_LEFTX, "left", "right"), (pygame.CONTROLLER_AXIS_LEFTY, "up", "down"):
-            much = max((pad.get_axis(axis) / FULL for pad in self.pads.values()), key=abs, default=0.0)
+        for axis, (less, more) in STICK.items():
+            much = self._lean(axis)
             for word, push in (less, -much), (more, much):
                 if push > 0.55 and ("stick", word) not in self._held:
                     self._press(word)

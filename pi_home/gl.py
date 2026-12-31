@@ -96,6 +96,10 @@ def open_context(width, height, *, hidden=False, vsync=True):
     """Create the ES 2.0 window and return its bound entry points."""
     if not pygame.display.get_init():
         pygame.display.init()
+    # Before the window: SDL otherwise shows an arrow with it, and moves it, while the display may still be off, because
+    # the app before us has switched it off or has crashed. The driver of the Pi (vc4) then crashes in the kernel, and
+    # the display stays black until somebody pulls the plug.
+    pygame.mouse.set_visible(False)
     for key, value in (
         (pygame.GL_CONTEXT_PROFILE_MASK, pygame.GL_CONTEXT_PROFILE_ES),
         (pygame.GL_CONTEXT_MAJOR_VERSION, 2),

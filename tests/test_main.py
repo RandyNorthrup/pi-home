@@ -12,21 +12,14 @@ import pygame
 import pytest
 
 from pi_home import apps, main, network
-from pi_home.main import Home
 from pi_home.settings import Settings
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="groups of processes")
 
 
 @pytest.fixture()
-def home():
-    home = Home(Settings(), port=0, hidden=True)
-    yield home
-    home.over.set()
-    home.button.close()
-    home.store.close()
-    home.desk.close()
-    home.watch.close()
+def home(whole):
+    return whole()
 
 
 def app(install, code, **facts):
@@ -94,6 +87,7 @@ def test_the_picture_of_an_app_stays_until_the_app_is_ready(home, install):
 
         def wait(self, _dt):
             seen.append("wait")
+            assert near.is_loading()
 
         def finish(self):
             answer = test.folder / "answer"
@@ -103,8 +97,9 @@ def test_the_picture_of_an_app_stays_until_the_app_is_ready(home, install):
             seen.append("close")
 
     pygame.display.init()
-    home.stage = Screen(), Screen()
-    assert home.play(test) == "" and home.stage is None
+    home.stage, near, before = (Screen(), Screen()), main.Nearby(home), time.monotonic()
+    assert home.play(test) == "" and home.stage is None and not near.is_loading()
+    assert home.given >= before + 0.4, "it counts from when the app has got the display, and not from its start"
     assert (test.folder / "answer").read_bytes() == b"." and len(seen) > 5 and seen[-2:] == ["close", "close"] and set(seen[:-2]) == {"wait"}
 
 
@@ -303,15 +298,14 @@ def test_ending_is_a_signal(home):
         assert home.over.wait(1)
 
 
-def test_apps_are_told_where_the_network_is(install, monkeypatch, tmp_path):
+def test_apps_are_told_where_the_network_is(install, whole, monkeypatch, tmp_path):
     monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(main.Keeper, "start", lambda self: None)
     network.REDIRECT.write_text("")
-    home = Home(Settings(), port=0, hidden=True)
+    home = whole()
     test = app(install, "import os; open('said', 'w').write(os.environ['PI_HOME_NETWORK'])")
     assert not home.play(test) and (test.folder / "said").read_text() == str(tmp_path / "pi_home_network.json")
     assert home.door is not None
-    home.button.close()
 
 
 def test_apps_are_told_where_the_files_are_and_how_a_phone_brings_more(home, install):
@@ -331,6 +325,9 @@ open(os.path.join(os.environ["PI_HOME_FILES"], "Games", "seen"), "w").write(page
 
 def test_apps_with_a_page_of_their_own_can_lead_to_the_picture(home, install, monkeypatch):
     test = app(install, "import os; open('said', 'w').write(os.environ.get('PI_HOME_WATCH_PAGE', 'nowhere'))")
+    end = time.monotonic() + 10
+    while not home.watch.port and time.monotonic() < end:       # here any free port, and the thread has to find it first. The real one is always the same
+        time.sleep(0.01)
     monkeypatch.setattr(type(home.watch), "on", True)
     assert not home.play(test) and (test.folder / "said").read_text() == f":{home.watch.port}/"
     monkeypatch.setattr(type(home.watch), "on", False)
@@ -418,3 +415,36 @@ def test_what_happens_while_the_home_screen_is_there(home, install, monkeypatch)
     monkeypatch.setattr(main, "Screen", Stage)
     monkeypatch.setattr(main, "run", frames)
     assert home.show(apps.find(), "", "") == ("renew", None) and len(stages) == 1 and home.stage is None
+
+
+def test_an_app_that_somebody_copies_or_removes_by_hand_is_noticed(home, install, monkeypatch):
+    install("One")
+    home.store.close()
+    home.store.join(10)
+    renewed = []
+
+    def frames(stage, ask):
+        def names():
+            return [app.id for app in stage.apps]
+        keep = stage.renew
+        monkeypatch.setattr(stage, "renew", lambda found: (renewed.append(1), keep(found)))
+        for _ in range(5):
+            ask()
+        assert names() == ["one"] and not renewed, "nothing has changed"
+        two = install("Two")
+        home.store._say(waiting=("one",))
+        ask()
+        assert names() == ["one"], "the store is still busy, and tells it itself"
+        home.store._say(waiting=())
+        ask()
+        assert names() == ["one", "two"] == [app.id for app in home.stage[1].apps]
+        (two / "pi-home.json").unlink()
+        ask()
+        assert names() == ["one"] and len(renewed) == 2
+        stage.result = "end", None
+        return stage.result
+
+    monkeypatch.setattr(main, "SHELF", -1.0)
+    monkeypatch.setattr(main, "Screen", Stage)
+    monkeypatch.setattr(main, "run", frames)
+    assert home.show(apps.find(), "", "") is None

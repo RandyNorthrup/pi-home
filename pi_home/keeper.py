@@ -40,6 +40,7 @@ HOPE = 60.0             # seconds after which nobody waits eagerly any more
 AGAIN = 20.0            # seconds until a hotspot that does not start is tried again. Doubles up to
 AT_MOST = 300.0
 SEARCHES = 120, 240, 480, 900   # seconds until a hotspot on the only radio pauses to look for a known Wi-Fi
+DROPPED = 20.0          # the first time, if the Wi-Fi beside the hotspot has just been lost. The chip of a Raspberry Pi 3 often cannot join it again before the hotspot pauses
 APART = 4.0             # seconds that hotspot and Wi-Fi may be on two channels of the same radio
 ORPHAN = 60.0           # seconds after which it does not matter any more that the radio of the Wi-Fi has been pulled out
 FRESH = 10.0            # seconds between two looks for Wi-Fis while somebody reads the list
@@ -409,7 +410,8 @@ class Keeper(threading.Thread):
             self._search_now(back=True)
             return
         if self._search is None:
-            self._search = now + SEARCHES[min(self._searches, len(SEARCHES) - 1)]
+            dropped = hot.name == nm.TWIN and not self._searches
+            self._search = now + (DROPPED if dropped else SEARCHES[min(self._searches, len(SEARCHES) - 1)])
         if now < self._search or self._count() or self._count(fresh=True):
             return
         self._searches, self._search = self._searches + 1, None

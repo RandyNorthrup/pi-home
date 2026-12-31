@@ -13,7 +13,7 @@ from pi_home import apps, bluetooth, devices, network, screen as module, sound
 from pi_home.bluetooth import Device
 from pi_home.connect import wrong_password
 from pi_home.draw import Pen, far
-from pi_home.gl import GLError
+from pi_home.gl import GLError, open_context
 from pi_home.nm import Place
 from pi_home.screen import EDGE, GAP, ROW, REST, SIDE, Screen
 from pi_home.settings import Settings
@@ -1091,6 +1091,43 @@ def test_half_the_pictures_are_enough_when_nothing_moves(resting):
     assert 28 < resting.rate(begin, begin + 2) < 32 and len(set(map(str, colors))) > 50, "the colors around what is chosen go on"
     steps = [abs(p - q) for old, new in zip(colors, colors[1:], strict=False) for a, b in zip(old, new, strict=True) for p, q in zip(a, b, strict=True)]
     assert max(steps) < 5, "and nobody sees steps in them"
+
+
+def test_a_controller_that_nobody_has_touched_does_not_steer(show, monkeypatch):
+    """Linux has a 0 for a stick until the controller says something. For an Xbox controller at Bluetooth that is all the way to the left and up."""
+    screen, axes, far_away = show(), {}, -32768
+    pad = SimpleNamespace(get_axis=lambda axis: axes.get(axis, far_away), get_button=lambda button: False, name="Xbox Wireless Controller", quit=lambda: None, as_joystick=lambda: SimpleNamespace(get_instance_id=lambda: 5))
+    monkeypatch.setattr("pi_home.pads.controller.Controller", lambda _index: pad)
+    screen.at, row = 3, screen.row
+    run(screen, 2, SimpleNamespace(type=pygame.CONTROLLERDEVICEADDED, device_index=0))
+    assert (screen.at, screen.row) == (3, row), "it lies on the table"
+    other = SimpleNamespace(get_axis=lambda axis: 32767 if axis == pygame.CONTROLLER_AXIS_LEFTX else 0, get_button=lambda button: False, name="Another", quit=lambda: None)
+    screen.pads.pads[6] = other
+    run(screen, 0.1)
+    assert screen.at == 4, "and does not disturb the one that somebody holds"
+    del screen.pads.pads[6]
+    axes.update({pygame.CONTROLLER_AXIS_LEFTX: 300, pygame.CONTROLLER_AXIS_LEFTY: -200})
+    run(screen, 0.1)
+    axes[pygame.CONTROLLER_AXIS_LEFTX] = far_away
+    run(screen, 0.1)
+    assert screen.at == 3, "from the first touch on it counts, also all the way to the left"
+    run(screen, 0.05, SimpleNamespace(type=pygame.CONTROLLERDEVICEREMOVED, instance_id=5))
+    assert not screen.pads.pads and not screen.pads._silent
+
+
+def test_the_arrow_of_the_system_is_gone_before_there_is_a_window(monkeypatch):
+    """With an arrow that moves while the display is off, the graphics driver of the Pi crashes in the kernel."""
+    seen = []
+
+    def stop(*_args, **_more):
+        seen.append(pygame.mouse.get_visible())
+        raise pygame.error("no window here")
+    monkeypatch.setattr(pygame.display, "set_mode", stop)
+    for _ in range(2):      # after every app the display begins anew, and SDL shows its arrow again
+        with pytest.raises(pygame.error):
+            open_context(64, 64, hidden=True)
+        pygame.display.quit()
+    assert seen == [False, False]
 
 
 def test_the_focus_stays_while_the_home_button_is_held(show):

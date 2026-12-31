@@ -30,12 +30,14 @@ is full. ``idle`` is a command like the first one, for work that takes hours. It
 uses the Raspberry Pi, and may be ended at any moment. See idle.py. ``folders`` are those that
 people fill with films, games and so on. See files.py. ``controls`` are the buttons that a phone
 shows for this app, see controls.py. ``"page": false`` says that it has no page of its own at port
-8080. Pi Home then keeps that address, and leads to the picture.
+8080. Pi Home then keeps that address, and leads to the picture. ``"tells": true`` says that the
+app writes what its buttons do (controls.py) as soon as it hears them, so a phone waits for that.
 ``"colors": {"ground": "#140d21", "accent": "#ff4fa0"}`` are those of the app, for the page of
 a phone that shows it: what is around the picture, and what somebody presses. The ground has
 to be a dark one.
 """
 
+import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
@@ -84,6 +86,7 @@ class App:
     page: bool = True           # whether it has one of its own, for phones
     controls: dict | None = field(default=None, hash=False)
     colors: dict | None = field(default=None, hash=False)
+    tells: bool = False         # whether it says by itself when it hears a press
 
 
 def text(value, most):
@@ -176,27 +179,44 @@ def read(file):
             log.warning("%s: there is no picture %s", file, data["cover"])
             cover = None
     return App(folder.name, name, folder, tuple(command), text(data.get("about"), 80), cover, environment, data.get("handover") is True, tuple(packages), tuple(kept), read_folders(data.get("folders", [])), *_read_cache(data.get("cache", []), name, kept), _read_idle(data.get("idle", []), name),
-               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")))
+               data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")), data.get("tells") is True)
+
+
+def _named():
+    return [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place]
+
+
+def _files(places):
+    """Every file that describes an app, in the order in which they count."""
+    for place in places:
+        place = Path(place).expanduser()
+        yield from sorted(Path(place.anchor).glob(str(place.relative_to(place.anchor) / MANIFEST)))
+
+
+def stamp():
+    """Something that is different as soon as an app has come, gone or changed, also if somebody has done that by hand."""
+    found = []
+    for file in _files(_named() or PLACES):
+        with contextlib.suppress(OSError):      # it has gone at this moment
+            found.append((file, file.stat().st_mtime_ns))
+    return found
 
 
 def find(places=None, *, wrong=None):
     """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense, and the folders that somebody has named and that are not there."""
-    named = [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place]
+    named = _named()
     if wrong is not None and not places:
         wrong += [place for place in named if not Path(place).expanduser().parent.is_dir()]
-    places = places or named or PLACES
     found = {}
-    for place in places:
-        place = Path(place).expanduser()
-        for file in sorted(Path(place.anchor).glob(str(place.relative_to(place.anchor) / MANIFEST))):
-            try:
-                app = read(file)
-            except (OSError, ValueError) as error:
-                log.warning("%s is left out: %s", file, error)
-                if wrong is not None:
-                    wrong.append(file)
-                continue
-            found.setdefault(app.id, app)
+    for file in _files(places or named or PLACES):
+        try:
+            app = read(file)
+        except (OSError, ValueError) as error:
+            log.warning("%s is left out: %s", file, error)
+            if wrong is not None:
+                wrong.append(file)
+            continue
+        found.setdefault(app.id, app)
     return sorted(found.values(), key=lambda app: app.name.lower())
 
 
