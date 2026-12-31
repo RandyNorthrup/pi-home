@@ -36,6 +36,7 @@ a phone that shows it: what is around the picture, and what somebody presses. Th
 to be a dark one.
 """
 
+import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
@@ -179,24 +180,41 @@ def read(file):
                data.get("page") is not False, controls.read(data["controls"]) if "controls" in data else None, _read_colors(data.get("colors")))
 
 
-def find(places=None, *, wrong=None):
-    """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense, and the folders that somebody has named and that are not there."""
-    named = [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place]
-    if wrong is not None and not places:
-        wrong += [place for place in named if not Path(place).expanduser().parent.is_dir()]
-    places = places or named or PLACES
-    found = {}
+def _named():
+    return [place for place in os.environ.get("PI_HOME_APPS", "").split(os.pathsep) if place]
+
+
+def _files(places):
+    """Every file that describes an app, in the order in which they count."""
     for place in places:
         place = Path(place).expanduser()
-        for file in sorted(Path(place.anchor).glob(str(place.relative_to(place.anchor) / MANIFEST))):
-            try:
-                app = read(file)
-            except (OSError, ValueError) as error:
-                log.warning("%s is left out: %s", file, error)
-                if wrong is not None:
-                    wrong.append(file)
-                continue
-            found.setdefault(app.id, app)
+        yield from sorted(Path(place.anchor).glob(str(place.relative_to(place.anchor) / MANIFEST)))
+
+
+def stamp():
+    """Something that is different as soon as an app has come, gone or changed, also if somebody has done that by hand."""
+    found = []
+    for file in _files(_named() or PLACES):
+        with contextlib.suppress(OSError):      # it has gone at this moment
+            found.append((file, file.stat().st_mtime_ns))
+    return found
+
+
+def find(places=None, *, wrong=None):
+    """All apps, in the order of their names. ``wrong`` is a list that gets the files that make no sense, and the folders that somebody has named and that are not there."""
+    named = _named()
+    if wrong is not None and not places:
+        wrong += [place for place in named if not Path(place).expanduser().parent.is_dir()]
+    found = {}
+    for file in _files(places or named or PLACES):
+        try:
+            app = read(file)
+        except (OSError, ValueError) as error:
+            log.warning("%s is left out: %s", file, error)
+            if wrong is not None:
+                wrong.append(file)
+            continue
+        found.setdefault(app.id, app)
     return sorted(found.values(), key=lambda app: app.name.lower())
 
 

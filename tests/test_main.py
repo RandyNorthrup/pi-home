@@ -418,3 +418,36 @@ def test_what_happens_while_the_home_screen_is_there(home, install, monkeypatch)
     monkeypatch.setattr(main, "Screen", Stage)
     monkeypatch.setattr(main, "run", frames)
     assert home.show(apps.find(), "", "") == ("renew", None) and len(stages) == 1 and home.stage is None
+
+
+def test_an_app_that_somebody_copies_or_removes_by_hand_is_noticed(home, install, monkeypatch):
+    install("One")
+    home.store.close()
+    home.store.join(10)
+    renewed = []
+
+    def frames(stage, ask):
+        def names():
+            return [app.id for app in stage.apps]
+        keep = stage.renew
+        monkeypatch.setattr(stage, "renew", lambda found: (renewed.append(1), keep(found)))
+        for _ in range(5):
+            ask()
+        assert names() == ["one"] and not renewed, "nothing has changed"
+        two = install("Two")
+        home.store._say(waiting=("one",))
+        ask()
+        assert names() == ["one"], "the store is still busy, and tells it itself"
+        home.store._say(waiting=())
+        ask()
+        assert names() == ["one", "two"] == [app.id for app in home.stage[1].apps]
+        (two / "pi-home.json").unlink()
+        ask()
+        assert names() == ["one"] and len(renewed) == 2
+        stage.result = "end", None
+        return stage.result
+
+    monkeypatch.setattr(main, "SHELF", -1.0)
+    monkeypatch.setattr(main, "Screen", Stage)
+    monkeypatch.setattr(main, "run", frames)
+    assert home.show(apps.find(), "", "") is None

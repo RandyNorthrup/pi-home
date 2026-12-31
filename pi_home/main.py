@@ -43,6 +43,7 @@ log = logging.getLogger("pi_home")
 PATIENCE = 12.0         # seconds that an app gets to end by itself
 AT_ONCE = 3.0           # an app that ends with an error so soon has never worked
 LOADING = 40.0          # seconds after which an app gets the display even if it has not asked for it
+SHELF = 5.0             # seconds until the next look whether somebody has put an app into its folder, or taken it away
 
 
 class Nearby(Around):
@@ -177,15 +178,20 @@ class Home:
         page = Page(apps, self._want, self.port, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply)
         screen = Screen(apps, self.settings, net=self.net, radio=self.radio, door=self.door, store=self.store, desk=desk, watch=watch, sound=self.sound, storage=self.storage, supply=self.supply, idle=self.idle, pictures=self.pictures, focus=focus, message=message, hidden=self.hidden)
 
+        shelved, look = shelf.stamp(), time.monotonic() + SHELF
+
         def ask():
-            nonlocal changes
-            now = self.store.now
+            nonlocal changes, shelved, look
+            now, by_hand = self.store.now, False
+            if time.monotonic() > look and not now.waiting and screen.leaving is None:
+                before, shelved, look = shelved, shelf.stamp(), time.monotonic() + SHELF
+                by_hand = shelved != before
             self.plug.look()
             self.idle.look(screen.apps, screen.pads.idle, bool(now.waiting or self.storage.now.busy or self.storage.now.short or self.files.coming() or self.ahead.reading), self.files.place)     # first of all: whatever is chosen finds the Raspberry Pi free
             if screen.leaving is not None and self.early is None:
                 self.early = self._begin(screen.leaving[0], early=True)
             self.ahead.choose(screen.tile, busy=bool(now.waiting) or self.files.coming() or self.idle.works)
-            if now.changes != changes and screen.leaving is None:
+            if (now.changes != changes or by_hand) and screen.leaving is None:
                 changes, found = now.changes, shelf.find()
                 screen.renew(found)
                 page.renew(found)
