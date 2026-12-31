@@ -54,7 +54,7 @@ The remote control of a TV works through the HDMI cable if the TV has CEC and it
 
 **With a phone:** choose the green button. It shows codes for the camera of the phone, and they follow the network. Without a hotspot, there is one code, for the page. With a hotspot beside your Wi-Fi, the first code is for phones that are in your Wi-Fi already, and the two on the right are for all others: join the hotspot, then open the page. Tap an app there, and the phone follows to the page of the app.
 
-**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day.
+**Settings:** a light and a dark theme, the time until the screen saver, what happens when the power comes back, the network, the apps, and the [storage](#storage). After a power cut comes the home screen, or the app that was on. The second one suits a display that runs all day. Should the system itself ever fail, the Raspberry Pi starts again by itself after ten seconds. Nobody has to pull the plug.
 
 **The next start is prepared:** the first start of a large app takes long, because the card is slow. So Pi Home reads what an app needs while you look at its tile, and after the power came what the app needs that was on last. On a Raspberry Pi 3 B+, two large apps were there after 8 seconds instead of 19 and after 6 instead of 12. If you press at once, the first of them takes 16. It finds out by itself what that is, while the app is on for the first time. It does not read while another app is on, while something is installed or the power is too low, and 250 MB of memory always stay free.
 
@@ -151,7 +151,7 @@ With too little power a Raspberry Pi slows down to less than half. Shows and gam
 
 Nothing appears in front of an app that is running.
 
-1. **Begin with the power supply.** Use one that is made for your Raspberry Pi. With the good charger of a tablet, a 3 B+ came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. A long or thin cable takes voltage away as well, so try *Test the power* after each change.
+1. **Begin with the cable and the power supply.** Use a supply that is made for your Raspberry Pi, and a short cable. A 3 B+ at the 20 W charger of a tablet came up without a complaint, but the voltage fell as soon as it had to work hard, even with nothing plugged in. It was the cable: with another one at the same charger, the voltage held. Many chargers for phones are too weak by themselves, though. So change one thing, try *Test the power*, and then change the next.
 2. **Then give webcams, audio interfaces and disks a USB hub with its own power supply.** Each of them may draw 500 mA or more.
 
 | Model | Power supply | For all USB devices together |

@@ -19,6 +19,7 @@ THEIRS="$(getent passwd "$WHO" | cut -d: -f6)"
 UNIT=/etc/systemd/system/pi-home.service
 RIGHTS=/etc/sudoers.d/pi-home
 STATE=/etc/pi-home
+RESCUE=/etc/sysctl.d/90-pi-home.conf
 HELPER=/usr/local/lib/pi-home/get-packages
 BOOT=/boot/firmware
 [[ -f "$BOOT/cmdline.txt" ]] || BOOT=/boot
@@ -26,7 +27,7 @@ as_user() { sudo -u "$WHO" -H "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
   systemctl disable --now pi-home 2>/dev/null || true
-  rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network"
+  rm -f "$UNIT" "$RIGHTS" "$HELPER" "$STATE/level" "$STATE/keep-network" "$RESCUE"
   if [[ -f "$STATE/network.nft" ]]; then "$FOLDER/scripts/network.sh" --remove; fi
   "$FOLDER/scripts/bluetooth.sh" --remove
   "$FOLDER/scripts/share.sh" --remove
@@ -145,6 +146,11 @@ if [[ -f "$BOOT/config.txt" ]] && ! grep -q '^disable_splash=' "$BOOT/config.txt
   [[ -f "$BOOT/config.txt.before-pi-home" ]] || cp "$BOOT/config.txt" "$BOOT/config.txt.before-pi-home"
   printf '\n[all]\ndisable_splash=1\n' >>"$BOOT/config.txt"
 fi
+
+# After a fault in the kernel itself the display stays black, and a restart hangs as well. Nobody should have to pull
+# the plug then: the Pi starts again by itself after ten seconds.
+printf 'kernel.panic_on_oops = 1\nkernel.panic = 10\n' >"$RESCUE"
+sysctl -q -p "$RESCUE" || echo "  After a fault in the kernel somebody has to pull the plug."
 
 echo "[7/7] Starting..."
 # Pi Home compares this with its own number after an update of itself (see system.py).

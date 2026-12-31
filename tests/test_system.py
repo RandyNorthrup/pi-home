@@ -129,6 +129,13 @@ def test_the_rights_are_exactly_these(tmp_path):
     subprocess.run(["visudo", "-cqf", str(tmp_path / "rule")], check=True)
 
 
+def test_after_a_fault_in_the_kernel_nobody_has_to_pull_the_plug():
+    text = (SCRIPTS / "install.sh").read_text(encoding="utf-8")
+    place, rule = re.search(r"^RESCUE=(.+)$", text, re.M)[1], re.search(r"printf '(.+)' >\"\$RESCUE\"", text)[1]
+    assert re.fullmatch(r"/etc/sysctl\.d/[0-9a-z-]+\.conf", place) and rule.split("\\n") == ["kernel.panic_on_oops = 1", "kernel.panic = 10", ""]
+    assert "$RESCUE" in next(line for line in text.splitlines() if line.startswith("  rm -f \"$UNIT\"")), "--remove takes it away"
+
+
 # -- the sound, and who has Bluetooth ----------------------------------------------------------
 SYSTEM = """#!/bin/bash
 # Only knows the service of BlueALSA, as Debian has it, and writes down what gets started again.
