@@ -31,6 +31,7 @@ if [[ "${1:-}" == --remove ]]; then
   "$FOLDER/scripts/bluetooth.sh" --remove
   "$FOLDER/scripts/share.sh" --remove
   "$FOLDER/scripts/eye.sh" --remove
+  "$FOLDER/scripts/pads.sh" --remove
   "$FOLDER/scripts/sound.sh" --remove
   "$FOLDER/scripts/storage.sh" --remove
   rmdir "$(dirname "$HELPER")" 2>/dev/null || true
@@ -109,6 +110,7 @@ fi
 "$FOLDER/scripts/bluetooth.sh" || echo "  Bluetooth stays as it was. To try it again: sudo $FOLDER/scripts/bluetooth.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/share.sh" || echo "  Files cannot be shared in the network. To try it again: sudo $FOLDER/scripts/share.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/eye.sh" || echo "  The display can only be seen in front of it. To try it again: sudo $FOLDER/scripts/eye.sh"
+"$FOLDER/scripts/pads.sh" || echo "  A controller that nobody has touched may press a direction. To try it again: sudo $FOLDER/scripts/pads.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/sound.sh" || echo "  The sound stays as it was. To try it again: sudo $FOLDER/scripts/sound.sh"
 HOME_USER="$WHO" "$FOLDER/scripts/storage.sh" || echo "  Packages and logs stay on the card. To try it again: sudo $FOLDER/scripts/storage.sh"
 
