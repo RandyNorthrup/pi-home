@@ -110,10 +110,10 @@ def test_a_hub_with_its_own_power_supply_feeds_what_hangs_on_it(plug, way, count
 
 def test_the_advice_fits_what_is_plugged_in(plug, tmp_path, monkeypatch):
     monkeypatch.setattr(supply, "MODEL", tmp_path / "model")
-    assert Supply.tips(draws()) == ["Use a power supply made for it: 5.1 V, 2.5 A or more"]
+    assert Supply.tips(draws()) == ["Try another cable, then a supply with 5.1 V, 2.5 A or more"]
     (tmp_path / "model").write_text("Raspberry Pi 4 Model B Rev 1.4\0")
     plug("1-1.2", "Webcam", 500)
-    assert Supply.tips(draws()) == ["Use a power supply made for it: 5.1 V, 3 A or more", "Still too little? Put it on a USB hub with its own supply"]
+    assert Supply.tips(draws()) == ["Try another cable, then a supply with 5.1 V, 3 A or more", "Still too little? Put it on a USB hub with its own supply"]
     plug("1-1.3", "Recorder", 400)
     assert "Put them on" in Supply.tips(draws())[1]
     said = " ".join(Supply().help())

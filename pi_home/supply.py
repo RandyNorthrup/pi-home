@@ -27,7 +27,7 @@ SHARE = 0.05            # of the time of an app, from which on it has suffered
 MUCH = 100              # milliamperes of a device that count. Every device may have as much without asking
 TRIAL = 15.0            # seconds of the test
 SLOW = "The Raspberry Pi then slows down: games and shows stutter, cameras and sound drop out."
-WEAK = "Many chargers for phones and tablets are too weak, and a long or thin cable takes some of it."
+WEAK = "Often it is only the cable: a long, thin or worn one takes voltage away."
 BUILT_IN = {("0424", "1-1"), ("0424", "1-1.1"), ("2109", "1-1")}     # maker and place of the hubs on the boards of Raspberry Pis
 
 
@@ -170,10 +170,10 @@ class Supply:
     def tips(found):
         """[sentence], in the order to try them. ``found``: from draws()
 
-        The supply comes first: a charger that is too weak often is so for the Raspberry Pi alone, as soon as it has to work hard.
+        The supply and its cable come first: if one of them is too weak, it often is so for the Raspberry Pi alone, as soon as it has to work hard.
         """
         hub = f"Still too little? Put {'it' if len(found) == 1 else 'them'} on a USB hub with its own supply"
-        return [f"Use a power supply made for it: 5.1 V, {ampere()} or more", *([hub] if found else [])]
+        return [f"Try another cable, then a supply with 5.1 V, {ampere()} or more", *([hub] if found else [])]
 
     def help(self):
         """[sentence] for the pages. They do not tell what is plugged in, because everybody in the network can read them."""
