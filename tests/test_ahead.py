@@ -55,7 +55,8 @@ def card(tmp_path, monkeypatch):
         return SimpleNamespace(id=name, name=name.title(), folder=tmp_path)
     card = SimpleNamespace(read=read, opened=opened, ranks=ranks, app=app, folder=tmp_path / "lists", after=None, free=900 << 20, clock=Clock(), low=False)
     card.ahead = Ahead(low=lambda: card.low, clock=card.clock, folder=card.folder)
-    return card
+    yield card
+    card.ahead._left = None     # a file that is still being read is closed here, and not some time during another test
 
 
 def turn(card, seconds=0.0):

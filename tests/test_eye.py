@@ -1,6 +1,8 @@
 """The service that makes a video of the display, with stand-ins for the hardware."""
 
+import ctypes
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -9,7 +11,7 @@ import time
 
 import pytest
 
-from pi_home_eye import service
+from pi_home_eye import display, service
 from pi_home_eye.display import Layer, Picture
 from pi_home_eye.film import SCALE, Film, units
 
@@ -92,6 +94,104 @@ def test_a_slow_network_gets_a_smaller_video_and_later_a_better_one_again():
     for second in range(51, 200):
         quality.ask(0, second)
     assert quality.now == 4_000_000
+
+
+# -- what is on the display -----------------------------------------------------------------
+class Kernel:
+    """Answers what ``display`` asks, for planes whose facts are in ``planes``."""
+    NAMES = ("type", "FB_ID", "CRTC_ID", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "alpha", "rotation", "zpos")
+
+    def __init__(self, *planes):
+        self.planes, self.asked = dict(enumerate(planes, 70)), []
+
+    def __call__(self, fd, number, data=None):
+        self.asked.append(number)
+        if number == display._PLANES:
+            address, room = struct.unpack("QI4x", data)
+            self._write(address, "I", list(self.planes)[:room])
+            return struct.pack("QI4x", address, len(self.planes))
+        if number == display._PLANE:
+            plane = struct.unpack("6IQ", data)[0]
+            facts = self.planes[plane]
+            return struct.pack("6IQ", plane, facts.get("CRTC_ID", 0), facts.get("FB_ID", 0), 0, 0, 0, 0)
+        if number == display._PROPERTIES:
+            names, values, room, plane, _ = struct.unpack("QQIII4x", data)
+            facts = self.planes[plane]
+            has = [at for at, name in enumerate(self.NAMES) if name in facts][:room]
+            self._write(names, "I", [at + 1 for at in has])
+            self._write(values, "Q", [facts[self.NAMES[at]] & (1 << 64) - 1 for at in has])
+            return struct.pack("QQIII4x", names, values, len(has), plane, 0)
+        if number == display._PROPERTY:
+            return struct.pack("QQII32sII", 0, 0, 0, 0, self.NAMES[struct.unpack("QQII32sII", data)[2] - 1].encode(), 0, 0)
+        return data
+
+    @staticmethod
+    def _write(address, kind, numbers):
+        data = struct.pack(f"{len(numbers)}{kind}", *numbers)
+        ctypes.memmove(address, data, len(data))
+
+
+def plane(fb, **more):
+    """One that fills the display with the whole of its picture."""
+    whole = {"CRTC_X": 0, "CRTC_Y": 0, "CRTC_W": 1280, "CRTC_H": 720, "SRC_X": 0, "SRC_Y": 0, "SRC_W": 1280 << 16, "SRC_H": 720 << 16}
+    return {"type": 1, "FB_ID": fb, "CRTC_ID": 9 if fb else 0, **whole, "alpha": 0xFFFF, "zpos": 0, **more}
+
+
+@pytest.fixture()
+def see(monkeypatch):
+    """Makes a display that shows these planes."""
+    def make(*planes):
+        kernel = Kernel(*planes)
+        monkeypatch.setattr(display, "ioctl", kernel)
+        monkeypatch.setattr(os, "O_CLOEXEC", 0, raising=False)
+        return display.Display(os.devnull), kernel
+    return make
+
+
+def test_it_tells_what_lies_on_what(see):
+    it, _ = see(plane(0), plane(8, zpos=3, alpha=0x8000, CRTC_X=-20, CRTC_W=200, CRTC_H=100, SRC_X=5 << 16, SRC_W=100 << 16, SRC_H=50 << 16), plane(7), plane(6, CRTC_ID=12))
+    try:
+        layers, crtc = it.layers()
+        assert crtc == 9 and [layer.fb for layer in layers] == [7, 8], "from the back to the front, and nothing that is on another display"
+        assert layers[1].place == (-20, 0, 200, 100) and layers[1].part == (5, 0, 100, 50) and abs(layers[1].alpha - 0.5) < 0.001
+        assert it.numbers() == [7, 8]
+    finally:
+        it.close()
+
+
+def test_a_plane_that_has_no_order_and_no_transparency_is_like_any_other(see):
+    facts = plane(7)
+    del facts["zpos"], facts["alpha"]
+    it, _ = see(facts)
+    try:
+        assert it.layers() == ([Layer(7, (0, 0, 1280, 720), (0, 0, 1280, 720), 0, 1.0)], 9)
+    finally:
+        it.close()
+
+
+def test_a_game_may_show_a_smaller_part_of_its_picture_at_any_moment(see):
+    it, kernel = see(plane(0), plane(7))
+    try:
+        for lines, fb in ((720, 7), (648, 8), (600, 7), (720, 8)):      # one right after the other: a game that has much to do draws fewer lines
+            kernel.planes[71] |= {"FB_ID": fb, "SRC_H": lines << 16}
+            (layer,), _ = it.layers()
+            assert (layer.fb, layer.part) == (fb, (0, 0, 1280, lines)), "the display stretches these lines, and so must the video"
+    finally:
+        it.close()
+
+
+def test_only_planes_that_are_in_use_are_asked_every_time(see):
+    it, kernel = see(*[plane(0)] * 20, plane(7))
+    try:
+        it.layers()
+        del kernel.asked[:]
+        it.layers()
+        assert kernel.asked == [display._PROPERTIES], "there are dozens, and this is asked for every picture"
+        kernel.planes[90] = plane(0)
+        kernel.planes[75] = plane(5)
+        assert it.layers() == ([], 0) and [layer.fb for layer in it.layers()[0]] == [5], "another app has come, on a plane of its own"
+    finally:
+        it.close()
 
 
 # -- the whole service ----------------------------------------------------------------------

@@ -23,6 +23,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import queue
 import re
 import shutil
@@ -38,6 +39,7 @@ from . import presence
 log = logging.getLogger(__name__)
 
 BOTH = "pi_home_both"   # an output that plays through the TV and the jack at the same time, see sound.sh
+JOINT = Path("/etc/systemd/user/pi-home-both.service")      # what makes it. It only runs while somebody uses that output, because it costs all apps something
 NAMES = {"jack": "Audio jack", "hdmi": "TV or monitor (HDMI)", "both": "TV and audio jack together"}
 ORDER = "hdmi", "jack", "both", "usb", "bluetooth", "board"
 STEP = 5                # percent for each press
@@ -102,8 +104,8 @@ def _loudness(node, device):
     return next((state for state in (*routes, *told(node, "Props")) if state.get("channelVolumes")), {})
 
 
-def read(things):
-    """What pw-dump tells, as {number: thing}, in the words of this program."""
+def read(things, joint=False):
+    """What pw-dump tells, as {number: thing}, in the words of this program. ``joint``: whether ``BOTH`` can be made, so that people can choose it."""
     def words(thing):
         return (thing.get("info") or {}).get("props") or {}
 
@@ -122,6 +124,8 @@ def read(things):
         # People hear a third of the numbers. All programs with PipeWire show it like this.
         level = round(100 * max(state.get("channelVolumes", (0,))) ** (1 / 3))
         found.append(Output(node, number, kind, name, level, bool(state.get("mute")), kind == "usb" and about.get("device.id") in records, (number,)))
+    if joint and not any(output.kind == "both" for output in found):
+        found.append(Output(BOTH, 0, "both", NAMES["both"]))
     found = [_together(output, found) if output.kind == "both" else output for output in found]
     found = sorted((output for output in found if output is not None), key=lambda output: ORDER.index(output.kind))
     names = [output.name for output in found]
@@ -207,6 +211,8 @@ class Sound(threading.Thread):
         self._check, self._lock = math.inf, threading.Lock()    # when to ask that, and only one thread at a time changes what is known
         self._near, self._guests = (), []       # the outputs with Bluetooth, and those of them that the sound goes to, the last one first
         self._new = {}          # {output with Bluetooth that has never been here: until when it may not be loud}
+        self._joint = JOINT.is_file()
+        self._stuck, self._woke = set(), 0.0    # the numbers of outputs that have refused the sound and have not played since, and when one of them last got it once more
         self._worker = threading.Thread(target=self._work, daemon=True, name="sound work")
         self._test = None       # the thread that plays the test sound
 
@@ -226,7 +232,7 @@ class Sound(threading.Thread):
                     self._listen(self._listener.stdout)
             except OSError as error:
                 log.warning("cannot listen to PipeWire: %s", error)
-            self._things, self.now = {}, Now()
+            self._things, self._stuck, self.now = {}, set(), Now()
             self._over.wait(RETRY)
 
     def _listen(self, lines):
@@ -249,17 +255,40 @@ class Sound(threading.Thread):
         for thing in changes:
             if thing.get("info", True) is None:     # it is gone
                 self._things.pop(thing["id"], None)
+                self._stuck.discard(thing["id"])
             elif not thing.get("type", "").endswith((":Node", ":Device", ":Metadata")):
                 continue
             else:
                 self._things[thing["id"]] = _merged(self._things.get(thing["id"], {}), thing)
-        before, self.now = self.now, read(self._things)
+                self._notice(thing)
+        before, self.now = self.now, read(self._things, self._joint)
         if [output.node for output in before.outputs] != [output.node for output in self.now.outputs]:
             log.info("sound can come out of: %s", ", ".join(output.name for output in self.now.outputs) or "nothing")
             self._asked = 0.0
             self._check = time.monotonic() + SURE
         self._greet()
         self._settle()
+        self._wake()
+
+    def _notice(self, thing):
+        """An output may refuse the sound for a moment, for example while the display changes its picture."""
+        state = (thing.get("info") or {}).get("state")
+        if state == "error":
+            self._stuck.add(thing["id"])
+        elif state == "running":
+            self._stuck.discard(thing["id"])
+
+    def _wake(self):
+        """After an output has refused once, PipeWire never tries it again, and whatever plays there waits for good: a game
+        stands still. It does try when somebody new comes. So this listens there for a moment (tried with 1.4.2: the
+        commands for a node, Start and Suspend, do not help)."""
+        on, now = self.now.current, time.monotonic()
+        for number in on.parts if on is not None and now - self._woke > RETRY else ():
+            thing = self._things.get(number) or {}
+            if number in self._stuck and (thing.get("info") or {}).get("state") == "suspended":      # first it says "error" for some seconds
+                log.info("%s has refused the sound, and gets it once more", on.name)
+                self._woke = now
+                self._jobs.put(lambda node=thing["info"]["props"]["node.name"]: self._tell("timeout", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull, check=False))     # it has to be ended, and then it always says that it has failed
 
     def _ask(self):
         """Where the sound comes out, right now.
@@ -333,6 +362,7 @@ class Sound(threading.Thread):
         if heard != self._heard and sure:
             self._heard, self._asked = heard, 0.0
         self._settle()
+        self._wake()
 
     def _settle(self):
         wanted, now, line = self.wanted, time.monotonic(), self.line
@@ -342,12 +372,27 @@ class Sound(threading.Thread):
             self._asked, self._check = now, now + SURE
             log.info("the sound comes out of: %s", wanted.name)
             self._jobs.put(self._point)
+        elif wanted is not None and wanted.node != BOTH and self._joint and self._is_joined() and now - self._asked > RETRY:
+            self._asked = now
+            self._jobs.put(self._part)
 
     def _point(self):
         """Tell PipeWire which output it is. Somebody may have chosen another one while other things were done, so only the newest counts."""
         wanted = self.wanted
         if wanted is not None:
+            if wanted.node == BOTH and self._joint:
+                self._tell("systemctl", "--user", "start", JOINT.name)
             self._tell("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node}))
+
+    def _is_joined(self):
+        """Whether ``BOTH`` is really there, and not only something that people can choose."""
+        return any(((thing.get("info") or {}).get("props") or {}).get("node.name") == BOTH for thing in list(self._things.values()))
+
+    def _part(self):
+        """Nothing plays at ``BOTH`` any more. As long as it is there, PipeWire runs the jack and the TV in step, whoever plays."""
+        wanted = self.wanted
+        if wanted is not None and wanted.node != BOTH:
+            self._tell("systemctl", "--user", "stop", JOINT.name)
 
     def use(self, node):
         """``node`` is the name of an output, or empty: then this program chooses. With headphones, what was chosen before comes back when they go off."""
@@ -459,10 +504,10 @@ class Sound(threading.Thread):
                 self._tell(*job)
 
     @staticmethod
-    def _tell(*command, data=None):
+    def _tell(*command, data=None, check=True):
         lasts = len(data) / HALF / 4 if data else 0
         try:
-            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=True)
+            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=check)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("the sound does not obey: %s", error)
 

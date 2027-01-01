@@ -993,6 +993,20 @@ def test_the_volume_and_where_the_sound_comes_out(show):
     assert screen.panel.title == "Settings" and "Sound" not in [choice.label for choice in screen.panel.choices], "PipeWire has ended"
 
 
+@pytest.mark.parametrize("deep", [False, True])
+def test_the_sound_may_go_while_its_page_from_the_corner_is_open(show, deep):
+    """Seen on a Raspberry Pi: PipeWire started again just then, and the whole home screen with it."""
+    screen = show()
+    loud = screen.sound = Loud(screen.settings)
+    press(screen, "UP", "LEFT", "RETURN")
+    if deep:
+        go(screen, "Play through")
+    assert screen.panel.title == ("Play through" if deep else "Sound")
+    loud.there = False
+    run(screen, 0.1)
+    assert screen.panel is None, "it closes, and the home screen stays"
+
+
 def test_the_panel_says_whose_sound_it_is(show):
     """Somebody with a phone sees two speakers: this one in the picture is for the TV."""
     screen = show()

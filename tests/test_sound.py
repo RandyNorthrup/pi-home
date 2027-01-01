@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import math
 import subprocess
 import threading
@@ -44,7 +45,7 @@ def ear(monkeypatch):
         made.append(one)
         one.tv, one.told, one.really = speakers, [], ""
         monkeypatch.setattr(one, "_ask", lambda: one.really)
-        monkeypatch.setattr(one, "_tell", lambda *command, data=None: one.told.append(command if data is None else (command[0], len(data))))
+        monkeypatch.setattr(one, "_tell", lambda *command, data=None, check=True: one.told.append(command if data is None else (command[0], len(data))))
         one._worker.start()
         one._listen(io.StringIO("".join(json.dumps(part, indent=2) + "\n" for part in (changes[:3], changes[3:]))))
         return one
@@ -382,6 +383,82 @@ def test_the_tv_and_the_jack_together(ear):
     assert soon(lambda: len(one.told) == 3) and one.told[1:] == [("wpctl", "set-volume", "64", "0.30"), ("wpctl", "set-volume", "65", "0.30")], "both of them, because those are remembered"
     one._take([{"id": 64, "info": None}])
     assert sound.BOTH not in [each.node for each in one.now.outputs] and one.state == (0, False)
+
+
+def test_the_two_together_are_only_made_while_somebody_uses_them(ear, monkeypatch, tmp_path):
+    """As long as that output is there, PipeWire runs the jack and the TV in step, and every app pays for it."""
+    monkeypatch.setattr(sound, "JOINT", tmp_path / "pi-home-both.service")
+    sound.JOINT.touch()
+    start, stop = (("systemctl", "--user", word, "pi-home-both.service") for word in ("start", "stop"))
+    both, gone, clock = {**output(37, None, sound.BOTH, None, 1.0), "id": 37}, {"id": 37, "info": None}, [1000.0]
+    monkeypatch.setattr(sound.time, "monotonic", lambda: clock[0])
+    one = ear([*ALL[:-1], uses(HDMI)])
+
+    def told(seconds=0.0):
+        """What is new, after so many seconds."""
+        clock[0] += seconds
+        one._look()
+        done = threading.Event()
+        one._jobs.put(done.set)
+        assert done.wait(5)
+        new = one.told[:]
+        one.told.clear()
+        return new
+
+    assert [each.name for each in one.now.outputs][:3] == ["TV or monitor (HDMI)", "Audio jack", "TV and audio jack together"] and told(10) == [], "people can choose it before it is there"
+    one.use(sound.BOTH)
+    assert told() == [start, chooses(sound.BOTH)] and told(1) == [], "it has to be there first"
+    one._take([both, uses(sound.BOTH)])
+    assert one.now.current.parts == (64, 65) and told(10) == [], "it stays as long as somebody uses it"
+    one._take([gone, uses(HDMI)])
+    assert told() == [start, chooses(sound.BOTH)], "PipeWire has started again"
+    one._take([both, uses(sound.BOTH)])
+    one.use(JACK)
+    assert told() == [chooses(JACK)], "not yet, or there would be a gap"
+    one._take([uses(JACK)])
+    assert told(1) == [] and told(3) == [stop] and told(1) == [] and told(3) == [stop], "until that has worked"
+    one._take([gone])
+    assert told(10) == [] and sound.BOTH in [each.node for each in one.now.outputs]
+    one._take([{"id": 64, "info": None}])
+    assert sound.BOTH not in [each.node for each in one.now.outputs], "without the jack there is no use for it"
+
+
+def test_an_output_that_has_refused_the_sound_gets_it_once_more(ear, monkeypatch):
+    """Seen on a Raspberry Pi: after HDMI has refused once, PipeWire never tries it again, and whoever plays there waits for good."""
+    clock = [1000.0]
+    monkeypatch.setattr(sound.time, "monotonic", lambda: clock[0])
+    one = ear([*ALL[:-1], uses(HDMI)])
+
+    def told(number, node, state=None, *, looks=True):
+        """What is done after the state of an output has changed, or at the next look."""
+        clock[0] += 5
+        if state is not None:
+            thing = output(number, 43, node, "MAI PCM i2s-hifi-0")
+            thing["info"]["state"] = state
+            one._take([thing])
+        if looks:
+            one._look()
+        done = threading.Event()
+        one._jobs.put(done.set)
+        assert done.wait(5)
+        new = one.told[:]
+        one.told.clear()
+        return new
+
+    def listens(node):
+        return "timeout", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull
+
+    assert told(65, HDMI, "suspended") == [], "it rests because nobody plays"
+    assert told(65, HDMI, "error") == [], "PipeWire lets go of it first"
+    assert told(65, HDMI, "suspended", looks=False) == [listens(HDMI)], "at once"
+    assert told(65, HDMI) == [listens(HDMI)] == told(65, HDMI), "and until it works"
+    assert told(65, HDMI, "error") == [] and told(65, HDMI, "suspended") == [listens(HDMI)], "it has refused again"
+    assert told(65, HDMI, "running") == [] == told(65, HDMI, "suspended"), "now it rests again because nobody plays"
+    assert told(64, JACK, "error") == [] == told(64, JACK, "suspended"), "nobody waits for an output that is not in use"
+    told(65, HDMI, "error")
+    one._take([{"id": 65, "info": None}])
+    one._take([uses(HDMI)])
+    assert not [words for words in told(65, HDMI, "suspended") if words[0] == "timeout"], "it has gone and come again, so it is as good as new"
 
 
 def test_it_does_not_wait_for_what_is_not_there(ear):

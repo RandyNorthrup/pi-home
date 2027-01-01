@@ -14,7 +14,9 @@ FOLDER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WHO="${HOME_USER:-${SUDO_USER:-$(id -un 1000)}}"
 NUMBER="$(id -u "$WHO")"
 RULES=/etc/wireplumber/wireplumber.conf.d/50-pi-home.conf
-MORE=/etc/pipewire/pipewire.conf.d/50-pi-home.conf
+BEFORE=/etc/pipewire/pipewire.conf.d/50-pi-home.conf     # up to version 1.5
+BOTH=/etc/pipewire/pi-home-both.conf
+JOINT=/etc/systemd/user/pi-home-both.service
 LIMITS=/etc/systemd/system/user@$NUMBER.service.d/50-pi-home.conf
 BACK=/usr/local/share/wireplumber/scripts/pi-home.lua
 PHONES=/etc/systemd/system/bluealsa.service.d/50-pi-home.conf
@@ -22,8 +24,9 @@ STATE=/etc/pi-home
 theirs() { sudo -u "$WHO" XDG_RUNTIME_DIR="/run/user/$NUMBER" systemctl --user "$@"; }
 
 if [[ "${1:-}" == --remove ]]; then
-  rm -f "$RULES" "$MORE" "$LIMITS" "$BACK" "$PHONES"
-  rmdir -p "$(dirname "$RULES")" "$(dirname "$MORE")" "$(dirname "$LIMITS")" "$(dirname "$BACK")" "$(dirname "$PHONES")" 2>/dev/null || true
+  theirs stop pi-home-both.service 2>/dev/null || true
+  rm -f "$RULES" "$BEFORE" "$BOTH" "$JOINT" "$LIMITS" "$BACK" "$PHONES"
+  rmdir -p "$(dirname "$RULES")" "$(dirname "$BEFORE")" "$(dirname "$LIMITS")" "$(dirname "$BACK")" "$(dirname "$PHONES")" 2>/dev/null || true
   systemctl daemon-reload
   systemctl try-restart bluealsa.service 2>/dev/null || true
   if [[ -f "$STATE/linger" ]]; then
@@ -112,10 +115,27 @@ SimpleEventHook {
   end
 }:register ()
 END
-# One more output, which plays through the TV and the jack at the same time. It costs nothing while nobody uses it.
-write "$MORE" <<'END'
+# One more output, which plays through the TV and the jack at the same time. While it is there, PipeWire
+# runs both of them in step, even if nobody uses it: for each bit of sound the jack wakes up as well, and
+# the sound of the TV has to be fitted to the clock of the jack. That took processor time from every app. So
+# it is a program of its own, which Pi Home starts when somebody chooses that output (see sound.py).
+if [[ -e "$BEFORE" ]]; then
+  rm "$BEFORE"
+  rmdir "$(dirname "$BEFORE")" 2>/dev/null || true
+  changed=1
+fi
+write "$BOTH" <<'END'
 # Made by Pi Home (scripts/sound.sh)
+context.spa-libs = {
+  audio.convert.* = audioconvert/libspa-audioconvert
+  support.* = support/libspa-support
+}
 context.modules = [
+  { name = libpipewire-module-rt args = { nice.level = -11 } flags = [ ifexists nofail ] }
+  { name = libpipewire-module-protocol-native }
+  { name = libpipewire-module-client-node }
+  { name = libpipewire-module-adapter }
+  { name = libpipewire-module-metadata }
   { name = libpipewire-module-combine-stream
     args = {
       combine.mode = sink
@@ -131,6 +151,18 @@ context.modules = [
     }
   }
 ]
+END
+write "$JOINT" <<'END'
+# Made by Pi Home (scripts/sound.sh)
+[Unit]
+Description=One output for the TV and the audio jack together
+BindsTo=pipewire.service
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=/usr/bin/pipewire -c pi-home-both.conf
+Restart=on-failure
+RestartSec=1
 END
 
 # The sound has to come first, or it has gaps whenever a game or a light show needs all of the
