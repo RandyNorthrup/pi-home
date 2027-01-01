@@ -384,6 +384,44 @@ def test_the_tv_and_the_jack_together(ear):
     assert sound.BOTH not in [each.node for each in one.now.outputs] and one.state == (0, False)
 
 
+def test_the_two_together_are_only_made_while_somebody_uses_them(ear, monkeypatch, tmp_path):
+    """As long as that output is there, PipeWire runs the jack and the TV in step, and every app pays for it."""
+    monkeypatch.setattr(sound, "JOINT", tmp_path / "pi-home-both.service")
+    sound.JOINT.touch()
+    start, stop = (("systemctl", "--user", word, "pi-home-both.service") for word in ("start", "stop"))
+    both, gone, clock = {**output(37, None, sound.BOTH, None, 1.0), "id": 37}, {"id": 37, "info": None}, [1000.0]
+    monkeypatch.setattr(sound.time, "monotonic", lambda: clock[0])
+    one = ear([*ALL[:-1], uses(HDMI)])
+
+    def told(seconds=0.0):
+        """What is new, after so many seconds."""
+        clock[0] += seconds
+        one._look()
+        done = threading.Event()
+        one._jobs.put(done.set)
+        assert done.wait(5)
+        new = one.told[:]
+        one.told.clear()
+        return new
+
+    assert [each.name for each in one.now.outputs][:3] == ["TV or monitor (HDMI)", "Audio jack", "TV and audio jack together"] and told(10) == [], "people can choose it before it is there"
+    one.use(sound.BOTH)
+    assert told() == [start, chooses(sound.BOTH)] and told(1) == [], "it has to be there first"
+    one._take([both, uses(sound.BOTH)])
+    assert one.now.current.parts == (64, 65) and told(10) == [], "it stays as long as somebody uses it"
+    one._take([gone, uses(HDMI)])
+    assert told() == [start, chooses(sound.BOTH)], "PipeWire has started again"
+    one._take([both, uses(sound.BOTH)])
+    one.use(JACK)
+    assert told() == [chooses(JACK)], "not yet, or there would be a gap"
+    one._take([uses(JACK)])
+    assert told(1) == [] and told(3) == [stop] and told(1) == [] and told(3) == [stop], "until that has worked"
+    one._take([gone])
+    assert told(10) == [] and sound.BOTH in [each.node for each in one.now.outputs]
+    one._take([{"id": 64, "info": None}])
+    assert sound.BOTH not in [each.node for each in one.now.outputs], "without the jack there is no use for it"
+
+
 def test_it_does_not_wait_for_what_is_not_there(ear):
     one = ear([])
     one.press(5)

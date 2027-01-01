@@ -23,6 +23,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import queue
 import re
 import shutil
@@ -38,6 +39,7 @@ from . import presence
 log = logging.getLogger(__name__)
 
 BOTH = "pi_home_both"   # an output that plays through the TV and the jack at the same time, see sound.sh
+JOINT = Path("/etc/systemd/user/pi-home-both.service")      # what makes it. It only runs while somebody uses that output, because it costs all apps something
 NAMES = {"jack": "Audio jack", "hdmi": "TV or monitor (HDMI)", "both": "TV and audio jack together"}
 ORDER = "hdmi", "jack", "both", "usb", "bluetooth", "board"
 STEP = 5                # percent for each press
@@ -102,8 +104,8 @@ def _loudness(node, device):
     return next((state for state in (*routes, *told(node, "Props")) if state.get("channelVolumes")), {})
 
 
-def read(things):
-    """What pw-dump tells, as {number: thing}, in the words of this program."""
+def read(things, joint=False):
+    """What pw-dump tells, as {number: thing}, in the words of this program. ``joint``: whether ``BOTH`` can be made, so that people can choose it."""
     def words(thing):
         return (thing.get("info") or {}).get("props") or {}
 
@@ -122,6 +124,8 @@ def read(things):
         # People hear a third of the numbers. All programs with PipeWire show it like this.
         level = round(100 * max(state.get("channelVolumes", (0,))) ** (1 / 3))
         found.append(Output(node, number, kind, name, level, bool(state.get("mute")), kind == "usb" and about.get("device.id") in records, (number,)))
+    if joint and not any(output.kind == "both" for output in found):
+        found.append(Output(BOTH, 0, "both", NAMES["both"]))
     found = [_together(output, found) if output.kind == "both" else output for output in found]
     found = sorted((output for output in found if output is not None), key=lambda output: ORDER.index(output.kind))
     names = [output.name for output in found]
@@ -207,6 +211,7 @@ class Sound(threading.Thread):
         self._check, self._lock = math.inf, threading.Lock()    # when to ask that, and only one thread at a time changes what is known
         self._near, self._guests = (), []       # the outputs with Bluetooth, and those of them that the sound goes to, the last one first
         self._new = {}          # {output with Bluetooth that has never been here: until when it may not be loud}
+        self._joint = JOINT.is_file()
         self._worker = threading.Thread(target=self._work, daemon=True, name="sound work")
         self._test = None       # the thread that plays the test sound
 
@@ -253,7 +258,7 @@ class Sound(threading.Thread):
                 continue
             else:
                 self._things[thing["id"]] = _merged(self._things.get(thing["id"], {}), thing)
-        before, self.now = self.now, read(self._things)
+        before, self.now = self.now, read(self._things, self._joint)
         if [output.node for output in before.outputs] != [output.node for output in self.now.outputs]:
             log.info("sound can come out of: %s", ", ".join(output.name for output in self.now.outputs) or "nothing")
             self._asked = 0.0
@@ -342,12 +347,27 @@ class Sound(threading.Thread):
             self._asked, self._check = now, now + SURE
             log.info("the sound comes out of: %s", wanted.name)
             self._jobs.put(self._point)
+        elif wanted is not None and wanted.node != BOTH and self._joint and self._is_joined() and now - self._asked > RETRY:
+            self._asked = now
+            self._jobs.put(self._part)
 
     def _point(self):
         """Tell PipeWire which output it is. Somebody may have chosen another one while other things were done, so only the newest counts."""
         wanted = self.wanted
         if wanted is not None:
+            if wanted.node == BOTH and self._joint:
+                self._tell("systemctl", "--user", "start", JOINT.name)
             self._tell("pw-metadata", "-n", "default", "0", "default.configured.audio.sink", json.dumps({"name": wanted.node}))
+
+    def _is_joined(self):
+        """Whether ``BOTH`` is really there, and not only something that people can choose."""
+        return any(((thing.get("info") or {}).get("props") or {}).get("node.name") == BOTH for thing in list(self._things.values()))
+
+    def _part(self):
+        """Nothing plays at ``BOTH`` any more. As long as it is there, PipeWire runs the jack and the TV in step, whoever plays."""
+        wanted = self.wanted
+        if wanted is not None and wanted.node != BOTH:
+            self._tell("systemctl", "--user", "stop", JOINT.name)
 
     def use(self, node):
         """``node`` is the name of an output, or empty: then this program chooses. With headphones, what was chosen before comes back when they go off."""
