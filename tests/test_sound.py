@@ -45,7 +45,7 @@ def ear(monkeypatch):
         made.append(one)
         one.tv, one.told, one.really = speakers, [], ""
         monkeypatch.setattr(one, "_ask", lambda: one.really)
-        monkeypatch.setattr(one, "_tell", lambda *command, data=None: one.told.append(command if data is None else (command[0], len(data))))
+        monkeypatch.setattr(one, "_tell", lambda *command, data=None, check=True: one.told.append(command if data is None else (command[0], len(data))))
         one._worker.start()
         one._listen(io.StringIO("".join(json.dumps(part, indent=2) + "\n" for part in (changes[:3], changes[3:]))))
         return one
@@ -446,7 +446,7 @@ def test_an_output_that_has_refused_the_sound_gets_it_once_more(ear, monkeypatch
         return new
 
     def listens(node):
-        return "timeout", "--preserve-status", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull
+        return "timeout", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull
 
     assert told(65, HDMI, "suspended") == [], "it rests because nobody plays"
     assert told(65, HDMI, "error") == [], "PipeWire lets go of it first"

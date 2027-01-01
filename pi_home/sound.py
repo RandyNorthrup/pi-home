@@ -288,7 +288,7 @@ class Sound(threading.Thread):
             if number in self._stuck and (thing.get("info") or {}).get("state") == "suspended":      # first it says "error" for some seconds
                 log.info("%s has refused the sound, and gets it once more", on.name)
                 self._woke = now
-                self._jobs.put(("timeout", "--preserve-status", "0.5", "pw-record", "--target", thing["info"]["props"]["node.name"], "-P", "{ stream.capture.sink = true }", os.devnull))
+                self._jobs.put(lambda node=thing["info"]["props"]["node.name"]: self._tell("timeout", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull, check=False))     # it has to be ended, and then it always says that it has failed
 
     def _ask(self):
         """Where the sound comes out, right now.
@@ -504,10 +504,10 @@ class Sound(threading.Thread):
                 self._tell(*job)
 
     @staticmethod
-    def _tell(*command, data=None):
+    def _tell(*command, data=None, check=True):
         lasts = len(data) / HALF / 4 if data else 0
         try:
-            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=True)
+            subprocess.run(command, env=ALONE, input=data, stdin=subprocess.DEVNULL if data is None else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8 + lasts, check=check)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("the sound does not obey: %s", error)
 
