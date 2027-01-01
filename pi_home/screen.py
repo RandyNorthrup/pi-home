@@ -507,7 +507,8 @@ class Screen:
         elif self.panel is not None:
             if self.panel.update:
                 self.panel.update(self.panel)
-            self._draw_panel(look, self.panel)
+            if self.panel is not None:      # what it is about may have gone just now, and then it closes
+                self._draw_panel(look, self.panel)
         if self.door is not None and self.door.visible:
             self._draw_door(look)
         elif self.news[1] > 0 and self.keys is None and (self.panel is None or not self.panel.tells):
