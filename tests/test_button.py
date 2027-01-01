@@ -65,6 +65,63 @@ def test_the_volume(pad):
     assert home.pressed.wait(2)
 
 
+def test_together_with_another_button_it_belongs_to_the_app(pad):
+    """Steam moves the mouse of the PC with the home button and the right stick, and clicks with the home button and RB."""
+    home, send = pad
+    for other in 311, 307, 318:
+        send((KEY, 316, 1), (KEY, other, 1), (KEY, other, 0))
+        assert not home.pressed.wait(0.6), other
+        send((KEY, 316, 0))
+    send((KEY, 311, 1), (KEY, 316, 1))
+    assert home.pressed.wait(2), "a button that somebody held before is part of the game"
+    home.pressed.clear()
+    send((KEY, 316, 0), (KEY, 311, 0), (KEY, 125, 1), (KEY, 18, 1))
+    assert not home.pressed.wait(0.6), "Windows and E"
+
+
+def test_together_with_the_right_stick_it_belongs_to_the_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(button, "HOLD", 0.3)
+    monkeypatch.setattr(button, "LOOK", 0.05)
+    monkeypatch.setattr(button, "right_stick", lambda device: {3: (-16384, 16384), 4: (-16384, 16384)})
+    os.mkfifo(tmp_path / "event0")
+    home = HomeButton(str(tmp_path / "event*"))
+    home.start()
+    with open(tmp_path / "event0", "wb", buffering=0) as pipe:
+        def after(*events):
+            pipe.write(b"".join(EVENT.pack(0, 0, *event) for event in events))
+            found = home.pressed.wait(0.6)
+            home.pressed.clear()
+            return found
+
+        assert not after((KEY, 316, 1), (AXIS, 3, 9000), (AXIS, 3, 30000), (AXIS, 3, 0)), "the mouse moves"
+        assert after((KEY, 316, 0), (KEY, 316, 1), (AXIS, 3, 9000), (AXIS, 4, -9000)), "nobody has moved it: sticks are never still"
+        assert after((KEY, 316, 0), (AXIS, 4, -30000), (KEY, 316, 1), (AXIS, 4, -32000), (AXIS, 4, 0)), "it leaned already, and somebody lets go of it"
+        assert after((KEY, 316, 0), (KEY, 316, 1), (AXIS, 5, 1023)), "a trigger"
+    home.close()
+
+
+@pytest.mark.parametrize(("there", "axes"), [
+    ({2: (0, 1023), 3: (-32768, 32767), 4: (-32768, 32767), 5: (0, 1023)}, {3, 4}),        # an Xbox controller at USB
+    ({2: (0, 65535), 3: (0, 0), 4: (0, 0), 5: (0, 65535)}, {2, 5}),                         # the same one at Bluetooth
+    ({2: (0, 0), 3: (0, 0), 4: (0, 0), 5: (0, 0)}, set()),                                  # a controller without sticks
+    ({}, set()),                                                                            # a keyboard
+])
+def test_every_controller_says_where_its_right_stick_is(monkeypatch, there, axes):
+    import fcntl
+
+    def tell(device, which, room):
+        if not there:
+            raise OSError(22, "Invalid argument")
+        return button.PLACES.pack(0, *there[which - button.WHERE], 0, 0, 0)
+
+    monkeypatch.setattr(fcntl, "ioctl", tell)
+    found = button.right_stick(0)
+    assert set(found) == axes
+    for axis, (least, most) in found.items():
+        low, high = there[axis]
+        assert low < least < (low + high) / 2 < most < high and abs((most - least) / (high - low) - 0.5) < 0.001
+
+
 @pytest.fixture()
 def yes(pad, monkeypatch):
     """``yes(events)``: how often somebody has said yes a moment after them."""
