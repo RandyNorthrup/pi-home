@@ -10,6 +10,9 @@ while the home button is held.
 
 And "right", held together with it for a moment, says yes to a phone that asks whether it may
 come in (see watch.py). That only counts on a real controller: whoever holds one is here.
+
+Together with any other button, or with the right stick, it belongs to the app and does not lead
+back: Steam moves the mouse of the PC in this way, and a keyboard has the Windows key for that.
 """
 
 import glob
@@ -34,10 +37,13 @@ CROSS = {544: -1, 545: 1}               # BTN_DPAD_UP and BTN_DPAD_DOWN. Most co
 HAT = 17                                # ABS_HAT0Y
 ASIDE, RIGHT = 16, 547                  # ABS_HAT0X and BTN_DPAD_RIGHT
 MIDDLE = 316                            # the home button of a controller. A keyboard has none of these
+STICKS = (3, 4), (2, 5)                 # ABS_RX and ABS_RY, or ABS_Z and ABS_RZ: the right stick. What has the first has its triggers at the second
+FAR = 0.5                               # of the way from the middle to the edge
 HOLD, LOOK = 1.0, 2.0                   # seconds
 AGREE = 1.5                             # seconds that both are held for a yes
 DEVICES = Path("/sys/class/input")
 WHICH = 0x80604521                      # EVIOCGBIT for the keys of a device: a bit for each of the 768 that there are
+WHERE, PLACES = 0x80184540, struct.Struct("@6i")        # EVIOCGABS for the axis 0, and its answer: where it is, the least, the most, and more
 
 
 def is_useful(device):
@@ -49,6 +55,19 @@ def is_useful(device):
         log.debug("cannot tell which buttons it has: %s", error)
         return True
     return any(keys[code // 8] >> code % 8 & 1 for code in HOME | VOLUME.keys())
+
+
+def right_stick(device):
+    """{axis: (the least, the most)}, both from where on it is far from the middle. Empty for what has no right stick."""
+    import fcntl
+    for pair in STICKS:
+        try:
+            ends = [PLACES.unpack(fcntl.ioctl(device, WHERE + axis, bytes(PLACES.size)))[1:3] for axis in pair]
+        except OSError:                 # it has no axes at all, or is no input device
+            return {}
+        if all(most > least for least, most in ends):
+            return {axis: ((least + most - FAR * (most - least)) / 2, (least + most + FAR * (most - least)) / 2) for axis, (least, most) in zip(pair, ends, strict=True)}
+    return {}
 
 
 def is_real(path):
@@ -75,6 +94,7 @@ class HomeButton(threading.Thread):
         self.pattern, self.pressed, self._over = pattern, threading.Event(), False
         self._devices, self._down = {}, {}  # path: file, and (path, key): since when
         self._remotes = set()               # the paths that belong to a TV
+        self._sticks, self._leaning = {}, set()     # path: see right_stick, and (path, axis) of those that are far from the middle now
         self._others = {}                   # path: see _made. These have no button for this. The motion sensors of a controller tell something hundreds of times a second
 
     def run(self):
@@ -122,6 +142,7 @@ class HomeButton(threading.Thread):
                 os.close(file)
                 continue
             self._devices[path] = file
+            self._sticks[path] = right_stick(file)
             if from_tv:
                 self._remotes.add(path)
 
@@ -139,6 +160,8 @@ class HomeButton(threading.Thread):
             self._remotes.discard(path)
             self._down = {held: since for held, since in self._down.items() if held[0] != path}
             self._yes.pop(path, None)
+            self._sticks.pop(path, None)
+            self._leaning = {one for one in self._leaning if one[0] != path}
             return
         for _, _, kind, code, value in EVENT.iter_unpack(data[:len(data) // EVENT.size * EVENT.size]):
             if kind == KEY and path in self._remotes:
@@ -151,6 +174,8 @@ class HomeButton(threading.Thread):
                     self._yes.pop(path, None)
             elif kind == KEY and code == MIDDLE and not value:
                 self._yes.pop(path, None)
+            if kind == KEY and value == 1 and code not in HOME or kind == AXIS and self._leans(path, code, value):
+                self._down.update({held: math.inf for held in self._down if held[0] == path})       # both together belong to the app
             if kind == KEY and (code in HOME or code == remote.BACK and path in self._remotes):
                 if value == 1:
                     self._down[path, code] = time.monotonic()
@@ -164,6 +189,15 @@ class HomeButton(threading.Thread):
                 if held:
                     self._down.update(dict.fromkeys(held, math.inf))    # it no longer leads home
                     self.volume(-10 * (value if kind == AXIS else CROSS[code]))
+
+    def _leans(self, path, axis, value):
+        """Whether somebody has just moved the right stick away from the middle. One that leans already says nothing: somebody plays with it and wants to go home."""
+        if axis not in self._sticks.get(path, {}):
+            return False
+        least, most = self._sticks[path][axis]
+        before = (path, axis) in self._leaning
+        (self._leaning.discard if least < value < most else self._leaning.add)((path, axis))
+        return not before and (path, axis) in self._leaning
 
     def close(self):
         self._over = True

@@ -135,7 +135,7 @@ All sound of all apps comes out of the TV or monitor at HDMI, whatever else is p
 - To hear something from the TV while they are on, choose the TV under *Play through*. That counts until you switch them on again.
 - Their microphone is not used. With it, all music would sound like a telephone.
 
-The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down.
+The volume can be changed there, with the volume keys of a keyboard, and **in any app** with a controller: hold the home button and press up or down. Together with any other button, or with the right stick, the home button belongs to the app and does not lead home. Steam moves the mouse of your PC in this way.
 
 `scripts/sound.sh` sets up PipeWire for this. The installer runs it. Phones that play music to [Pi Motion Studio](https://github.com/RandyNorthrup/pi-motion-studio) go on doing so: that way belongs to BlueALSA, and this script tells BlueALSA to leave the headphones alone.
 
