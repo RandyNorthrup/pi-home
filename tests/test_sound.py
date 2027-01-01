@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import math
 import subprocess
 import threading
@@ -420,6 +421,44 @@ def test_the_two_together_are_only_made_while_somebody_uses_them(ear, monkeypatc
     assert told(10) == [] and sound.BOTH in [each.node for each in one.now.outputs]
     one._take([{"id": 64, "info": None}])
     assert sound.BOTH not in [each.node for each in one.now.outputs], "without the jack there is no use for it"
+
+
+def test_an_output_that_has_refused_the_sound_gets_it_once_more(ear, monkeypatch):
+    """Seen on a Raspberry Pi: after HDMI has refused once, PipeWire never tries it again, and whoever plays there waits for good."""
+    clock = [1000.0]
+    monkeypatch.setattr(sound.time, "monotonic", lambda: clock[0])
+    one = ear([*ALL[:-1], uses(HDMI)])
+
+    def told(number, node, state=None, *, looks=True):
+        """What is done after the state of an output has changed, or at the next look."""
+        clock[0] += 5
+        if state is not None:
+            thing = output(number, 43, node, "MAI PCM i2s-hifi-0")
+            thing["info"]["state"] = state
+            one._take([thing])
+        if looks:
+            one._look()
+        done = threading.Event()
+        one._jobs.put(done.set)
+        assert done.wait(5)
+        new = one.told[:]
+        one.told.clear()
+        return new
+
+    def listens(node):
+        return "timeout", "--preserve-status", "0.5", "pw-record", "--target", node, "-P", "{ stream.capture.sink = true }", os.devnull
+
+    assert told(65, HDMI, "suspended") == [], "it rests because nobody plays"
+    assert told(65, HDMI, "error") == [], "PipeWire lets go of it first"
+    assert told(65, HDMI, "suspended", looks=False) == [listens(HDMI)], "at once"
+    assert told(65, HDMI) == [listens(HDMI)] == told(65, HDMI), "and until it works"
+    assert told(65, HDMI, "error") == [] and told(65, HDMI, "suspended") == [listens(HDMI)], "it has refused again"
+    assert told(65, HDMI, "running") == [] == told(65, HDMI, "suspended"), "now it rests again because nobody plays"
+    assert told(64, JACK, "error") == [] == told(64, JACK, "suspended"), "nobody waits for an output that is not in use"
+    told(65, HDMI, "error")
+    one._take([{"id": 65, "info": None}])
+    one._take([uses(HDMI)])
+    assert not [words for words in told(65, HDMI, "suspended") if words[0] == "timeout"], "it has gone and come again, so it is as good as new"
 
 
 def test_it_does_not_wait_for_what_is_not_there(ear):

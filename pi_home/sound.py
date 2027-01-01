@@ -212,6 +212,7 @@ class Sound(threading.Thread):
         self._near, self._guests = (), []       # the outputs with Bluetooth, and those of them that the sound goes to, the last one first
         self._new = {}          # {output with Bluetooth that has never been here: until when it may not be loud}
         self._joint = JOINT.is_file()
+        self._stuck, self._woke = set(), 0.0    # the numbers of outputs that have refused the sound and have not played since, and when one of them last got it once more
         self._worker = threading.Thread(target=self._work, daemon=True, name="sound work")
         self._test = None       # the thread that plays the test sound
 
@@ -231,7 +232,7 @@ class Sound(threading.Thread):
                     self._listen(self._listener.stdout)
             except OSError as error:
                 log.warning("cannot listen to PipeWire: %s", error)
-            self._things, self.now = {}, Now()
+            self._things, self._stuck, self.now = {}, set(), Now()
             self._over.wait(RETRY)
 
     def _listen(self, lines):
@@ -254,10 +255,12 @@ class Sound(threading.Thread):
         for thing in changes:
             if thing.get("info", True) is None:     # it is gone
                 self._things.pop(thing["id"], None)
+                self._stuck.discard(thing["id"])
             elif not thing.get("type", "").endswith((":Node", ":Device", ":Metadata")):
                 continue
             else:
                 self._things[thing["id"]] = _merged(self._things.get(thing["id"], {}), thing)
+                self._notice(thing)
         before, self.now = self.now, read(self._things, self._joint)
         if [output.node for output in before.outputs] != [output.node for output in self.now.outputs]:
             log.info("sound can come out of: %s", ", ".join(output.name for output in self.now.outputs) or "nothing")
@@ -265,6 +268,27 @@ class Sound(threading.Thread):
             self._check = time.monotonic() + SURE
         self._greet()
         self._settle()
+        self._wake()
+
+    def _notice(self, thing):
+        """An output may refuse the sound for a moment, for example while the display changes its picture."""
+        state = (thing.get("info") or {}).get("state")
+        if state == "error":
+            self._stuck.add(thing["id"])
+        elif state == "running":
+            self._stuck.discard(thing["id"])
+
+    def _wake(self):
+        """After an output has refused once, PipeWire never tries it again, and whatever plays there waits for good: a game
+        stands still. It does try when somebody new comes. So this listens there for a moment (tried with 1.4.2: the
+        commands for a node, Start and Suspend, do not help)."""
+        on, now = self.now.current, time.monotonic()
+        for number in on.parts if on is not None and now - self._woke > RETRY else ():
+            thing = self._things.get(number) or {}
+            if number in self._stuck and (thing.get("info") or {}).get("state") == "suspended":      # first it says "error" for some seconds
+                log.info("%s has refused the sound, and gets it once more", on.name)
+                self._woke = now
+                self._jobs.put(("timeout", "--preserve-status", "0.5", "pw-record", "--target", thing["info"]["props"]["node.name"], "-P", "{ stream.capture.sink = true }", os.devnull))
 
     def _ask(self):
         """Where the sound comes out, right now.
@@ -338,6 +362,7 @@ class Sound(threading.Thread):
         if heard != self._heard and sure:
             self._heard, self._asked = heard, 0.0
         self._settle()
+        self._wake()
 
     def _settle(self):
         wanted, now, line = self.wanted, time.monotonic(), self.line
