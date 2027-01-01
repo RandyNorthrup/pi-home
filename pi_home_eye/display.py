@@ -20,7 +20,7 @@ _RESOURCES, _CRTC, _PLANES, _PLANE, _BUFFER = number(3, "d", 0xA0, 64), number(3
 _PROPERTIES, _PROPERTY = number(3, "d", 0xB9, 32), number(3, "d", 0xAA, 64)
 _UNIVERSAL_PLANES, _ATOMIC, _IS_PLANE = 2, 3, 0xEEEEEEEE
 LINEAR, INVALID = 0, 0x00FFFFFFFFFFFFFF
-_WANTED = ("CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "zpos", "alpha")
+_WANTED = ("CRTC_ID", "FB_ID", "CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "zpos", "alpha")
 MOMENT = 0.5            # seconds
 
 
@@ -55,8 +55,9 @@ class Display:
             pass                                    # somebody has it
         ioctl(self.fd, _CAP, struct.pack("QQ", _UNIVERSAL_PLANES, 1))
         ioctl(self.fd, _CAP, struct.pack("QQ", _ATOMIC, 1))
-        self.planes, self._names, self._pipes = self._find(), {}, {}
-        self._known = {}        # where each plane was, and until when that counts
+        self.planes, self._pipes = self._find(), {}
+        self._spots = {}        # where each plane keeps what is wanted in its list of facts. That never changes
+        self._ids, self._values = (C.c_uint32 * 64)(), (C.c_uint64 * 64)()
         self._used, self._until = self.planes, 0.0      # there are dozens of planes, and an app uses one or two. The others are looked at only now and then
 
     def _find(self):
@@ -71,16 +72,16 @@ class Display:
         return list(numbers[:struct.unpack("4Q8I", answer)[5]]).index(crtc)
 
     def _facts(self, plane):
-        """What the kernel says about a plane, by name."""
-        names, values = (C.c_uint32 * 64)(), (C.c_uint64 * 64)()
-        answer = ioctl(self.fd, _PROPERTIES, struct.pack("QQIII4x", C.addressof(names), C.addressof(values), 64, plane, _IS_PLANE))
-        return {self._name(names[at]): values[at] for at in range(min(64, struct.unpack("QQIII4x", answer)[2]))}
+        """What the kernel says about a plane, in the order of ``_WANTED``. It is all from the same moment."""
+        answer = ioctl(self.fd, _PROPERTIES, struct.pack("QQIII4x", C.addressof(self._ids), C.addressof(self._values), 64, plane, _IS_PLANE))
+        if plane not in self._spots:
+            names = [self._name(number) for number in self._ids[:min(64, struct.unpack("QQIII4x", answer)[2])]]
+            self._spots[plane] = [names.index(name) if name in names else None for name in _WANTED]
+        return [None if spot is None else self._values[spot] for spot in self._spots[plane]]
 
     def _name(self, number):
-        if number not in self._names:
-            answer = ioctl(self.fd, _PROPERTY, struct.pack("QQII32sII", 0, 0, number, 0, b"", 0, 0))
-            self._names[number] = struct.unpack("QQII32sII", answer)[4].split(b"\0")[0].decode()
-        return self._names[number]
+        answer = ioctl(self.fd, _PROPERTY, struct.pack("QQII32sII", 0, 0, number, 0, b"", 0, 0))
+        return struct.unpack("QQII32sII", answer)[4].split(b"\0")[0].decode()
 
     def _buffer(self, plane):
         """(where a plane is shown, the number of its buffer)"""
@@ -92,31 +93,24 @@ class Display:
         return sorted(fb for _, fb in map(self._buffer, self._used) if fb)
 
     def layers(self):
-        """What is on the display now, from the back to the front, and the CRTC that shows it."""
-        found, crtc, used = [], 0, set()
+        """What is on the display now, from the back to the front, and the CRTC that shows it.
+
+        All of it is asked anew for every picture: a game that has much to do draws fewer lines, and has the display stretch them."""
+        found, crtc, used = [], 0, []
         everything = time.monotonic() > self._until
         for plane in self.planes if everything else self._used:
-            where, fb = self._buffer(plane)
+            if everything and not self._buffer(plane)[1]:       # asks less than ``_facts``
+                continue
+            where, fb, *numbers, height, alpha = self._facts(plane)
             if not fb or crtc and where != crtc:
                 continue
-            used.add(plane)
+            used.append(plane)
             crtc = where
-            found.append(Layer(fb, *self._place(plane)))
+            place, part = tuple(map(_signed, numbers[:4])), tuple(number / 65536 for number in numbers[4:])
+            found.append(Layer(fb, place, part, height or 0, 1.0 if alpha is None else alpha / 0xFFFF))
         if everything or not used:
             self._used, self._until = tuple(used), time.monotonic() + MOMENT if used else 0.0
-            self._known = {plane: self._known[plane] for plane in used}
         return sorted(found, key=lambda layer: layer.height), crtc
-
-    def _place(self, plane):
-        """Where a plane is on the display. That is much to ask, and an app hardly ever moves one. So the answer counts for a moment."""
-        place, until = self._known.get(plane, (None, 0))
-        if time.monotonic() > until:
-            facts = self._facts(plane)
-            x, y, *size = (_signed(facts.get(name, 0)) for name in _WANTED[:4])
-            part = tuple(facts.get(name, 0) / 65536 for name in _WANTED[4:8])
-            place = (x, y, *size), part, facts.get("zpos", 0), facts.get("alpha", 0xFFFF) / 0xFFFF
-            self._known[plane] = place, time.monotonic() + MOMENT
-        return place
 
     def size(self, crtc):
         """Width, height and pictures a second of the display."""
